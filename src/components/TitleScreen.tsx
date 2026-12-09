@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { ASSET_URLS } from '../game/roster';
 import { sound } from '../game/sound';
 import { GameMode } from '../game/types';
@@ -12,6 +12,8 @@ interface TitleScreenProps {
   onToggleFullscreen: () => void;
   isMuted: boolean;
   onToggleMute: () => void;
+  touchControlsEnabled: boolean;
+  onToggleTouchControls: () => void;
 }
 
 type MainMenuItem = {
@@ -70,6 +72,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onToggleFullscreen,
   isMuted,
   onToggleMute,
+  touchControlsEnabled,
+  onToggleTouchControls,
 }) => {
   const [inBonusSub, setInBonusSub] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -165,7 +169,27 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <span>{isFullscreen ? 'SAIR TELA CHEIA' : 'TELA CHEIA'}</span>
         </button>
 
-        <div className="w-24 flex justify-end">
+        <div className="w-24 flex justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              sound.unlock();
+              sound.menuMove();
+              onToggleTouchControls();
+            }}
+            title={
+              touchControlsEnabled
+                ? 'Ocultar Controles Virtuais'
+                : 'Mostrar Controles Virtuais'
+            }
+            className={`flex items-center justify-center w-9 h-9 border-2 transition-colors cursor-pointer ${
+              touchControlsEnabled
+                ? 'bg-sky-500/25 border-sky-400 text-sky-300'
+                : 'bg-slate-950/85 border-slate-500 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+            }`}
+          >
+            <Gamepad2 size={16} />
+          </button>
           <button
             type="button"
             onClick={() => onToggleMute()}

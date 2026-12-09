@@ -1,0 +1,616 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { PlayerActionKey } from '../game/input';
+
+interface DuckStationControlsProps {
+  layout: 'portrait' | 'landscape';
+  onActionChange: (action: PlayerActionKey, pressed: boolean) => void;
+  onSelectPress: () => void; // Shift -> Command List / Especiais
+  onPausePress: () => void; // Enter -> Pause
+}
+
+type DirectionState = {
+  up: boolean;
+  down: boolean;
+  left: boolean;
+  right: boolean;
+};
+
+type FaceActionKey = 'punch' | 'kick' | 'heavy' | 'special';
+
+const EMPTY_DIRS: DirectionState = {
+  up: false,
+  down: false,
+  left: false,
+  right: false,
+};
+
+const FACE_BUTTONS: Array<{
+  action: FaceActionKey;
+  symbol: 'square' | 'cross' | 'triangle' | 'circle';
+  label: string;
+  positionClass: string;
+}> = [
+  {
+    action: 'heavy',
+    symbol: 'triangle',
+    label: 'PESADO',
+    positionClass: 'top-0 left-1/2 -translate-x-1/2',
+  },
+  {
+    action: 'punch',
+    symbol: 'square',
+    label: 'SOCO',
+    positionClass: 'left-0 top-1/2 -translate-y-1/2',
+  },
+  {
+    action: 'special',
+    symbol: 'circle',
+    label: 'ESP',
+    positionClass: 'right-0 top-1/2 -translate-y-1/2',
+  },
+  {
+    action: 'kick',
+    symbol: 'cross',
+    label: 'CHUTE',
+    positionClass: 'bottom-0 left-1/2 -translate-x-1/2',
+  },
+];
+
+export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
+  layout,
+  onActionChange,
+  onSelectPress,
+  onPausePress,
+}) => {
+  const [analogMode, setAnalogMode] = useState(false);
+  const [dirs, setDirs] = useState<DirectionState>(EMPTY_DIRS);
+  const [stickOffset, setStickOffset] = useState({ x: 0, y: 0 });
+  const [activeFace, setActiveFace] = useState<Record<FaceActionKey, boolean>>({
+    punch: false,
+    kick: false,
+    heavy: false,
+    special: false,
+  });
+  const [centerPressed, setCenterPressed] = useState<
+    'select' | 'analog' | 'pause' | null
+  >(null);
+
+  const leftPadRef = useRef<HTMLDivElement | null>(null);
+  const leftPointerIdRef = useRef<number | null>(null);
+  const dirsRef = useRef<DirectionState>(EMPTY_DIRS);
+
+  // Track independent multi-touch pointers per face button so left + right (and multi-button) never block
+  const facePointersRef = useRef<Record<FaceActionKey, Set<number>>>({
+    punch: new Set(),
+    kick: new Set(),
+    heavy: new Set(),
+    special: new Set(),
+  });
+
+  const applyDirs = useCallback(
+    (next: DirectionState) => {
+      const prev = dirsRef.current;
+      (['up', 'down', 'left', 'right'] as const).forEach((k) => {
+        if (prev[k] !== next[k]) {
+          onActionChange(k, next[k]);
+        }
+      });
+      dirsRef.current = next;
+      setDirs(next);
+    },
+    [onActionChange]
+  );
+
+  const releaseAllVirtualInputs = useCallback(() => {
+    leftPointerIdRef.current = null;
+    applyDirs(EMPTY_DIRS);
+    setStickOffset({ x: 0, y: 0 });
+
+    (['punch', 'kick', 'heavy', 'special'] as const).forEach((act) => {
+      if (facePointersRef.current[act].size > 0) {
+        facePointersRef.current[act].clear();
+        onActionChange(act, false);
+      }
+    });
+    setActiveFace({
+      punch: false,
+      kick: false,
+      heavy: false,
+      special: false,
+    });
+    setCenterPressed(null);
+  }, [applyDirs, onActionChange]);
+
+  // Clean up on unmount or window blur
+  useEffect(() => {
+    window.addEventListener('blur', releaseAllVirtualInputs);
+    return () => {
+      window.removeEventListener('blur', releaseAllVirtualInputs);
+      releaseAllVirtualInputs();
+    };
+  }, [releaseAllVirtualInputs]);
+
+  // Convert pointer position inside left movement zone to D-Pad or Analog 360° directions (with diagonals!)
+  const updateLeftFromPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const el = leftPadRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = Math.min(rect.width, rect.height) * 0.44;
+
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+
+      if (analogMode) {
+        const clampedDist = Math.min(dist, maxR);
+        const angle = Math.atan2(dy, dx);
+        const ox = dist > 0 ? Math.cos(angle) * clampedDist : 0;
+        const oy = dist > 0 ? Math.sin(angle) * clampedDist : 0;
+        setStickOffset({ x: ox, y: oy });
+
+        const deadzone = maxR * 0.24;
+        if (dist < deadzone) {
+          applyDirs(EMPTY_DIRS);
+          return;
+        }
+        const nx = dx / dist;
+        const ny = dy / dist;
+        // 8-way conversion with clean diagonal zones
+        applyDirs({
+          left: nx < -0.38,
+          right: nx > 0.38,
+          up: ny < -0.42,
+          down: ny > 0.38,
+        });
+      } else {
+        // 4-Way DuckStation D-Pad with continuous sliding & diagonal support
+        const deadzone = maxR * 0.18;
+        if (dist < deadzone) {
+          applyDirs(EMPTY_DIRS);
+          return;
+        }
+        const nx = dx / dist;
+        const ny = dy / dist;
+        applyDirs({
+          left: nx < -0.36,
+          right: nx > 0.36,
+          up: ny < -0.4,
+          down: ny > 0.36,
+        });
+      }
+    },
+    [analogMode, applyDirs]
+  );
+
+  const handleLeftPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (leftPointerIdRef.current !== null) return;
+    leftPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unavailable
+    }
+    updateLeftFromPoint(e.clientX, e.clientY);
+  };
+
+  const handleLeftPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (leftPointerIdRef.current !== e.pointerId) return;
+    e.preventDefault();
+    updateLeftFromPoint(e.clientX, e.clientY);
+  };
+
+  const handleLeftPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (leftPointerIdRef.current !== e.pointerId) return;
+    e.preventDefault();
+    leftPointerIdRef.current = null;
+    applyDirs(EMPTY_DIRS);
+    setStickOffset({ x: 0, y: 0 });
+  };
+
+  const handleFaceDown =
+    (action: FaceActionKey) => (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      const set = facePointersRef.current[action];
+      const wasEmpty = set.size === 0;
+      set.add(e.pointerId);
+      if (wasEmpty) {
+        onActionChange(action, true);
+        setActiveFace((prev) => ({ ...prev, [action]: true }));
+      }
+    };
+
+  const handleFaceUp =
+    (action: FaceActionKey) => (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const set = facePointersRef.current[action];
+      if (!set.has(e.pointerId)) return;
+      set.delete(e.pointerId);
+      if (set.size === 0) {
+        onActionChange(action, false);
+        setActiveFace((prev) => ({ ...prev, [action]: false }));
+      }
+    };
+
+  const isPortrait = layout === 'portrait';
+  const padSizeClass = isPortrait
+    ? 'w-[146px] h-[146px]'
+    : 'w-[132px] h-[132px]';
+  const diamondSizeClass = isPortrait
+    ? 'w-[152px] h-[152px]'
+    : 'w-[138px] h-[138px]';
+  const faceBtnSizeClass = isPortrait ? 'w-[52px] h-[52px]' : 'w-[48px] h-[48px]';
+
+  const baseTouchGuardStyle: React.CSSProperties = {
+    touchAction: 'none',
+    userSelect: 'none',
+    WebkitUserSelect: 'none',
+    WebkitTouchCallout: 'none',
+  };
+
+  const renderFaceSymbol = (
+    symbol: 'square' | 'cross' | 'triangle' | 'circle'
+  ) => {
+    const stroke = 'rgba(255,255,255,0.92)';
+    switch (symbol) {
+      case 'square':
+        return (
+          <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+            <rect
+              x="5"
+              y="5"
+              width="14"
+              height="14"
+              fill="none"
+              stroke={stroke}
+              strokeWidth="2"
+            />
+          </svg>
+        );
+      case 'cross':
+        return (
+          <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+            <line
+              x1="5.5"
+              y1="5.5"
+              x2="18.5"
+              y2="18.5"
+              stroke={stroke}
+              strokeWidth="2.1"
+              strokeLinecap="square"
+            />
+            <line
+              x1="18.5"
+              y1="5.5"
+              x2="5.5"
+              y2="18.5"
+              stroke={stroke}
+              strokeWidth="2.1"
+              strokeLinecap="square"
+            />
+          </svg>
+        );
+      case 'triangle':
+        return (
+          <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+            <polygon
+              points="12,4.5 19.5,18.5 4.5,18.5"
+              fill="none"
+              stroke={stroke}
+              strokeWidth="2"
+              strokeLinejoin="miter"
+            />
+          </svg>
+        );
+      case 'circle':
+        return (
+          <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+            <circle
+              cx="12"
+              cy="12"
+              r="7.2"
+              fill="none"
+              stroke={stroke}
+              strokeWidth="2"
+            />
+          </svg>
+        );
+    }
+  };
+
+  const leftSection = (
+    <div
+      ref={leftPadRef}
+      onPointerDown={handleLeftPointerDown}
+      onPointerMove={handleLeftPointerMove}
+      onPointerUp={handleLeftPointerUp}
+      onPointerCancel={handleLeftPointerUp}
+      onContextMenu={(e) => e.preventDefault()}
+      style={baseTouchGuardStyle}
+      className={`pointer-events-auto relative ${padSizeClass} flex items-center justify-center shrink-0 transition-opacity duration-100 ${
+        !isPortrait
+          ? dirs.up || dirs.down || dirs.left || dirs.right
+            ? 'opacity-95'
+            : 'opacity-55'
+          : 'opacity-100'
+      }`}
+    >
+      {analogMode ? (
+        /* DuckStation Virtual Analog Stick */
+        <div className="relative w-full h-full rounded-full border-[1.5px] border-white/75 bg-black/35 flex items-center justify-center">
+          <div className="w-3 h-3 rounded-full border border-white/30" />
+          <div
+            className="absolute w-[56px] h-[56px] rounded-full border-[1.5px] border-white/85 bg-zinc-800/85 shadow-[inset_0_0_12px_rgba(255,255,255,0.18)]"
+            style={{
+              transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`,
+              backgroundColor:
+                dirs.up || dirs.down || dirs.left || dirs.right
+                  ? 'rgba(113,113,122,0.92)'
+                  : 'rgba(39,39,42,0.85)',
+            }}
+          />
+        </div>
+      ) : (
+        /* DuckStation 4-Way PlayStation Pentagon D-Pad */
+        <svg
+          viewBox="0 0 160 160"
+          className="w-full h-full overflow-visible"
+          aria-label="Direcional D-Pad"
+        >
+          {/* UP arrow pentagon pointing to center */}
+          <polygon
+            points="60,8 100,8 100,48 80,68 60,48"
+            fill={dirs.up ? 'rgba(255,255,255,0.34)' : 'rgba(0,0,0,0.42)'}
+            stroke={dirs.up ? '#ffffff' : 'rgba(255,255,255,0.75)'}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="80,20 88,33 72,33"
+            fill={dirs.up ? '#ffffff' : 'rgba(255,255,255,0.55)'}
+          />
+
+          {/* DOWN arrow pentagon pointing to center */}
+          <polygon
+            points="60,152 100,152 100,112 80,92 60,112"
+            fill={dirs.down ? 'rgba(255,255,255,0.34)' : 'rgba(0,0,0,0.42)'}
+            stroke={dirs.down ? '#ffffff' : 'rgba(255,255,255,0.75)'}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="80,140 88,127 72,127"
+            fill={dirs.down ? '#ffffff' : 'rgba(255,255,255,0.55)'}
+          />
+
+          {/* LEFT arrow pentagon pointing to center */}
+          <polygon
+            points="8,60 8,100 48,100 68,80 48,60"
+            fill={dirs.left ? 'rgba(255,255,255,0.34)' : 'rgba(0,0,0,0.42)'}
+            stroke={dirs.left ? '#ffffff' : 'rgba(255,255,255,0.75)'}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="20,80 33,72 33,88"
+            fill={dirs.left ? '#ffffff' : 'rgba(255,255,255,0.55)'}
+          />
+
+          {/* RIGHT arrow pentagon pointing to center */}
+          <polygon
+            points="152,60 152,100 112,100 92,80 112,60"
+            fill={dirs.right ? 'rgba(255,255,255,0.34)' : 'rgba(0,0,0,0.42)'}
+            stroke={dirs.right ? '#ffffff' : 'rgba(255,255,255,0.75)'}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="140,80 127,72 127,88"
+            fill={dirs.right ? '#ffffff' : 'rgba(255,255,255,0.55)'}
+          />
+        </svg>
+      )}
+    </div>
+  );
+
+  const centerSection = (
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      style={baseTouchGuardStyle}
+      className={`pointer-events-auto flex items-center justify-center gap-3.5 transition-opacity duration-100 ${
+        !isPortrait
+          ? centerPressed
+            ? 'opacity-95'
+            : 'opacity-55'
+          : 'opacity-100'
+      }`}
+    >
+      {/* SELECT (Horizontal rectangle) -> Tela de Especiais (Shift) */}
+      <button
+        type="button"
+        aria-label="Select - Lista de Especiais"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCenterPressed('select');
+          onSelectPress();
+        }}
+        onPointerUp={() => setCenterPressed(null)}
+        onPointerCancel={() => setCenterPressed(null)}
+        onPointerLeave={() => setCenterPressed(null)}
+        className="flex flex-col items-center gap-1 cursor-pointer p-1.5"
+      >
+        <span
+          className="w-[34px] h-[16px] border-[1.5px] transition-colors"
+          style={{
+            borderColor:
+              centerPressed === 'select' ? '#fff' : 'rgba(255,255,255,0.75)',
+            backgroundColor:
+              centerPressed === 'select'
+                ? 'rgba(255,255,255,0.35)'
+                : 'rgba(0,0,0,0.45)',
+          }}
+        />
+        <span className="font-ui text-[9px] tracking-wider text-white/75 font-bold">
+          ESPECIAIS
+        </span>
+      </button>
+
+      {/* ANALOG TOGGLE (Small circle with center dot) -> Switches D-Pad <-> Analog */}
+      <button
+        type="button"
+        aria-label="Alternar D-Pad e Analógico"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCenterPressed('analog');
+          leftPointerIdRef.current = null;
+          applyDirs(EMPTY_DIRS);
+          setStickOffset({ x: 0, y: 0 });
+          setAnalogMode((prev) => !prev);
+        }}
+        onPointerUp={() => setCenterPressed(null)}
+        onPointerCancel={() => setCenterPressed(null)}
+        onPointerLeave={() => setCenterPressed(null)}
+        className="flex flex-col items-center gap-1 cursor-pointer p-1.5"
+      >
+        <span
+          className="w-[24px] h-[24px] rounded-full border-[1.5px] flex items-center justify-center transition-colors"
+          style={{
+            borderColor: analogMode ? '#38bdf8' : 'rgba(255,255,255,0.75)',
+            backgroundColor:
+              centerPressed === 'analog'
+                ? 'rgba(255,255,255,0.35)'
+                : analogMode
+                  ? 'rgba(56,189,248,0.22)'
+                  : 'rgba(0,0,0,0.45)',
+          }}
+        >
+          <span
+            className="w-[6px] h-[6px] rounded-full"
+            style={{
+              backgroundColor: analogMode ? '#38bdf8' : 'rgba(255,255,255,0.85)',
+            }}
+          />
+        </span>
+        <span className="font-ui text-[9px] tracking-wider text-white/75 font-bold">
+          {analogMode ? 'ANALOG' : 'D-PAD'}
+        </span>
+      </button>
+
+      {/* START / PAUSE (Right-pointing triangle) -> Pause (Enter) */}
+      <button
+        type="button"
+        aria-label="Pause"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCenterPressed('pause');
+          onPausePress();
+        }}
+        onPointerUp={() => setCenterPressed(null)}
+        onPointerCancel={() => setCenterPressed(null)}
+        onPointerLeave={() => setCenterPressed(null)}
+        className="flex flex-col items-center gap-1 cursor-pointer p-1.5"
+      >
+        <svg viewBox="0 0 34 18" className="w-[34px] h-[16px]" aria-hidden="true">
+          <polygon
+            points="3,2 31,9 3,16"
+            fill={
+              centerPressed === 'pause'
+                ? 'rgba(255,255,255,0.35)'
+                : 'rgba(0,0,0,0.45)'
+            }
+            stroke={
+              centerPressed === 'pause' ? '#fff' : 'rgba(255,255,255,0.75)'
+            }
+            strokeWidth="1.7"
+            strokeLinejoin="miter"
+          />
+        </svg>
+        <span className="font-ui text-[9px] tracking-wider text-white/75 font-bold">
+          PAUSE
+        </span>
+      </button>
+    </div>
+  );
+
+  const rightSection = (
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      style={baseTouchGuardStyle}
+      className={`pointer-events-auto relative ${diamondSizeClass} shrink-0`}
+    >
+      {FACE_BUTTONS.map((btn) => {
+        const pressed = activeFace[btn.action];
+        return (
+          <button
+            key={btn.action}
+            type="button"
+            aria-label={btn.label}
+            onPointerDown={handleFaceDown(btn.action)}
+            onPointerUp={handleFaceUp(btn.action)}
+            onPointerCancel={handleFaceUp(btn.action)}
+            onContextMenu={(e) => e.preventDefault()}
+            style={{
+              ...baseTouchGuardStyle,
+              borderColor: pressed ? '#ffffff' : 'rgba(255,255,255,0.75)',
+              backgroundColor: pressed
+                ? 'rgba(255,255,255,0.34)'
+                : 'rgba(0,0,0,0.45)',
+            }}
+            className={`absolute ${btn.positionClass} ${faceBtnSizeClass} rounded-full border-[1.5px] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-opacity duration-75 ${
+              !isPortrait ? (pressed ? 'opacity-95' : 'opacity-55') : 'opacity-100'
+            }`}
+          >
+            {renderFaceSymbol(btn.symbol)}
+            <span className="font-ui text-[8px] leading-none tracking-wider text-white/85 font-bold">
+              {btn.label}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (isPortrait) {
+    // Portrait Mode: Solid black lower half housing spacious DuckStation controller below 16:9 canvas
+    return (
+      <div
+        onContextMenu={(e) => e.preventDefault()}
+        style={baseTouchGuardStyle}
+        className="w-full flex-1 bg-black flex flex-col items-center justify-between px-4 py-4 overflow-hidden"
+      >
+        <div className="w-full max-w-[460px] flex-1 flex items-center justify-between gap-2">
+          {leftSection}
+          {rightSection}
+        </div>
+        <div className="pt-1 pb-1">{centerSection}</div>
+      </div>
+    );
+  }
+
+  // Landscape Mode: Translucent overlay on left, right, and bottom-center over fullscreen canvas
+  return (
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      style={baseTouchGuardStyle}
+      className="pointer-events-none fixed inset-0 z-30 flex items-end justify-between px-5 pb-3"
+    >
+      <div className="mb-1">{leftSection}</div>
+      <div className="mb-0.5">{centerSection}</div>
+      <div className="mb-1">{rightSection}</div>
+    </div>
+  );
+};

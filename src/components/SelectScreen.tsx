@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { ASSET_URLS, FIGHTERS_ROSTER } from '../game/roster';
 import { sound } from '../game/sound';
 import { FighterId, GameAssets, GameMode } from '../game/types';
@@ -13,6 +13,8 @@ interface SelectScreenProps {
   onToggleFullscreen: () => void;
   isMuted: boolean;
   onToggleMute: () => void;
+  touchControlsEnabled: boolean;
+  onToggleTouchControls: () => void;
 }
 
 const IdleSpritePreview: React.FC<{
@@ -41,17 +43,19 @@ const IdleSpritePreview: React.FC<{
           (canvas.height - 20) / cell.height,
           (canvas.width - 20) / cell.width
         );
+        const breathY = 1 + (Math.sin(now * 0.006) * 0.5 + 0.5) * 0.015;
         const w = Math.round(cell.width * scale);
-        const h = Math.round(cell.height * scale);
-        const bob = Math.sin(now * 0.008) * 3;
+        const h = Math.round(cell.height * scale * breathY);
+        const groundY = canvas.height - 14;
 
-        // Ground shadow
-        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        // Ground shadow fixed on groundY
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
         ctx.beginPath();
-        ctx.ellipse(canvas.width / 2, canvas.height - 10, 44, 9, 0, 0, Math.PI * 2);
+        ctx.ellipse(canvas.width / 2, groundY, 46, 9, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.translate(canvas.width / 2, canvas.height - 12 + bob);
+        // Feet firmly anchored on groundY + 4 overlapping shadow center
+        ctx.translate(canvas.width / 2, groundY + 4);
         ctx.scale(facing, 1);
         ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
         ctx.restore();
@@ -82,6 +86,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   onToggleFullscreen,
   isMuted,
   onToggleMute,
+  touchControlsEnabled,
+  onToggleTouchControls,
 }) => {
   const isTwoPlayer = mode === 'PVP' || mode === 'BONUS_2P';
   const isBonus = mode === 'BONUS_1P' || mode === 'BONUS_2P';
@@ -226,14 +232,36 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleMute}
-          title={isMuted ? 'Ativar Som' : 'Silenciar'}
-          className="flex items-center justify-center w-9 h-9 bg-slate-950/85 border-2 border-slate-500 text-slate-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer shrink-0"
-        >
-          {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              sound.unlock();
+              sound.menuMove();
+              onToggleTouchControls();
+            }}
+            title={
+              touchControlsEnabled
+                ? 'Ocultar Controles Virtuais'
+                : 'Mostrar Controles Virtuais'
+            }
+            className={`flex items-center justify-center w-9 h-9 border-2 cursor-pointer transition-colors ${
+              touchControlsEnabled
+                ? 'bg-sky-500/25 border-sky-400 text-sky-300'
+                : 'bg-slate-950/85 border-slate-500 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+            }`}
+          >
+            <Gamepad2 size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleMute}
+            title={isMuted ? 'Ativar Som' : 'Silenciar'}
+            className="flex items-center justify-center w-9 h-9 bg-slate-950/85 border-2 border-slate-500 text-slate-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer shrink-0"
+          >
+            {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          </button>
+        </div>
       </div>
 
       {/* Main Split Preview + Roster Cards */}

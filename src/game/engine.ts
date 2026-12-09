@@ -267,6 +267,10 @@ export class OfficeFighterEngine {
     }
   }
 
+  private getGroundY(): number {
+    return this.kwid?.active ? KWID_GROUND_Y : GROUND_Y;
+  }
+
   private createFighter(
     slot: 1 | 2,
     id: FighterId,
@@ -274,13 +278,16 @@ export class OfficeFighterEngine {
     isAltPalette: boolean
   ): RuntimeFighter {
     const config = getFighterConfig(id);
+    const groundY = this.mode === 'BONUS_1P' || this.mode === 'BONUS_2P'
+      ? KWID_GROUND_Y
+      : GROUND_Y;
     return {
       slot,
       config,
       isCpu,
       isAltPalette,
       x: slot === 1 ? 340 : 940,
-      y: GROUND_Y,
+      y: groundY,
       vx: 0,
       vy: 0,
       facing: slot === 1 ? 1 : -1,
@@ -390,7 +397,7 @@ export class OfficeFighterEngine {
     facing: 1 | -1
   ): void {
     f.x = startX;
-    f.y = GROUND_Y;
+    f.y = this.getGroundY();
     f.vx = 0;
     f.vy = 0;
     f.facing = facing;
@@ -709,7 +716,7 @@ export class OfficeFighterEngine {
       if (Math.random() < 0.65) {
         this.particles.push({
           x: f.x + f.broomDir * 48,
-          y: GROUND_Y - 12 - Math.random() * 24,
+          y: this.getGroundY() - 12 - Math.random() * 24,
           vx: -f.broomDir * (90 + Math.random() * 140),
           vy: -30 - Math.random() * 90,
           size: 6 + Math.random() * 6,
@@ -848,8 +855,9 @@ export class OfficeFighterEngine {
     if (!f.grounded) {
       f.vy += GRAVITY * dt;
       f.y += f.vy * dt;
-      if (f.y >= GROUND_Y) {
-        f.y = GROUND_Y;
+      const groundY = this.getGroundY();
+      if (f.y >= groundY) {
+        f.y = groundY;
         f.vy = 0;
         f.grounded = true;
         f.scaleX = 1.14;
@@ -923,7 +931,8 @@ export class OfficeFighterEngine {
       // crossing behind & in front of him at varied heights!
       f.actionDuration = 0.62;
       const startX = f.facing === 1 ? -110 : CANVAS_WIDTH + 110;
-      const heights = [GROUND_Y - 195, GROUND_Y - 135, GROUND_Y - 225, GROUND_Y - 95, GROUND_Y - 165];
+      const gy = this.getGroundY();
+      const heights = [gy - 195, gy - 135, gy - 225, gy - 95, gy - 165];
       const layers: Array<'back' | 'front'> = ['back', 'front', 'back', 'front', 'front'];
 
       for (let i = 0; i < 5; i++) {
@@ -1023,7 +1032,7 @@ export class OfficeFighterEngine {
           kind: 'FIRE_PILLAR',
           ownerSlot: f.slot,
           x: pillarX,
-          y: GROUND_Y + 6,
+          y: this.getGroundY() + 6,
           delay: idx * 0.14,
           age: 0,
           duration: 0.95,
@@ -1051,7 +1060,7 @@ export class OfficeFighterEngine {
     if (opp) {
       return { x: opp.x, y: opp.y };
     }
-    return { x: CANVAS_WIDTH / 2, y: GROUND_Y };
+    return { x: CANVAS_WIDTH / 2, y: this.getGroundY() };
   }
 
   // =========================================================================
@@ -1374,8 +1383,8 @@ export class OfficeFighterEngine {
     const prevStage = this.kwid.stage;
     this.kwid.hp = Math.max(0, this.kwid.hp - hitInfo.damage);
     this.kwid.hitFlashTimer = 0.11;
-    this.kwid.shakeTimer = hitInfo.isHeavy ? 0.24 : 0.14;
-    this.kwid.shakeIntensity = hitInfo.isHeavy ? 11 : 6;
+    this.kwid.shakeTimer = 0.15;
+    this.kwid.shakeIntensity = hitInfo.isHeavy ? 9 : 5;
 
     // Update Kwid damage stage: 100-76% (0), 75-41% (1), 40-1% (2), 0% (3)
     const pct = (this.kwid.hp / this.kwid.maxHp) * 100;
@@ -2029,15 +2038,18 @@ export class OfficeFighterEngine {
 
   private renderFighterShadow(f: RuntimeFighter): void {
     const ctx = this.ctx;
-    const heightAboveGround = Math.max(0, GROUND_Y - f.y);
-    const factor = Math.max(0.45, 1 - heightAboveGround / 380);
-    const rx = (f.action === 'KO' ? 95 : 58) * factor;
-    const ry = 13 * factor;
+    const groundY = this.getGroundY();
+    const heightAboveGround = Math.max(0, groundY - f.y);
+    const factor = Math.max(0.4, 1 - heightAboveGround / 360);
+    const isKoGrounded = f.action === 'KO' && f.grounded;
+    const rx = (isKoGrounded ? 108 : 60) * factor;
+    const ry = (isKoGrounded ? 15 : 13) * factor;
+    const alpha = Math.max(0.18, 0.52 * factor);
 
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.fillStyle = `rgba(0, 0, 0, ${alpha.toFixed(2)})`;
     ctx.beginPath();
-    ctx.ellipse(f.x, GROUND_Y + 4, rx, ry, 0, 0, Math.PI * 2);
+    ctx.ellipse(Math.round(f.x), groundY, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -2085,16 +2097,23 @@ export class OfficeFighterEngine {
       : sprites.cells[cellIdx];
     if (!cell) return;
 
-    const drawW = Math.round(cell.width * sprites.scale * f.scaleX);
-    const drawH = Math.round(cell.height * sprites.scale * f.scaleY);
+    // Subtle breathing strictly via foot-anchored scaleY (1.0 -> 1.015), NEVER moving y!
+    const idleBreathScaleY =
+      f.grounded && f.action === 'IDLE'
+        ? 1 + (Math.sin(performance.now() * 0.006 + f.slot) * 0.5 + 0.5) * 0.015
+        : 1;
 
-    // Subtle idle breathing bob (1-2px)
-    const idleBob =
-      f.action === 'IDLE' ? Math.sin(performance.now() * 0.008 + f.slot) * 2.5 : 0;
+    const drawW = Math.round(cell.width * sprites.scale * f.scaleX);
+    const drawH = Math.round(
+      cell.height * sprites.scale * f.scaleY * idleBreathScaleY
+    );
+
+    // Anchor bottom edge at f.y + 4 so shoes overlap center of ground shadow with zero gap
+    const drawBaseY = Math.round(f.y + 4);
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    ctx.translate(Math.round(f.x), Math.round(f.y + idleBob));
+    ctx.translate(Math.round(f.x), drawBaseY);
     ctx.scale(f.facing, 1);
 
     // Hit white flash feedback
@@ -2102,7 +2121,7 @@ export class OfficeFighterEngine {
       ctx.filter = 'brightness(2.2) contrast(1.1)';
     }
 
-    // Bottom-center anchoring at (0, 0)
+    // Bottom-center anchoring strictly at (0, 0)
     ctx.drawImage(cell.canvas, Math.round(-drawW / 2), -drawH, drawW, drawH);
     ctx.filter = 'none';
 
@@ -2123,9 +2142,17 @@ export class OfficeFighterEngine {
       ctx.font = 'bold 12px "Press Start 2P", monospace';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#000000';
-      ctx.fillText(f.slot === 1 ? 'P1' : 'P2', Math.round(f.x) + 2, Math.round(f.y - drawH - 12));
+      ctx.fillText(
+        f.slot === 1 ? 'P1' : 'P2',
+        Math.round(f.x) + 2,
+        Math.round(drawBaseY - drawH - 12)
+      );
       ctx.fillStyle = f.slot === 1 ? '#38bdf8' : '#facc15';
-      ctx.fillText(f.slot === 1 ? 'P1' : 'P2', Math.round(f.x), Math.round(f.y - drawH - 14));
+      ctx.fillText(
+        f.slot === 1 ? 'P1' : 'P2',
+        Math.round(f.x),
+        Math.round(drawBaseY - drawH - 14)
+      );
       ctx.restore();
     }
   }
@@ -2140,24 +2167,38 @@ export class OfficeFighterEngine {
     const drawW = Math.round(cell.width * scale);
     const drawH = Math.round(cell.height * scale);
 
+    // Rock-solid on asphalt; trembles only during brief ~150ms hit impact
     let ox = 0;
     let oy = 0;
     if (this.kwid.shakeTimer > 0) {
-      ox = Math.round((Math.random() - 0.5) * 2 * this.kwid.shakeIntensity);
-      oy = Math.round((Math.random() - 0.5) * this.kwid.shakeIntensity);
+      const decay = Math.min(1, this.kwid.shakeTimer / 0.15);
+      ox = Math.round((Math.random() - 0.5) * 2 * this.kwid.shakeIntensity * decay);
+      oy = Math.round((Math.random() - 0.5) * 4 * decay);
     }
 
-    // Ground shadow under Kwid
+    // Wide dark oval shadow fixed firmly on KWID_GROUND_Y
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
     ctx.beginPath();
-    ctx.ellipse(this.kwid.x, this.kwid.y + 4, drawW * 0.46, 18, 0, 0, Math.PI * 2);
+    ctx.ellipse(
+      Math.round(this.kwid.x),
+      KWID_GROUND_Y,
+      drawW * 0.48,
+      20,
+      0,
+      0,
+      Math.PI * 2
+    );
     ctx.fill();
     ctx.restore();
 
+    // Base of Kwid tires anchored firmly at KWID_GROUND_Y + 6 overlapping the shadow
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    ctx.translate(Math.round(this.kwid.x + ox), Math.round(this.kwid.y + oy));
+    ctx.translate(
+      Math.round(this.kwid.x + ox),
+      Math.round(KWID_GROUND_Y + 6 + oy)
+    );
     if (this.kwid.hitFlashTimer > 0) {
       ctx.filter = 'brightness(1.85)';
     }

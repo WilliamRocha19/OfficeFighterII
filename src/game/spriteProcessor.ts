@@ -124,25 +124,33 @@ function sliceAndTrimGrid(
       let maxX = -1;
       let maxY = -1;
 
-      // Require alpha > 24 and at least 1 neighbor with alpha > 24 to ignore isolated 1px JPEG dust
+      const alphaThreshold = 80;
+      const rowSolidCounts = new Int32Array(sh);
+
+      // Require alpha > 80 and >= 2 opaque neighbors to eliminate stray JPEG chroma specks
       for (let y = 0; y < sh; y++) {
         for (let x = 0; x < sw; x++) {
           const a = d[(y * sw + x) * 4 + 3];
-          if (a <= 24) continue;
+          if (a <= alphaThreshold) continue;
 
-          // Check neighbor support to filter single-pixel artifacts
           let neighbors = 0;
-          if (x > 0 && d[(y * sw + (x - 1)) * 4 + 3] > 24) neighbors++;
-          if (x < sw - 1 && d[(y * sw + (x + 1)) * 4 + 3] > 24) neighbors++;
-          if (y > 0 && d[((y - 1) * sw + x) * 4 + 3] > 24) neighbors++;
-          if (y < sh - 1 && d[((y + 1) * sw + x) * 4 + 3] > 24) neighbors++;
-          if (neighbors === 0) continue;
+          if (x > 0 && d[(y * sw + (x - 1)) * 4 + 3] > alphaThreshold) neighbors++;
+          if (x < sw - 1 && d[(y * sw + (x + 1)) * 4 + 3] > alphaThreshold) neighbors++;
+          if (y > 0 && d[((y - 1) * sw + x) * 4 + 3] > alphaThreshold) neighbors++;
+          if (y < sh - 1 && d[((y + 1) * sw + x) * 4 + 3] > alphaThreshold) neighbors++;
+          if (neighbors < 2) continue;
 
+          rowSolidCounts[y]++;
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;
         }
+      }
+
+      // Trim any wispy 1-2px residue rows at the very bottom so maxY sits strictly on shoe soles / Kwid tires
+      while (maxY > minY && rowSolidCounts[maxY] < 3) {
+        maxY--;
       }
 
       if (maxX < minX || maxY < minY) {

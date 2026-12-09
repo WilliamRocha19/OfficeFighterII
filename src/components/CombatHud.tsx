@@ -1,5 +1,5 @@
 import React from 'react';
-import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { GameAssets, MatchHudState } from '../game/types';
 
 interface CombatHudProps {
@@ -9,6 +9,8 @@ interface CombatHudProps {
   onToggleFullscreen: () => void;
   isMuted: boolean;
   onToggleMute: () => void;
+  touchControlsEnabled: boolean;
+  onToggleTouchControls: () => void;
   onTriggerPause: () => void;
   onTriggerCommandList: () => void;
 }
@@ -93,6 +95,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onToggleFullscreen,
   isMuted,
   onToggleMute,
+  touchControlsEnabled,
+  onToggleTouchControls,
   onTriggerPause,
   onTriggerCommandList,
 }) => {
@@ -117,22 +121,40 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   );
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between px-5 pt-3.5 pb-2.5">
+    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between px-5 pt-3 pb-1.5">
       {/* TOP HUD CLUSTER */}
       <div className="relative w-full">
-        {/* Mute button top-right corner */}
-        <button
-          type="button"
-          onClick={onToggleMute}
-          title={isMuted ? 'Ativar Som' : 'Silenciar'}
-          className="pointer-events-auto absolute top-0 right-0 z-30 flex items-center justify-center w-9 h-9 bg-slate-950/90 border-2 border-slate-500 text-slate-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
-        >
-          {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-        </button>
+        {/* Discrete Gamepad + Mute icons top-right corner */}
+        <div className="pointer-events-auto absolute top-0 right-0 z-30 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleTouchControls}
+            title={
+              touchControlsEnabled
+                ? 'Ocultar Controles Virtuais'
+                : 'Mostrar Controles Virtuais'
+            }
+            className={`flex items-center justify-center w-9 h-9 border-2 cursor-pointer transition-colors ${
+              touchControlsEnabled
+                ? 'bg-sky-500/25 border-sky-400 text-sky-300'
+                : 'bg-slate-950/90 border-slate-500 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+            }`}
+          >
+            <Gamepad2 size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleMute}
+            title={isMuted ? 'Ativar Som' : 'Silenciar'}
+            className="flex items-center justify-center w-9 h-9 bg-slate-950/90 border-2 border-slate-500 text-slate-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
+          >
+            {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          </button>
+        </div>
 
         {!isBonus && hud.p2 ? (
           /* ================= NORMAL FIGHT HUD ================= */
-          <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-5 pr-12">
+          <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-5 pr-[92px]">
             {/* P1 Side */}
             <div className="flex items-start gap-2.5">
               <div className="w-14 h-14 shrink-0 bg-slate-950/90 border-2 border-sky-400 overflow-hidden shadow-[0_3px_0_#000]">
@@ -274,7 +296,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </div>
         ) : (
           /* ================= BONUS STAGE KWID HUD ================= */
-          <div className="flex flex-col gap-2 pr-12">
+          <div className="flex flex-col gap-2 pr-[92px]">
             <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-3">
               {/* P1 Score Card */}
               <div className="flex items-center gap-2.5">

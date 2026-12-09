@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CombatHud } from './components/CombatHud';
+import { DuckStationControls } from './components/DuckStationControls';
 import { CommandListOverlay, PauseOverlay } from './components/Overlays';
 import { SelectScreen } from './components/SelectScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { VictoryScreen } from './components/VictoryScreen';
 import { OfficeFighterEngine } from './game/engine';
-import { InputManager } from './game/input';
+import { InputManager, PlayerActionKey } from './game/input';
 import { sound } from './game/sound';
 import { loadAndProcessAssets } from './game/spriteProcessor';
 import {
@@ -18,6 +19,15 @@ import {
   MatchResult,
   ScreenState,
 } from './game/types';
+
+function detectMobileTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(pointer: coarse)').matches ||
+    navigator.maxTouchPoints > 0 ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  );
+}
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>('LOADING');
@@ -36,12 +46,17 @@ export default function App() {
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
-  const [stageScale, setStageScale] = useState(() => {
-    if (typeof window === 'undefined') return 1;
+  const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(
+    () => detectMobileTouchDevice()
+  );
+
+  const [viewportSize, setViewportSize] = useState(() => {
+    if (typeof window === 'undefined') return { w: CANVAS_WIDTH, h: CANVAS_HEIGHT };
     const vv = window.visualViewport;
-    const vw = Math.max(1, (vv ? vv.width : window.innerWidth) - 2);
-    const vh = Math.max(1, (vv ? vv.height : window.innerHeight) - 2);
-    return Math.min(vw / CANVAS_WIDTH, vh / CANVAS_HEIGHT);
+    return {
+      w: Math.max(1, vv ? vv.width : window.innerWidth),
+      h: Math.max(1, vv ? vv.height : window.innerHeight),
+    };
   });
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -50,11 +65,10 @@ export default function App() {
   const inputRef = useRef<InputManager | null>(null);
 
   // Measure actual visible mobile/desktop viewport (including visualViewport & safe-area)
-  // and uniformly scale the exact 1280x720 arcade stage
   useEffect(() => {
     let orientTimeout: number | null = null;
 
-    const updateScale = () => {
+    const updateViewport = () => {
       const el = viewportRef.current;
       const rect = el?.getBoundingClientRect();
       const vv = window.visualViewport;
@@ -67,10 +81,7 @@ export default function App() {
         vv ? vv.height : window.innerHeight
       );
       if (vw > 0 && vh > 0) {
-        // Subtract 2px safety margin so borders never clip on sub-pixel mobile DPR
-        const safeW = Math.max(1, vw - 2);
-        const safeH = Math.max(1, vh - 2);
-        setStageScale(Math.min(safeW / CANVAS_WIDTH, safeH / CANVAS_HEIGHT));
+        setViewportSize({ w: vw, h: vh });
       }
       if (window.scrollX !== 0 || window.scrollY !== 0) {
         window.scrollTo(0, 0);
@@ -78,27 +89,27 @@ export default function App() {
     };
 
     const handleOrientation = () => {
-      updateScale();
+      updateViewport();
       if (orientTimeout !== null) window.clearTimeout(orientTimeout);
-      orientTimeout = window.setTimeout(updateScale, 180);
+      orientTimeout = window.setTimeout(updateViewport, 180);
     };
 
-    updateScale();
-    const ro = new ResizeObserver(updateScale);
+    updateViewport();
+    const ro = new ResizeObserver(updateViewport);
     if (viewportRef.current) ro.observe(viewportRef.current);
-    window.addEventListener('resize', updateScale);
+    window.addEventListener('resize', updateViewport);
     window.addEventListener('orientationchange', handleOrientation);
-    window.visualViewport?.addEventListener('resize', updateScale);
-    window.visualViewport?.addEventListener('scroll', updateScale);
+    window.visualViewport?.addEventListener('resize', updateViewport);
+    window.visualViewport?.addEventListener('scroll', updateViewport);
     document.addEventListener('fullscreenchange', handleOrientation);
 
     return () => {
       if (orientTimeout !== null) window.clearTimeout(orientTimeout);
       ro.disconnect();
-      window.removeEventListener('resize', updateScale);
+      window.removeEventListener('resize', updateViewport);
       window.removeEventListener('orientationchange', handleOrientation);
-      window.visualViewport?.removeEventListener('resize', updateScale);
-      window.visualViewport?.removeEventListener('scroll', updateScale);
+      window.visualViewport?.removeEventListener('resize', updateViewport);
+      window.visualViewport?.removeEventListener('scroll', updateViewport);
       document.removeEventListener('fullscreenchange', handleOrientation);
     };
   }, []);
@@ -149,6 +160,10 @@ export default function App() {
     setIsMuted(next);
   }, []);
 
+  const toggleTouchControls = useCallback(() => {
+    setTouchControlsEnabled((prev) => !prev);
+  }, []);
+
   // Mount & run isolated 60fps Canvas combat engine when PLAYING
   useEffect(() => {
     if (screen !== 'PLAYING' || !assets || !canvasRef.current) return;
@@ -181,7 +196,6 @@ export default function App() {
           sound.menuBack();
           return;
         }
-        // Only open pause here; PauseOverlay handles Enter when already paused
         if (!engine.isPaused()) {
           engine.setPaused(true);
           sound.menuSelect();
@@ -237,12 +251,64 @@ export default function App() {
     setScreen('PLAYING');
   }, [mode]);
 
+  const handleVirtualAction = useCallback(
+    (action: PlayerActionKey, pressed: boolean) => {
+      if (pressed) sound.unlock();
+      inputRef.current?.setVirtualAction(1, action, pressed);
+    },
+    []
+  );
+
+  const handleVirtualSelect = useCallback(() => {
+    sound.unlock();
+    const eng = engineRef.current;
+    if (!eng) return;
+    const next = !eng.isShowingCommandList();
+    eng.setShowCommandList(next);
+    if (next) sound.menuSelect();
+    else sound.menuBack();
+  }, []);
+
+  const handleVirtualPause = useCallback(() => {
+    sound.unlock();
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (eng.isShowingCommandList()) {
+      eng.setShowCommandList(false);
+      sound.menuBack();
+      return;
+    }
+    const next = !eng.isPaused();
+    eng.setPaused(next);
+    if (next) sound.menuSelect();
+    else sound.menuBack();
+  }, []);
+
+  const isPortrait = viewportSize.h > viewportSize.w;
+  const showPortraitDock =
+    screen === 'PLAYING' && touchControlsEnabled && isPortrait;
+  const showLandscapeOverlay =
+    screen === 'PLAYING' &&
+    touchControlsEnabled &&
+    !isPortrait &&
+    !hudState?.paused &&
+    !hudState?.showCommandList;
+
+  // Compute exact stage scale:
+  // - In Portrait + Touch Controls during Playing: fit 16:9 canvas cleanly at top (up to 52% height) so bottom half is solid black DuckStation dock
+  // - Everywhere else: fill viewport maintaining exact 16:9 ratio
+  const safeW = Math.max(1, viewportSize.w - 2);
+  const safeH = Math.max(
+    1,
+    showPortraitDock ? viewportSize.h * 0.52 : viewportSize.h - 2
+  );
+  const stageScale = Math.min(safeW / CANVAS_WIDTH, safeH / CANVAS_HEIGHT);
   const scaledW = Math.max(1, Math.floor(CANVAS_WIDTH * stageScale));
   const scaledH = Math.max(1, Math.floor(CANVAS_HEIGHT * stageScale));
 
   return (
     <main
-      className="fixed inset-0 w-full h-[100dvh] bg-[#05070d] overflow-hidden"
+      className="fixed inset-0 w-full h-[100dvh] bg-black overflow-hidden"
       style={{
         paddingTop: 'env(safe-area-inset-top)',
         paddingRight: 'env(safe-area-inset-right)',
@@ -253,7 +319,11 @@ export default function App() {
       {/* Safe inner measuring box */}
       <div
         ref={viewportRef}
-        className="w-full h-full flex items-center justify-center overflow-hidden"
+        className={`w-full h-full flex overflow-hidden ${
+          showPortraitDock
+            ? 'flex-col items-center justify-start bg-black'
+            : 'items-center justify-center bg-[#05070d]'
+        }`}
       >
         {/* Clipped visual footprint container with CSS containment so 1280px child never expands mobile layout */}
         <div
@@ -273,134 +343,152 @@ export default function App() {
               transform: `scale(${stageScale})`,
             }}
           >
-          {/* LOADING SCREEN */}
-          {screen === 'LOADING' && (
-            <div className="w-full h-full flex flex-col items-center justify-center bg-[#070b18] p-12 text-center">
-              <h1 className="font-arcade text-3xl text-amber-300 arcade-text-shadow mb-3">
-                OFFICE FIGHTER II
-              </h1>
-              <p className="font-ui text-lg text-sky-300 font-bold mb-8">
-                A BATALHA DA MESA ÚNICA
-              </p>
+            {/* LOADING SCREEN */}
+            {screen === 'LOADING' && (
+              <div className="w-full h-full flex flex-col items-center justify-center bg-[#070b18] p-12 text-center">
+                <h1 className="font-arcade text-3xl text-amber-300 arcade-text-shadow mb-3">
+                  OFFICE FIGHTER II
+                </h1>
+                <p className="font-ui text-lg text-sky-300 font-bold mb-8">
+                  A BATALHA DA MESA ÚNICA
+                </p>
 
-              {loadError ? (
-                <div className="max-w-lg bg-red-950/90 border-2 border-red-500 p-5 font-ui text-base text-red-200">
-                  {loadError}
-                </div>
-              ) : (
-                <div className="w-[480px]">
-                  <div className="w-full h-6 bg-slate-900 border-2 border-amber-400 p-0.5 mb-2.5">
-                    <div
-                      className="h-full bg-gradient-to-r from-sky-400 via-amber-400 to-orange-500 transition-[width] duration-150"
-                      style={{ width: `${loadPct}%` }}
-                    />
+                {loadError ? (
+                  <div className="max-w-lg bg-red-950/90 border-2 border-red-500 p-5 font-ui text-base text-red-200">
+                    {loadError}
                   </div>
-                  <div className="flex items-center justify-between font-ui text-sm text-slate-300 tabular-nums">
-                    <span>{loadLabel}</span>
-                    <span>{loadPct}%</span>
+                ) : (
+                  <div className="w-[480px]">
+                    <div className="w-full h-6 bg-slate-900 border-2 border-amber-400 p-0.5 mb-2.5">
+                      <div
+                        className="h-full bg-gradient-to-r from-sky-400 via-amber-400 to-orange-500 transition-[width] duration-150"
+                        style={{ width: `${loadPct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between font-ui text-sm text-slate-300 tabular-nums">
+                      <span>{loadLabel}</span>
+                      <span>{loadPct}%</span>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+            )}
 
-          {/* TITLE SCREEN */}
-          {screen === 'TITLE' && (
-            <>
-              <TitleScreen
-                onSelectMode={handleSelectMode}
-                onOpenCommandList={() => setTitleCommandListOpen(true)}
-                isOverlayOpen={titleCommandListOpen}
-                isFullscreen={isFullscreen}
-                onToggleFullscreen={toggleFullscreen}
-                isMuted={isMuted}
-                onToggleMute={toggleMute}
-              />
-              {titleCommandListOpen && (
-                <CommandListOverlay
-                  closeOnShift
-                  onClose={() => setTitleCommandListOpen(false)}
-                />
-              )}
-            </>
-          )}
-
-          {/* CHARACTER SELECT SCREEN */}
-          {screen === 'SELECT' && assets && (
-            <SelectScreen
-              mode={mode}
-              assets={assets}
-              onConfirm={handleConfirmFighters}
-              onBack={() => setScreen('TITLE')}
-              isFullscreen={isFullscreen}
-              onToggleFullscreen={toggleFullscreen}
-              isMuted={isMuted}
-              onToggleMute={toggleMute}
-            />
-          )}
-
-          {/* ACTIVE COMBAT STAGE */}
-          {screen === 'PLAYING' && assets && (
-            <div className="relative w-full h-full">
-              <canvas
-                ref={canvasRef}
-                width={CANVAS_WIDTH}
-                height={CANVAS_HEIGHT}
-                className="w-full h-full block pixelated"
-              />
-
-              {hudState && (
-                <CombatHud
-                  hud={hudState}
-                  assets={assets}
+            {/* TITLE SCREEN */}
+            {screen === 'TITLE' && (
+              <>
+                <TitleScreen
+                  onSelectMode={handleSelectMode}
+                  onOpenCommandList={() => setTitleCommandListOpen(true)}
+                  isOverlayOpen={titleCommandListOpen}
                   isFullscreen={isFullscreen}
                   onToggleFullscreen={toggleFullscreen}
                   isMuted={isMuted}
                   onToggleMute={toggleMute}
-                  onTriggerPause={() => {
-                    sound.unlock();
-                    engineRef.current?.setPaused(!engineRef.current.isPaused());
-                  }}
-                  onTriggerCommandList={() => {
-                    sound.unlock();
-                    engineRef.current?.setShowCommandList(
-                      !engineRef.current.isShowingCommandList()
-                    );
-                  }}
+                  touchControlsEnabled={touchControlsEnabled}
+                  onToggleTouchControls={toggleTouchControls}
                 />
-              )}
+                {titleCommandListOpen && (
+                  <CommandListOverlay
+                    closeOnShift
+                    onClose={() => setTitleCommandListOpen(false)}
+                  />
+                )}
+              </>
+            )}
 
-              {hudState?.paused && (
-                <PauseOverlay
-                  onResume={() => engineRef.current?.setPaused(false)}
-                  onRestart={() => engineRef.current?.restartMatch()}
-                  onChangeFighters={() => setScreen('SELECT')}
-                  onMainMenu={() => setScreen('TITLE')}
+            {/* CHARACTER SELECT SCREEN */}
+            {screen === 'SELECT' && assets && (
+              <SelectScreen
+                mode={mode}
+                assets={assets}
+                onConfirm={handleConfirmFighters}
+                onBack={() => setScreen('TITLE')}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                isMuted={isMuted}
+                onToggleMute={toggleMute}
+                touchControlsEnabled={touchControlsEnabled}
+                onToggleTouchControls={toggleTouchControls}
+              />
+            )}
+
+            {/* ACTIVE COMBAT STAGE */}
+            {screen === 'PLAYING' && assets && (
+              <div className="relative w-full h-full">
+                <canvas
+                  ref={canvasRef}
+                  width={CANVAS_WIDTH}
+                  height={CANVAS_HEIGHT}
+                  className="w-full h-full block pixelated"
                 />
-              )}
 
-              {hudState?.showCommandList && (
-                <CommandListOverlay
-                  onClose={() => engineRef.current?.setShowCommandList(false)}
-                />
-              )}
-            </div>
-          )}
+                {hudState && (
+                  <CombatHud
+                    hud={hudState}
+                    assets={assets}
+                    isFullscreen={isFullscreen}
+                    onToggleFullscreen={toggleFullscreen}
+                    isMuted={isMuted}
+                    onToggleMute={toggleMute}
+                    touchControlsEnabled={touchControlsEnabled}
+                    onToggleTouchControls={toggleTouchControls}
+                    onTriggerPause={handleVirtualPause}
+                    onTriggerCommandList={handleVirtualSelect}
+                  />
+                )}
 
-          {/* VICTORY / BONUS RESULT SCREEN */}
-          {screen === 'VICTORY' && matchResult && assets && (
-            <VictoryScreen
-              result={matchResult}
-              assets={assets}
-              onRematch={handleRematch}
-              onPlayBonus={handlePlayBonusFromVictory}
-              onChangeFighters={() => setScreen('SELECT')}
-              onMainMenu={() => setScreen('TITLE')}
-            />
-          )}
+                {hudState?.paused && (
+                  <PauseOverlay
+                    onResume={() => engineRef.current?.setPaused(false)}
+                    onRestart={() => engineRef.current?.restartMatch()}
+                    onChangeFighters={() => setScreen('SELECT')}
+                    onMainMenu={() => setScreen('TITLE')}
+                  />
+                )}
+
+                {hudState?.showCommandList && (
+                  <CommandListOverlay
+                    onClose={() => engineRef.current?.setShowCommandList(false)}
+                  />
+                )}
+              </div>
+            )}
+
+            {/* VICTORY / BONUS RESULT SCREEN */}
+            {screen === 'VICTORY' && matchResult && assets && (
+              <VictoryScreen
+                result={matchResult}
+                assets={assets}
+                onRematch={handleRematch}
+                onPlayBonus={handlePlayBonusFromVictory}
+                onChangeFighters={() => setScreen('SELECT')}
+                onMainMenu={() => setScreen('TITLE')}
+              />
+            )}
           </div>
         </div>
+
+        {/* PORTRAIT MODE: Solid black lower half with spacious DuckStation controller */}
+        {showPortraitDock && (
+          <DuckStationControls
+            layout="portrait"
+            onActionChange={handleVirtualAction}
+            onSelectPress={handleVirtualSelect}
+            onPausePress={handleVirtualPause}
+          />
+        )}
       </div>
+
+      {/* LANDSCAPE MODE: Translucent DuckStation overlay over fullscreen stage */}
+      {showLandscapeOverlay && (
+        <DuckStationControls
+          layout="landscape"
+          onActionChange={handleVirtualAction}
+          onSelectPress={handleVirtualSelect}
+          onPausePress={handleVirtualPause}
+        />
+      )}
     </main>
   );
 }

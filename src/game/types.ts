@@ -1,7 +1,7 @@
 export const CANVAS_WIDTH = 1280;
 export const CANVAS_HEIGHT = 720;
-export const GROUND_Y = 622;
-export const KWID_GROUND_Y = 626;
+export const GROUND_Y = 655;
+export const KWID_GROUND_Y = 640;
 export const TARGET_IDLE_HEIGHT = 228;
 export const KWID_TARGET_WIDTH = 385;
 export const STAGE_LEFT = 95;
