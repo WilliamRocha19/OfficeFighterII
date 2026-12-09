@@ -140,6 +140,21 @@ class RetroSoundEngine {
     this.playTone(420, 220, 0.09, 'square', 0.09);
   }
 
+  public selectLocked(): void {
+    // Classic arcade denied buzzer when attempting to lock a '?' slot
+    this.playTone(160, 120, 0.09, 'sawtooth', 0.16, 0);
+    this.playTone(125, 95, 0.11, 'sawtooth', 0.15, 0.07);
+  }
+
+  public selectConfirm(): void {
+    // Epic Street Fighter Alpha 3 style lock-in chime + sub impact
+    this.playTone(165, 65, 0.24, 'sawtooth', 0.2, 0);
+    this.playTone(523.25, 523.25, 0.09, 'square', 0.14, 0);
+    this.playTone(659.25, 659.25, 0.09, 'square', 0.14, 0.055);
+    this.playTone(783.99, 1046.5, 0.22, 'square', 0.16, 0.11);
+    this.playTone(1046.5, 1318.5, 0.24, 'triangle', 0.14, 0.16);
+  }
+
   public whiff(): void {
     this.playNoise(0.08, 0.1, 'bandpass', 1800, 500, 0, 1.5);
   }

@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CombatHud } from './components/CombatHud';
 import { DuckStationControls } from './components/DuckStationControls';
 import { CommandListOverlay, PauseOverlay } from './components/Overlays';
-import { SelectScreen } from './components/SelectScreen';
+import {
+  SelectScreen,
+  SelectVirtualInputHandler,
+} from './components/SelectScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { VictoryScreen } from './components/VictoryScreen';
 import { OfficeFighterEngine } from './game/engine';
@@ -63,6 +66,7 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<OfficeFighterEngine | null>(null);
   const inputRef = useRef<InputManager | null>(null);
+  const selectVirtualInputRef = useRef<SelectVirtualInputHandler | null>(null);
 
   // Measure actual visible mobile/desktop viewport (including visualViewport & safe-area)
   useEffect(() => {
@@ -254,23 +258,37 @@ export default function App() {
   const handleVirtualAction = useCallback(
     (action: PlayerActionKey, pressed: boolean) => {
       if (pressed) sound.unlock();
+      if (screen === 'SELECT') {
+        selectVirtualInputRef.current?.(action, pressed);
+        return;
+      }
       inputRef.current?.setVirtualAction(1, action, pressed);
     },
-    []
+    [screen]
   );
 
   const handleVirtualSelect = useCallback(() => {
     sound.unlock();
+    if (screen === 'SELECT') {
+      selectVirtualInputRef.current?.('back', true);
+      selectVirtualInputRef.current?.('back', false);
+      return;
+    }
     const eng = engineRef.current;
     if (!eng) return;
     const next = !eng.isShowingCommandList();
     eng.setShowCommandList(next);
     if (next) sound.menuSelect();
     else sound.menuBack();
-  }, []);
+  }, [screen]);
 
   const handleVirtualPause = useCallback(() => {
     sound.unlock();
+    if (screen === 'SELECT') {
+      selectVirtualInputRef.current?.('start', true);
+      selectVirtualInputRef.current?.('start', false);
+      return;
+    }
     const eng = engineRef.current;
     if (!eng) return;
     if (eng.isShowingCommandList()) {
@@ -282,17 +300,17 @@ export default function App() {
     eng.setPaused(next);
     if (next) sound.menuSelect();
     else sound.menuBack();
-  }, []);
+  }, [screen]);
 
   const isPortrait = viewportSize.h > viewportSize.w;
+  const isTouchControlScreen = screen === 'PLAYING' || screen === 'SELECT';
   const showPortraitDock =
-    screen === 'PLAYING' && touchControlsEnabled && isPortrait;
+    isTouchControlScreen && touchControlsEnabled && isPortrait;
   const showLandscapeOverlay =
-    screen === 'PLAYING' &&
+    isTouchControlScreen &&
     touchControlsEnabled &&
     !isPortrait &&
-    !hudState?.paused &&
-    !hudState?.showCommandList;
+    !(screen === 'PLAYING' && (hudState?.paused || hudState?.showCommandList));
 
   // Compute exact stage scale:
   // - In Portrait + Touch Controls during Playing: fit 16:9 canvas cleanly at top (up to 52% height) so bottom half is solid black DuckStation dock
@@ -410,6 +428,7 @@ export default function App() {
                 onToggleMute={toggleMute}
                 touchControlsEnabled={touchControlsEnabled}
                 onToggleTouchControls={toggleTouchControls}
+                virtualInputRef={selectVirtualInputRef}
               />
             )}
 

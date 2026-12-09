@@ -50,6 +50,8 @@ export interface FighterSprites {
   scale: number; // Derived from Idle (cell 0) height -> TARGET_IDLE_HEIGHT
   portraitUrl: string;
   portraitAltUrl: string;
+  bigPortraitUrl: string;
+  bigPortraitAltUrl: string;
   victoryUrl: string;
   victoryAltUrl: string;
 }
@@ -102,6 +104,7 @@ export interface FighterConfig {
   jumpVelocity: number;
   maxHp: number;
   sheetUrl: string;
+  bigPortraitUrl?: string;
   special1: SpecialMoveMeta;
   special2: SpecialMoveMeta;
   moves: {

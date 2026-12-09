@@ -191,6 +191,16 @@ function sliceAndTrimGrid(
 }
 
 /**
+ * Processes a standalone Big Portrait (no grid slicing): applies smart Chroma Key,
+ * green spill suppression, and trims tightly to the character bounding box.
+ */
+function processStandalonePortrait(img: HTMLImageElement): SpriteCell {
+  const keyed = chromaKeyImage(img);
+  const trimmed = sliceAndTrimGrid(keyed, 1, 1, 0);
+  return trimmed[0] ?? { canvas: keyed, width: keyed.width, height: keyed.height };
+}
+
+/**
  * Generates an alternate-palette variant for mirror matches (P1 vs P2 same fighter)
  * by applying a crisp hue/brightness shift to an offscreen copy of each sprite cell.
  */
@@ -210,14 +220,25 @@ function createAltPaletteCells(cells: SpriteCell[]): SpriteCell[] {
   });
 }
 
+async function tryLoadImage(url?: string): Promise<HTMLImageElement | null> {
+  if (!url) return null;
+  try {
+    return await loadImage(url);
+  } catch {
+    return null;
+  }
+}
+
 export async function loadAndProcessAssets(
   onProgress?: (pct: number, label: string) => void
 ): Promise<GameAssets> {
-  onProgress?.(5, 'Carregando cenários e sprite sheets...');
+  onProgress?.(5, 'Carregando cenários, sprites e retratos...');
 
   const [
     willImg,
     pauloImg,
+    willPortraitImg,
+    pauloPortraitImg,
     vfxImg,
     kwidImg,
     arenaEscritorio,
@@ -225,23 +246,40 @@ export async function loadAndProcessAssets(
   ] = await Promise.all([
     loadImage(ASSET_URLS.willSheet),
     loadImage(ASSET_URLS.pauloSheet),
+    tryLoadImage(ASSET_URLS.willPortrait),
+    tryLoadImage(ASSET_URLS.pauloPortrait),
     loadImage(ASSET_URLS.vfxSheet),
     loadImage(ASSET_URLS.kwidSheet),
     loadImage(ASSET_URLS.arenaEscritorio),
     loadImage(ASSET_URLS.arenaKwid),
   ]);
 
-  onProgress?.(45, 'Aplicando Chroma Key em Will Rocha...');
+  onProgress?.(40, 'Aplicando Chroma Key em Will Rocha...');
   const willKeyed = chromaKeyImage(willImg);
   const willCells = sliceAndTrimGrid(willKeyed, 5, 3, 2);
   const willAlt = createAltPaletteCells(willCells);
 
-  onProgress?.(65, 'Aplicando Chroma Key em Paulo...');
+  onProgress?.(58, 'Aplicando Chroma Key em Paulo...');
   const pauloKeyed = chromaKeyImage(pauloImg);
   const pauloCells = sliceAndTrimGrid(pauloKeyed, 5, 3, 2);
   const pauloAlt = createAltPaletteCells(pauloCells);
 
-  onProgress?.(82, 'Recortando VFX e Kwid da Diretoria...');
+  onProgress?.(74, 'Processando Big Portraits Alpha 3...');
+  const willBigCell = willPortraitImg
+    ? processStandalonePortrait(willPortraitImg)
+    : null;
+  const willBigAltCell = willBigCell
+    ? createAltPaletteCells([willBigCell])[0]
+    : null;
+
+  const pauloBigCell = pauloPortraitImg
+    ? processStandalonePortrait(pauloPortraitImg)
+    : null;
+  const pauloBigAltCell = pauloBigCell
+    ? createAltPaletteCells([pauloBigCell])[0]
+    : null;
+
+  onProgress?.(88, 'Recortando VFX e Kwid da Diretoria...');
   const vfxKeyed = chromaKeyImage(vfxImg);
   const vfxCells = sliceAndTrimGrid(vfxKeyed, 5, 1, 2);
 
@@ -250,24 +288,40 @@ export async function loadAndProcessAssets(
 
   const buildFighterSprites = (
     cells: SpriteCell[],
-    altCells: SpriteCell[]
+    altCells: SpriteCell[],
+    bigCell: SpriteCell | null,
+    bigAltCell: SpriteCell | null
   ): FighterSprites => {
     const idleH = Math.max(1, cells[0]?.height ?? TARGET_IDLE_HEIGHT);
     const scale = TARGET_IDLE_HEIGHT / idleH;
+    const portraitUrl = cells[14]?.canvas.toDataURL('image/png') ?? '';
+    const portraitAltUrl = altCells[14]?.canvas.toDataURL('image/png') ?? '';
     return {
       cells,
       p2AltCells: altCells,
       scale,
-      portraitUrl: cells[14]?.canvas.toDataURL('image/png') ?? '',
-      portraitAltUrl: altCells[14]?.canvas.toDataURL('image/png') ?? '',
+      portraitUrl,
+      portraitAltUrl,
+      // Automatic fallback to slot 14 if bigPortrait isn't provided
+      bigPortraitUrl: bigCell
+        ? bigCell.canvas.toDataURL('image/png')
+        : portraitUrl,
+      bigPortraitAltUrl: bigAltCell
+        ? bigAltCell.canvas.toDataURL('image/png')
+        : portraitAltUrl,
       victoryUrl: cells[13]?.canvas.toDataURL('image/png') ?? '',
       victoryAltUrl: altCells[13]?.canvas.toDataURL('image/png') ?? '',
     };
   };
 
   const fighters: Record<FighterId, FighterSprites> = {
-    will: buildFighterSprites(willCells, willAlt),
-    paulo: buildFighterSprites(pauloCells, pauloAlt),
+    will: buildFighterSprites(willCells, willAlt, willBigCell, willBigAltCell),
+    paulo: buildFighterSprites(
+      pauloCells,
+      pauloAlt,
+      pauloBigCell,
+      pauloBigAltCell
+    ),
   };
 
   // Validate roster ids exist

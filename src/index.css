@@ -81,10 +81,84 @@
   animation: blinkFast 0.85s steps(2, end) infinite;
 }
 
+@keyframes sfa3MarqueeLeft {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes sfa3MarqueeRight {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+@keyframes sfa3SlideFromLeft {
+  0% {
+    opacity: 0;
+    transform: translateX(-46px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes sfa3SlideFromRight {
+  0% {
+    opacity: 0;
+    transform: translateX(46px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes sfa3ConfirmFlash {
+  0% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-sfa3-marquee-left {
+  animation: sfa3MarqueeLeft 14s linear infinite;
+}
+
+.animate-sfa3-marquee-right {
+  animation: sfa3MarqueeRight 16s linear infinite;
+}
+
+.animate-sfa3-slide-left {
+  animation: sfa3SlideFromLeft 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sfa3-slide-right {
+  animation: sfa3SlideFromRight 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sfa3-flash {
+  animation: sfa3ConfirmFlash 0.32s ease-out forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-super-meter,
   .animate-cyan-meter,
-  .animate-arcade-blink {
+  .animate-arcade-blink,
+  .animate-sfa3-marquee-left,
+  .animate-sfa3-marquee-right,
+  .animate-sfa3-slide-left,
+  .animate-sfa3-slide-right,
+  .animate-sfa3-flash {
     animation: none;
   }
 }

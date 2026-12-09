@@ -3,6 +3,8 @@ import { FighterConfig, FighterId } from './types';
 export const ASSET_URLS = {
   willSheet: '/assets/aistudio/will_sheet_24f74324.jpg',
   pauloSheet: '/assets/aistudio/paulo_sheet_35791af0.jpg',
+  willPortrait: '/assets/aistudio/will_portrait_c1199bd9.jpg',
+  pauloPortrait: '/assets/aistudio/paulo_portrait_df463718.jpg',
   vfxSheet: '/assets/aistudio/vfx_sheet_88f12aa8.jpg',
   kwidSheet: '/assets/aistudio/kwid_sheet_64d0cd41.jpg',
   arenaEscritorio: '/assets/aistudio/arena_escritorio_aa0f07fa.jpg',
@@ -22,6 +24,7 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
     jumpVelocity: -820,
     maxHp: 100,
     sheetUrl: ASSET_URLS.willSheet,
+    bigPortraitUrl: ASSET_URLS.willPortrait,
     special1: {
       name: 'LIMPEZA DO CORREDOR',
       cost: 50,
@@ -97,6 +100,7 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
     jumpVelocity: -810,
     maxHp: 100,
     sheetUrl: ASSET_URLS.pauloSheet,
+    bigPortraitUrl: ASSET_URLS.pauloPortrait,
     special1: {
       name: 'PPT',
       cost: 50,
