@@ -178,9 +178,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       </div>
 
       {/* Center Hero Logo & Menu */}
-      <div className="relative z-10 flex flex-col items-center justify-center flex-1 px-6 -mt-2">
+      <div className="relative z-10 flex flex-col items-center justify-center flex-1 px-8">
         {/* Bespoke 90s Street Fighter II Style Inline SVG Logo */}
-        <div className="w-full max-w-[740px] flex flex-col items-center mb-5">
+        <div className="w-[690px] flex flex-col items-center mb-6">
           <svg
             viewBox="0 0 820 175"
             className="w-full h-auto drop-shadow-[0_8px_0_rgba(0,0,0,0.9)]"
@@ -245,16 +245,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </text>
           </svg>
 
-          <h2 className="font-arcade text-amber-300 text-sm sm:text-base md:text-lg tracking-wider text-center arcade-text-shadow -mt-1">
+          <h2 className="font-arcade text-amber-300 text-lg tracking-wider text-center arcade-text-shadow -mt-1">
             A BATALHA DA MESA ÚNICA
           </h2>
-          <p className="font-ui text-sky-100/95 text-sm md:text-base font-semibold tracking-wide text-center mt-1.5 arcade-text-shadow-sm">
+          <p className="font-ui text-sky-100/95 text-base font-semibold tracking-wide text-center mt-1.5 arcade-text-shadow-sm">
             A disputa definitiva pelo Controle do Ar-Condicionado
           </p>
         </div>
 
         {/* Arcade Menu Options */}
-        <div className="w-full max-w-[520px] flex flex-col gap-2.5">
+        <div className="w-[540px] flex flex-col gap-3">
           {inBonusSub && (
             <div className="text-center font-arcade text-xs text-amber-300 arcade-text-shadow-sm mb-1">
               FASE BÔNUS — ESCOLHA O MODO KWID

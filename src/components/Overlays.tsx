@@ -120,14 +120,14 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
   }, [closeOnShift, onClose]);
 
   return (
-    <div className="absolute inset-0 z-50 bg-slate-950/92 flex items-center justify-center p-4">
-      <div className="w-full max-w-[920px] max-h-full overflow-y-auto bg-[#0b1224] border-4 border-cyan-400 shadow-[0_10px_0_#000] p-5">
+    <div className="absolute inset-0 z-50 bg-slate-950/92 flex items-center justify-center p-6">
+      <div className="w-[1040px] max-h-[660px] overflow-y-auto bg-[#0b1224] border-4 border-cyan-400 shadow-[0_10px_0_#000] p-6">
         <div className="flex items-center justify-between border-b-2 border-slate-700 pb-3 mb-4">
           <div>
-            <h2 className="font-arcade text-sm sm:text-base text-cyan-300 arcade-text-shadow-sm">
+            <h2 className="font-arcade text-base text-cyan-300 arcade-text-shadow-sm">
               LISTA DE COMANDOS E ESPECIAIS
             </h2>
-            <p className="font-ui text-xs text-slate-300 mt-1">
+            <p className="font-ui text-sm text-slate-300 mt-1">
               A barra Especial / Cafeína enche ao atacar, defender ou sofrer golpes.
             </p>
           </div>
@@ -137,19 +137,19 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
               sound.menuBack();
               onClose();
             }}
-            className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-arcade text-[10px] cursor-pointer whitespace-nowrap shrink-0"
+            className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-arcade text-xs cursor-pointer whitespace-nowrap shrink-0"
           >
             FECHAR (SHIFT / ESC)
           </button>
         </div>
 
         {/* Keyboard Controls Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-          <div className="bg-slate-900/90 border-2 border-sky-500/70 p-3">
-            <div className="font-arcade text-[11px] text-sky-400 mb-2">
+        <div className="grid grid-cols-2 gap-4 mb-4">
+          <div className="bg-slate-900/90 border-2 border-sky-500/70 p-3.5">
+            <div className="font-arcade text-xs text-sky-400 mb-2">
               CONTROLES — JOGADOR 1 (1P)
             </div>
-            <div className="grid grid-cols-2 gap-y-1 text-xs font-ui text-slate-200">
+            <div className="grid grid-cols-2 gap-y-1 text-sm font-ui text-slate-200">
               <span>Movimento:</span>
               <span className="font-bold text-white">W (Pular) / A / S / D</span>
               <span>Soco Rápido:</span>
@@ -167,11 +167,11 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
             </div>
           </div>
 
-          <div className="bg-slate-900/90 border-2 border-red-500/70 p-3">
-            <div className="font-arcade text-[11px] text-red-400 mb-2">
+          <div className="bg-slate-900/90 border-2 border-red-500/70 p-3.5">
+            <div className="font-arcade text-xs text-red-400 mb-2">
               CONTROLES — JOGADOR 2 (2P)
             </div>
-            <div className="grid grid-cols-2 gap-y-1 text-xs font-ui text-slate-200">
+            <div className="grid grid-cols-2 gap-y-1 text-sm font-ui text-slate-200">
               <span>Movimento:</span>
               <span className="font-bold text-white">↑ (Pular) / ← / ↓ / →</span>
               <span>Soco Rápido:</span>
@@ -191,7 +191,7 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
         </div>
 
         {/* Fighters Specials */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-4">
           {FIGHTERS_ROSTER.map((f) => (
             <div
               key={f.id}

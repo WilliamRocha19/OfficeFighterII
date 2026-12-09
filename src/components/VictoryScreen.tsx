@@ -215,9 +215,9 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
       </div>
 
       {/* Center Showcase: Victory Pose + Portrait + Iconic Quote */}
-      <div className="relative z-10 flex-1 flex flex-col sm:flex-row items-center justify-center gap-6 max-w-[920px] w-full mx-auto my-2">
+      <div className="relative z-10 flex-1 flex flex-row items-center justify-center gap-8 max-w-[980px] w-full mx-auto my-2">
         {/* Victory Pose Sprite (slot 13) */}
-        <div className="flex items-end justify-center h-[240px] sm:h-[280px] w-[220px] shrink-0">
+        <div className="flex items-end justify-center h-[310px] w-[250px] shrink-0">
           <img
             src={victoryPoseUrl}
             alt={`${winnerConfig.name} Vitória`}
@@ -227,28 +227,28 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
         </div>
 
         {/* Portrait + Giant Victory Quote */}
-        <div className="flex-1 bg-slate-950/90 border-4 border-amber-400 shadow-[0_8px_0_#000] p-5 flex flex-col gap-4">
-          <div className="flex items-center gap-4 border-b-2 border-slate-700 pb-3">
+        <div className="flex-1 bg-slate-950/90 border-4 border-amber-400 shadow-[0_8px_0_#000] p-6 flex flex-col gap-5">
+          <div className="flex items-center gap-4 border-b-2 border-slate-700 pb-4">
             <img
               src={portraitUrl}
               alt={winnerConfig.name}
               referrerPolicy="no-referrer"
-              className="w-20 h-20 object-contain pixelated bg-slate-900 border-2 border-amber-300 shrink-0"
+              className="w-24 h-24 object-contain pixelated bg-slate-900 border-2 border-amber-300 shrink-0"
             />
             <div>
-              <div className="font-arcade text-base sm:text-lg text-white arcade-text-shadow-sm">
+              <div className="font-arcade text-xl text-white arcade-text-shadow-sm">
                 {winnerConfig.name}
               </div>
-              <div className="font-ui text-sm text-amber-300 font-bold mt-0.5">
+              <div className="font-ui text-base text-amber-300 font-bold mt-1">
                 Arquétipo: {winnerConfig.archetype}
               </div>
-              <div className="font-ui text-xs text-slate-300 mt-1">
+              <div className="font-ui text-sm text-slate-300 mt-1">
                 O Controle do Ar-Condicionado agora pertence ao vencedor!
               </div>
             </div>
           </div>
 
-          <blockquote className="font-arcade text-lg sm:text-2xl text-yellow-300 arcade-text-shadow leading-relaxed">
+          <blockquote className="font-arcade text-2xl text-yellow-300 arcade-text-shadow leading-relaxed">
             {winnerConfig.victoryQuote}
           </blockquote>
         </div>

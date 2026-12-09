@@ -68,7 +68,7 @@ const IdleSpritePreview: React.FC<{
       ref={canvasRef}
       width={200}
       height={210}
-      className="w-[150px] h-[158px] sm:w-[175px] sm:h-[184px] pixelated"
+      className="w-[190px] h-[200px] pixelated"
     />
   );
 };
