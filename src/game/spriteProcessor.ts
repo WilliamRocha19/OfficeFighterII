@@ -1,0 +1,284 @@
+import { ASSET_URLS, FIGHTERS_ROSTER } from './roster';
+import {
+  FighterId,
+  FighterSprites,
+  GameAssets,
+  SpriteCell,
+  TARGET_IDLE_HEIGHT,
+} from './types';
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Falha ao carregar imagem: ${url}`));
+    img.src = url;
+  });
+}
+
+/**
+ * Smart Chroma Key + Green Spill Suppression on an offscreen canvas.
+ * Removes neon green (#00FF00) and JPEG compression edge halos cleanly.
+ */
+function chromaKeyImage(img: HTMLImageElement): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return canvas;
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 0, 0);
+
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const data = imageData.data;
+  const w = canvas.width;
+  const h = canvas.height;
+  const total = w * h;
+
+  // Track masked transparent pixels for 1-pass fringe cleanup
+  const isBg = new Uint8Array(total);
+
+  for (let i = 0; i < total; i++) {
+    const idx = i * 4;
+    const r = data[idx];
+    const g = data[idx + 1];
+    const b = data[idx + 2];
+
+    // Primary chroma key rule requested: g > 115 && g > r * 1.25 && g > b * 1.25
+    // Plus slightly wider tolerance for JPEG compressed neon green borders
+    const maxRB = Math.max(r, b);
+    const isNeonGreen =
+      (g > 115 && g > r * 1.25 && g > b * 1.25) ||
+      (g > 92 && g - maxRB > 48 && g > r * 1.2 && g > b * 1.2);
+
+    if (isNeonGreen) {
+      data[idx + 3] = 0;
+      isBg[i] = 1;
+    } else if (g > maxRB) {
+      // Green spill suppression: clamp green channel down to max(r, b)
+      const spill = g - maxRB;
+      data[idx + 1] = maxRB;
+      // If strong semi-green JPEG halo (e.g. bright green bleed), soften alpha slightly
+      if (spill > 26 && g > 105) {
+        const factor = Math.max(0, 1 - (spill - 26) / 38);
+        data[idx + 3] = Math.round(data[idx + 3] * factor);
+      }
+    }
+  }
+
+  // Soft edge pass: suppress any 1px residual dark/bright green fringe touching transparent background
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (isBg[i]) continue;
+      const touchesBg =
+        isBg[i - 1] || isBg[i + 1] || isBg[i - w] || isBg[i + w];
+      if (!touchesBg) continue;
+
+      const idx = i * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      // If a border pixel was originally green-tinted and desaturated to gray-green, tone down very bright edge bleed
+      if (data[idx + 3] < 200 && g >= r && g >= b) {
+        data[idx + 3] = Math.round(data[idx + 3] * 0.6);
+      }
+    }
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+  return canvas;
+}
+
+/**
+ * Slices a chroma-keyed canvas into exact grid cells (cols x rows) and crops
+ * each cell tightly to its non-transparent pixel bounding box.
+ */
+function sliceAndTrimGrid(
+  sourceCanvas: HTMLCanvasElement,
+  cols: number,
+  rows: number,
+  insetMarginPx = 2
+): SpriteCell[] {
+  const srcCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  if (!srcCtx) return [];
+
+  const cellW = sourceCanvas.width / cols;
+  const cellH = sourceCanvas.height / rows;
+  const cells: SpriteCell[] = [];
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const sx = Math.floor(c * cellW) + insetMarginPx;
+      const sy = Math.floor(r * cellH) + insetMarginPx;
+      const sw = Math.max(1, Math.floor((c + 1) * cellW) - sx - insetMarginPx);
+      const sh = Math.max(1, Math.floor((r + 1) * cellH) - sy - insetMarginPx);
+
+      const imgData = srcCtx.getImageData(sx, sy, sw, sh);
+      const d = imgData.data;
+
+      let minX = sw;
+      let minY = sh;
+      let maxX = -1;
+      let maxY = -1;
+
+      // Require alpha > 24 and at least 1 neighbor with alpha > 24 to ignore isolated 1px JPEG dust
+      for (let y = 0; y < sh; y++) {
+        for (let x = 0; x < sw; x++) {
+          const a = d[(y * sw + x) * 4 + 3];
+          if (a <= 24) continue;
+
+          // Check neighbor support to filter single-pixel artifacts
+          let neighbors = 0;
+          if (x > 0 && d[(y * sw + (x - 1)) * 4 + 3] > 24) neighbors++;
+          if (x < sw - 1 && d[(y * sw + (x + 1)) * 4 + 3] > 24) neighbors++;
+          if (y > 0 && d[((y - 1) * sw + x) * 4 + 3] > 24) neighbors++;
+          if (y < sh - 1 && d[((y + 1) * sw + x) * 4 + 3] > 24) neighbors++;
+          if (neighbors === 0) continue;
+
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+
+      if (maxX < minX || maxY < minY) {
+        // Fallback empty 1x1 canvas
+        const empty = document.createElement('canvas');
+        empty.width = 1;
+        empty.height = 1;
+        cells.push({ canvas: empty, width: 1, height: 1 });
+        continue;
+      }
+
+      const cropW = maxX - minX + 1;
+      const cropH = maxY - minY + 1;
+      const out = document.createElement('canvas');
+      out.width = cropW;
+      out.height = cropH;
+      const outCtx = out.getContext('2d');
+      if (outCtx) {
+        outCtx.imageSmoothingEnabled = false;
+        outCtx.drawImage(
+          sourceCanvas,
+          sx + minX,
+          sy + minY,
+          cropW,
+          cropH,
+          0,
+          0,
+          cropW,
+          cropH
+        );
+      }
+
+      cells.push({ canvas: out, width: cropW, height: cropH });
+    }
+  }
+
+  return cells;
+}
+
+/**
+ * Generates an alternate-palette variant for mirror matches (P1 vs P2 same fighter)
+ * by applying a crisp hue/brightness shift to an offscreen copy of each sprite cell.
+ */
+function createAltPaletteCells(cells: SpriteCell[]): SpriteCell[] {
+  return cells.map((cell) => {
+    const out = document.createElement('canvas');
+    out.width = cell.width;
+    out.height = cell.height;
+    const ctx = out.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.filter = 'hue-rotate(155deg) saturate(1.18) brightness(1.06)';
+      ctx.drawImage(cell.canvas, 0, 0);
+      ctx.filter = 'none';
+    }
+    return { canvas: out, width: cell.width, height: cell.height };
+  });
+}
+
+export async function loadAndProcessAssets(
+  onProgress?: (pct: number, label: string) => void
+): Promise<GameAssets> {
+  onProgress?.(5, 'Carregando cenários e sprite sheets...');
+
+  const [
+    willImg,
+    pauloImg,
+    vfxImg,
+    kwidImg,
+    arenaEscritorio,
+    arenaKwid,
+  ] = await Promise.all([
+    loadImage(ASSET_URLS.willSheet),
+    loadImage(ASSET_URLS.pauloSheet),
+    loadImage(ASSET_URLS.vfxSheet),
+    loadImage(ASSET_URLS.kwidSheet),
+    loadImage(ASSET_URLS.arenaEscritorio),
+    loadImage(ASSET_URLS.arenaKwid),
+  ]);
+
+  onProgress?.(45, 'Aplicando Chroma Key em Will Rocha...');
+  const willKeyed = chromaKeyImage(willImg);
+  const willCells = sliceAndTrimGrid(willKeyed, 5, 3, 2);
+  const willAlt = createAltPaletteCells(willCells);
+
+  onProgress?.(65, 'Aplicando Chroma Key em Paulo...');
+  const pauloKeyed = chromaKeyImage(pauloImg);
+  const pauloCells = sliceAndTrimGrid(pauloKeyed, 5, 3, 2);
+  const pauloAlt = createAltPaletteCells(pauloCells);
+
+  onProgress?.(82, 'Recortando VFX e Kwid da Diretoria...');
+  const vfxKeyed = chromaKeyImage(vfxImg);
+  const vfxCells = sliceAndTrimGrid(vfxKeyed, 5, 1, 2);
+
+  const kwidKeyed = chromaKeyImage(kwidImg);
+  const kwidCells = sliceAndTrimGrid(kwidKeyed, 4, 1, 1);
+
+  const buildFighterSprites = (
+    cells: SpriteCell[],
+    altCells: SpriteCell[]
+  ): FighterSprites => {
+    const idleH = Math.max(1, cells[0]?.height ?? TARGET_IDLE_HEIGHT);
+    const scale = TARGET_IDLE_HEIGHT / idleH;
+    return {
+      cells,
+      p2AltCells: altCells,
+      scale,
+      portraitUrl: cells[14]?.canvas.toDataURL('image/png') ?? '',
+      portraitAltUrl: altCells[14]?.canvas.toDataURL('image/png') ?? '',
+      victoryUrl: cells[13]?.canvas.toDataURL('image/png') ?? '',
+      victoryAltUrl: altCells[13]?.canvas.toDataURL('image/png') ?? '',
+    };
+  };
+
+  const fighters: Record<FighterId, FighterSprites> = {
+    will: buildFighterSprites(willCells, willAlt),
+    paulo: buildFighterSprites(pauloCells, pauloAlt),
+  };
+
+  // Validate roster ids exist
+  for (const f of FIGHTERS_ROSTER) {
+    if (!fighters[f.id]) {
+      throw new Error(`Sprites ausentes para lutador: ${f.id}`);
+    }
+  }
+
+  onProgress?.(100, 'Pronto para a batalha!');
+
+  return {
+    fighters,
+    vfx: vfxCells,
+    kwid: kwidCells,
+    kwidUrls: kwidCells.map((c) => c.canvas.toDataURL('image/png')),
+    arenas: {
+      escritorio: arenaEscritorio,
+      kwid: arenaKwid,
+    },
+  };
+}

@@ -1,0 +1,441 @@
+import React from 'react';
+import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { GameAssets, MatchHudState } from '../game/types';
+
+interface CombatHudProps {
+  hud: MatchHudState;
+  assets: GameAssets;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  isMuted: boolean;
+  onToggleMute: () => void;
+  onTriggerPause: () => void;
+  onTriggerCommandList: () => void;
+}
+
+const KWID_STAGE_LABELS = [
+  'INTACTO',
+  'DANO LEVE',
+  'DANO PESADO',
+  'SUCATA TOTAL!',
+] as const;
+
+const SpecialMeterBar: React.FC<{
+  label: string;
+  meter: number;
+  align: 'left' | 'right';
+}> = ({ label, meter, align }) => {
+  const isSuper = meter >= 100;
+  const isSp1 = meter >= 50 && meter < 100;
+  const statusText = isSuper
+    ? 'SUPER PRONTO!'
+    : isSp1
+      ? 'ESP 1 PRONTO'
+      : `${meter}%`;
+
+  return (
+    <div
+      className={`w-[300px] sm:w-[360px] flex flex-col ${
+        align === 'right' ? 'items-end' : 'items-start'
+      }`}
+    >
+      <div
+        className={`w-full flex items-center justify-between text-[9px] sm:text-[10px] font-arcade mb-1 arcade-text-shadow-sm ${
+          align === 'right' ? 'flex-row-reverse' : ''
+        }`}
+      >
+        <span className="text-slate-100">{label}</span>
+        <span
+          className={
+            isSuper
+              ? 'text-yellow-300 animate-arcade-blink'
+              : isSp1
+                ? 'text-cyan-300'
+                : 'text-slate-300 tabular-nums'
+          }
+        >
+          {statusText}
+        </span>
+      </div>
+
+      <div
+        className={`relative w-full h-4 bg-slate-950/90 border-2 overflow-hidden ${
+          isSuper
+            ? 'border-yellow-300 animate-super-meter'
+            : isSp1
+              ? 'border-cyan-300 animate-cyan-meter'
+              : 'border-slate-500'
+        }`}
+      >
+        {/* 50% divider tick */}
+        <div className="absolute left-1/2 top-0 bottom-0 w-[2px] bg-white/40 z-10" />
+        <div
+          className={`h-full transition-[width] duration-75 ${
+            align === 'right' ? 'ml-auto' : ''
+          } ${
+            isSuper
+              ? 'bg-gradient-to-r from-yellow-300 via-amber-400 to-orange-500'
+              : isSp1
+                ? 'bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500'
+                : 'bg-gradient-to-r from-sky-700 to-cyan-500'
+          }`}
+          style={{ width: `${Math.max(0, Math.min(100, meter))}%` }}
+        />
+      </div>
+    </div>
+  );
+};
+
+export const CombatHud: React.FC<CombatHudProps> = ({
+  hud,
+  assets,
+  isFullscreen,
+  onToggleFullscreen,
+  isMuted,
+  onToggleMute,
+  onTriggerPause,
+  onTriggerCommandList,
+}) => {
+  const p1Portrait = hud.p1.isAltPalette
+    ? assets.fighters[hud.p1.fighterId].portraitAltUrl
+    : assets.fighters[hud.p1.fighterId].portraitUrl;
+
+  const p2Portrait = hud.p2
+    ? hud.p2.isAltPalette
+      ? assets.fighters[hud.p2.fighterId].portraitAltUrl
+      : assets.fighters[hud.p2.fighterId].portraitUrl
+    : '';
+
+  const isBonus = hud.kwid.active;
+  const kwidPct = Math.max(
+    0,
+    Math.min(100, (hud.kwid.hp / Math.max(1, hud.kwid.maxHp)) * 100)
+  );
+  const kwidDisplayPct = Math.max(
+    0,
+    Math.min(100, (hud.kwid.displayHp / Math.max(1, hud.kwid.maxHp)) * 100)
+  );
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 sm:p-4">
+      {/* TOP HUD CLUSTER */}
+      <div className="relative w-full">
+        {/* Mute button top-right corner */}
+        <button
+          type="button"
+          onClick={onToggleMute}
+          title={isMuted ? 'Ativar Som' : 'Silenciar'}
+          className="pointer-events-auto absolute -top-1 right-0 z-30 flex items-center justify-center w-8 h-8 bg-slate-950/85 border-2 border-slate-500 text-slate-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
+        >
+          {isMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+        </button>
+
+        {!isBonus && hud.p2 ? (
+          /* ================= NORMAL FIGHT HUD ================= */
+          <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2 sm:gap-4 pr-9">
+            {/* P1 Side */}
+            <div className="flex items-start gap-2.5">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 bg-slate-950/90 border-2 border-sky-400 overflow-hidden shadow-[0_3px_0_#000]">
+                <img
+                  src={p1Portrait}
+                  alt={hud.p1.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain pixelated"
+                />
+              </div>
+              <div className="flex-1 min-w-0 pt-0.5">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-arcade text-[10px] sm:text-xs text-white arcade-text-shadow-sm truncate">
+                    {hud.p1.name}
+                  </span>
+                  {/* Round Win Stars (Best of 3) */}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {[0, 1].map((idx) => (
+                      <span
+                        key={idx}
+                        className={`w-3.5 h-3.5 inline-block border border-black ${
+                          hud.p1.roundsWon > idx
+                            ? 'bg-yellow-400 shadow-[0_0_6px_#facc15]'
+                            : 'bg-slate-800/90'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* HP Bar (drains right-to-left towards center or left-to-right; classic SF2 drains towards center!) */}
+                <div className="relative w-full h-5 sm:h-6 bg-red-950 border-2 border-white shadow-[0_3px_0_#000] overflow-hidden">
+                  {/* Smooth red trailing damage bar */}
+                  <div
+                    className="absolute right-0 top-0 bottom-0 bg-red-600"
+                    style={{
+                      width: `${Math.max(0, (hud.p1.displayHp / hud.p1.maxHp) * 100)}%`,
+                    }}
+                  />
+                  {/* Active yellow->orange health bar */}
+                  <div
+                    className={`absolute right-0 top-0 bottom-0 ${
+                      hud.p1.hp <= 25
+                        ? 'bg-gradient-to-l from-red-500 to-orange-500'
+                        : 'bg-gradient-to-l from-yellow-300 via-yellow-400 to-amber-500'
+                    }`}
+                    style={{
+                      width: `${Math.max(0, (hud.p1.hp / hud.p1.maxHp) * 100)}%`,
+                    }}
+                  />
+                </div>
+
+                {/* Combo counter */}
+                {hud.p1.combo >= 2 && (
+                  <div className="mt-1.5 font-arcade text-xs sm:text-sm text-yellow-300 arcade-text-shadow">
+                    COMBO {hud.p1.combo} HITS!
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* TOP CENTER: FULLSCREEN BUTTON EXACTLY ABOVE TIMER */}
+            <div className="flex flex-col items-center -mt-1">
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
+                className="pointer-events-auto mb-1 flex items-center gap-1 px-2 py-0.5 bg-slate-950/90 border border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-slate-950 font-arcade text-[8px] sm:text-[9px] cursor-pointer whitespace-nowrap shadow-[0_2px_0_#000]"
+              >
+                {isFullscreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+                <span>{isFullscreen ? 'SAIR' : 'FULL'}</span>
+              </button>
+
+              <div
+                className={`px-3 py-1 bg-slate-950/90 border-2 border-amber-400 font-arcade text-xl sm:text-2xl tabular-nums arcade-text-shadow shadow-[0_3px_0_#000] min-w-[68px] text-center ${
+                  hud.timer <= 10 ? 'text-red-400 animate-arcade-blink' : 'text-amber-300'
+                }`}
+              >
+                {String(hud.timer).padStart(2, '0')}
+              </div>
+            </div>
+
+            {/* P2 Side */}
+            <div className="flex items-start gap-2.5 flex-row-reverse">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 bg-slate-950/90 border-2 border-red-500 overflow-hidden shadow-[0_3px_0_#000]">
+                <img
+                  src={p2Portrait}
+                  alt={hud.p2.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain pixelated -scale-x-100"
+                />
+              </div>
+              <div className="flex-1 min-w-0 pt-0.5">
+                <div className="flex items-center justify-between gap-2 mb-1 flex-row-reverse">
+                  <span className="font-arcade text-[10px] sm:text-xs text-white arcade-text-shadow-sm truncate">
+                    {hud.p2.name} {hud.p2.isCpu ? '(CPU)' : ''}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {[0, 1].map((idx) => (
+                      <span
+                        key={idx}
+                        className={`w-3.5 h-3.5 inline-block border border-black ${
+                          hud.p2 && hud.p2.roundsWon > idx
+                            ? 'bg-yellow-400 shadow-[0_0_6px_#facc15]'
+                            : 'bg-slate-800/90'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* P2 HP Bar (drains left-to-right towards center) */}
+                <div className="relative w-full h-5 sm:h-6 bg-red-950 border-2 border-white shadow-[0_3px_0_#000] overflow-hidden">
+                  <div
+                    className="absolute left-0 top-0 bottom-0 bg-red-600"
+                    style={{
+                      width: `${Math.max(0, (hud.p2.displayHp / hud.p2.maxHp) * 100)}%`,
+                    }}
+                  />
+                  <div
+                    className={`absolute left-0 top-0 bottom-0 ${
+                      hud.p2.hp <= 25
+                        ? 'bg-gradient-to-r from-red-500 to-orange-500'
+                        : 'bg-gradient-to-r from-yellow-300 via-yellow-400 to-amber-500'
+                    }`}
+                    style={{
+                      width: `${Math.max(0, (hud.p2.hp / hud.p2.maxHp) * 100)}%`,
+                    }}
+                  />
+                </div>
+
+                {hud.p2.combo >= 2 && (
+                  <div className="mt-1.5 text-right font-arcade text-xs sm:text-sm text-yellow-300 arcade-text-shadow">
+                    COMBO {hud.p2.combo} HITS!
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* ================= BONUS STAGE KWID HUD ================= */
+          <div className="flex flex-col gap-2 pr-9">
+            <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-3">
+              {/* P1 Score Card */}
+              <div className="flex items-center gap-2.5">
+                <div className="w-12 h-12 shrink-0 bg-slate-950/90 border-2 border-sky-400 overflow-hidden shadow-[0_3px_0_#000]">
+                  <img
+                    src={p1Portrait}
+                    alt={hud.p1.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain pixelated"
+                  />
+                </div>
+                <div>
+                  <div className="font-arcade text-[10px] text-sky-300 arcade-text-shadow-sm">
+                    1P · {hud.p1.name}
+                  </div>
+                  <div className="font-arcade text-sm sm:text-base text-white tabular-nums arcade-text-shadow mt-0.5">
+                    {hud.p1.score.toLocaleString('pt-BR')} PTS
+                  </div>
+                  {hud.p1.combo >= 2 && (
+                    <div className="font-arcade text-[10px] text-yellow-300 arcade-text-shadow-sm">
+                      COMBO {hud.p1.combo} HITS!
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* TOP CENTER: FULLSCREEN BUTTON EXACTLY ABOVE TIMER */}
+              <div className="flex flex-col items-center -mt-1">
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
+                  className="pointer-events-auto mb-1 flex items-center gap-1 px-2 py-0.5 bg-slate-950/90 border border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-slate-950 font-arcade text-[8px] sm:text-[9px] cursor-pointer whitespace-nowrap shadow-[0_2px_0_#000]"
+                >
+                  {isFullscreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+                  <span>{isFullscreen ? 'SAIR' : 'FULL'}</span>
+                </button>
+                <div
+                  className={`px-3 py-1 bg-slate-950/90 border-2 border-amber-400 font-arcade text-xl sm:text-2xl tabular-nums arcade-text-shadow shadow-[0_3px_0_#000] min-w-[68px] text-center ${
+                    hud.timer <= 10 ? 'text-red-400 animate-arcade-blink' : 'text-amber-300'
+                  }`}
+                >
+                  {String(hud.timer).padStart(2, '0')}
+                </div>
+              </div>
+
+              {/* P2 Score Card (if 2P vs KWID) */}
+              <div className="flex items-center justify-end gap-2.5">
+                {hud.p2 ? (
+                  <>
+                    <div className="text-right">
+                      <div className="font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm">
+                        2P · {hud.p2.name}
+                      </div>
+                      <div className="font-arcade text-sm sm:text-base text-white tabular-nums arcade-text-shadow mt-0.5">
+                        {hud.p2.score.toLocaleString('pt-BR')} PTS
+                      </div>
+                      {hud.p2.combo >= 2 && (
+                        <div className="font-arcade text-[10px] text-yellow-300 arcade-text-shadow-sm">
+                          COMBO {hud.p2.combo} HITS!
+                        </div>
+                      )}
+                    </div>
+                    <div className="w-12 h-12 shrink-0 bg-slate-950/90 border-2 border-amber-400 overflow-hidden shadow-[0_3px_0_#000]">
+                      <img
+                        src={p2Portrait}
+                        alt={hud.p2.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain pixelated -scale-x-100"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-right font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm">
+                    FASE BÔNUS
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* KWID HP BAR */}
+            <div className="w-full max-w-[620px] mx-auto">
+              <div className="flex items-center justify-between font-arcade text-[9px] sm:text-[10px] mb-1 arcade-text-shadow-sm">
+                <span className="text-white">KWID DA DIRETORIA</span>
+                <span className="text-amber-300 tabular-nums">
+                  {KWID_STAGE_LABELS[hud.kwid.stage]} · {hud.kwid.hp}/{hud.kwid.maxHp} HP
+                </span>
+              </div>
+              <div className="relative w-full h-4 sm:h-5 bg-red-950 border-2 border-white shadow-[0_3px_0_#000] overflow-hidden">
+                <div
+                  className="absolute left-0 top-0 bottom-0 bg-red-600"
+                  style={{ width: `${kwidDisplayPct}%` }}
+                />
+                <div
+                  className="absolute left-0 top-0 bottom-0 bg-gradient-to-r from-red-500 via-amber-400 to-lime-400"
+                  style={{ width: `${kwidPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* CENTER ARCADE ANNOUNCEMENTS */}
+      <div className="flex flex-col items-center justify-center flex-1">
+        {hud.superFlashBanner && (
+          <div className="px-6 py-2.5 bg-slate-950/90 border-y-4 border-yellow-300 font-arcade text-lg sm:text-2xl text-yellow-300 arcade-text-shadow tracking-wider mb-3">
+            {hud.superFlashBanner}
+          </div>
+        )}
+
+        {hud.announcement && (
+          <div className="flex flex-col items-center text-center">
+            <div className="font-arcade text-3xl sm:text-5xl text-yellow-300 arcade-text-shadow tracking-wide">
+              {hud.announcement}
+            </div>
+            {hud.announcementSub && (
+              <div className="mt-2 font-arcade text-xs sm:text-sm text-white bg-slate-950/85 border-2 border-amber-400 px-4 py-1.5 arcade-text-shadow-sm">
+                {hud.announcementSub}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* BOTTOM SPECIAL METERS + FOOTER HINT */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-end justify-between gap-4">
+          <SpecialMeterBar
+            label="ESPECIAL / CAFEÍNA (1P)"
+            meter={hud.p1.meter}
+            align="left"
+          />
+          {hud.p2 && (
+            <SpecialMeterBar
+              label={`ESPECIAL / CAFEÍNA (${hud.p2.isCpu ? 'CPU' : '2P'})`}
+              meter={hud.p2.meter}
+              align="right"
+            />
+          )}
+        </div>
+
+        {/* Discrete footer hint */}
+        <div className="flex items-center justify-center gap-4 text-[10px] sm:text-xs font-ui text-slate-200/90 arcade-text-shadow-sm">
+          <button
+            type="button"
+            onClick={onTriggerPause}
+            className="pointer-events-auto hover:text-amber-300 cursor-pointer"
+          >
+            [ENTER] PAUSE
+          </button>
+          <span aria-hidden="true">|</span>
+          <button
+            type="button"
+            onClick={onTriggerCommandList}
+            className="pointer-events-auto hover:text-amber-300 cursor-pointer"
+          >
+            [SHIFT] LISTA DE ESPECIAIS
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

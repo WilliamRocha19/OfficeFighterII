@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #07090f;
+    color: #f8fafc;
+    font-family: 'Chakra Petch', sans-serif;
+    overflow: hidden;
+  }
+}
+
+.font-arcade {
+  font-family: 'Press Start 2P', monospace;
+}
+
+.font-ui {
+  font-family: 'Chakra Petch', sans-serif;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.arcade-text-shadow {
+  text-shadow: 3px 3px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000;
+}
+
+.arcade-text-shadow-sm {
+  text-shadow: 2px 2px 0 #000, -1px -1px 0 #000;
+}
+
+@keyframes superPulse {
+  0%, 100% {
+    filter: brightness(1);
+    box-shadow: 0 0 12px rgba(250, 204, 21, 0.85), inset 0 0 8px rgba(255, 255, 255, 0.5);
+  }
+  50% {
+    filter: brightness(1.3);
+    box-shadow: 0 0 22px rgba(249, 115, 22, 1), inset 0 0 12px rgba(255, 255, 255, 0.85);
+  }
+}
+
+@keyframes cyanGlow {
+  0%, 100% {
+    box-shadow: 0 0 10px rgba(34, 211, 238, 0.75);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.95);
+  }
+}
+
+@keyframes blinkFast {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0.35;
+  }
+}
+
+.animate-super-meter {
+  animation: superPulse 0.45s ease-in-out infinite;
+}
+
+.animate-cyan-meter {
+  animation: cyanGlow 0.9s ease-in-out infinite;
+}
+
+.animate-arcade-blink {
+  animation: blinkFast 0.85s steps(2, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-super-meter,
+  .animate-cyan-meter,
+  .animate-arcade-blink {
+    animation: none;
+  }
+}
