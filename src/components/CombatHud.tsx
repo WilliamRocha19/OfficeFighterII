@@ -1,10 +1,11 @@
 import React from 'react';
 import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
-import { GameAssets, MatchHudState } from '../game/types';
+import { GameAssets, GraphicMode, MatchHudState } from '../game/types';
 
 interface CombatHudProps {
   hud: MatchHudState;
   assets: GameAssets;
+  graphicMode: GraphicMode;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   isMuted: boolean;
@@ -26,7 +27,8 @@ const SpecialMeterBar: React.FC<{
   label: string;
   meter: number;
   align: 'left' | 'right';
-}> = ({ label, meter, align }) => {
+  is16Bit: boolean;
+}> = ({ label, meter, align, is16Bit }) => {
   const isSuper = meter >= 100;
   const isSp1 = meter >= 50 && meter < 100;
   const statusText = isSuper
@@ -35,6 +37,18 @@ const SpecialMeterBar: React.FC<{
       ? 'ESP 1 PRONTO'
       : `${meter}%`;
 
+  const fillClass = is16Bit
+    ? isSuper
+      ? 'bg-[#facc15]'
+      : isSp1
+        ? 'bg-[#38bdf8]'
+        : 'bg-[#0284c7]'
+    : isSuper
+      ? 'bg-gradient-to-r from-yellow-300 via-amber-400 to-orange-500'
+      : isSp1
+        ? 'bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500'
+        : 'bg-gradient-to-r from-sky-700 to-cyan-500';
+
   return (
     <div
       className={`w-[420px] flex flex-col ${
@@ -42,18 +56,18 @@ const SpecialMeterBar: React.FC<{
       }`}
     >
       <div
-        className={`w-full flex items-center justify-between text-[11px] font-arcade mb-1 arcade-text-shadow-sm ${
+        className={`w-full flex items-center justify-between text-[10px] font-arcade mb-1 arcade-text-shadow-sm ${
           align === 'right' ? 'flex-row-reverse' : ''
         }`}
       >
-        <span className="text-slate-100">{label}</span>
+        <span className="text-white">{label}</span>
         <span
           className={
             isSuper
               ? 'text-yellow-300 animate-arcade-blink'
               : isSp1
                 ? 'text-cyan-300'
-                : 'text-slate-300 tabular-nums'
+                : 'text-slate-200 tabular-nums'
           }
         >
           {statusText}
@@ -61,26 +75,24 @@ const SpecialMeterBar: React.FC<{
       </div>
 
       <div
-        className={`relative w-full h-4 bg-slate-950/90 border-2 overflow-hidden ${
+        className={`relative w-full h-4 bg-[#070b18] border-2 overflow-hidden shadow-[3px_3px_0_#000] ${
           isSuper
-            ? 'border-yellow-300 animate-super-meter'
+            ? is16Bit
+              ? 'border-yellow-300'
+              : 'border-yellow-300 animate-super-meter'
             : isSp1
-              ? 'border-cyan-300 animate-cyan-meter'
-              : 'border-slate-500'
+              ? is16Bit
+                ? 'border-cyan-300'
+                : 'border-cyan-300 animate-cyan-meter'
+              : 'border-white'
         }`}
       >
         {/* 50% divider tick */}
-        <div className="absolute left-1/2 top-0 bottom-0 w-[2px] bg-white/40 z-10" />
+        <div className="absolute left-1/2 top-0 bottom-0 w-[2px] bg-white z-10" />
         <div
           className={`h-full transition-[width] duration-75 ${
             align === 'right' ? 'ml-auto' : ''
-          } ${
-            isSuper
-              ? 'bg-gradient-to-r from-yellow-300 via-amber-400 to-orange-500'
-              : isSp1
-                ? 'bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500'
-                : 'bg-gradient-to-r from-sky-700 to-cyan-500'
-          }`}
+          } ${fillClass}`}
           style={{ width: `${Math.max(0, Math.min(100, meter))}%` }}
         />
       </div>
@@ -91,6 +103,7 @@ const SpecialMeterBar: React.FC<{
 export const CombatHud: React.FC<CombatHudProps> = ({
   hud,
   assets,
+  graphicMode,
   isFullscreen,
   onToggleFullscreen,
   isMuted,
@@ -100,6 +113,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onTriggerPause,
   onTriggerCommandList,
 }) => {
+  const is16Bit = graphicMode === '16bit';
+
   const p1Portrait = hud.p1.isAltPalette
     ? assets.fighters[hud.p1.fighterId].portraitAltUrl
     : assets.fighters[hud.p1.fighterId].portraitUrl;
@@ -120,10 +135,34 @@ export const CombatHud: React.FC<CombatHudProps> = ({
     Math.min(100, (hud.kwid.displayHp / Math.max(1, hud.kwid.maxHp)) * 100)
   );
 
+  const p1HpFill = is16Bit
+    ? hud.p1.hp <= 25
+      ? 'bg-[#ef4444]'
+      : 'bg-[#facc15]'
+    : hud.p1.hp <= 25
+      ? 'bg-gradient-to-l from-red-500 to-orange-500'
+      : 'bg-gradient-to-l from-yellow-300 via-yellow-400 to-amber-500';
+
+  const p2HpFill =
+    hud.p2 && is16Bit
+      ? hud.p2.hp <= 25
+        ? 'bg-[#ef4444]'
+        : 'bg-[#facc15]'
+      : hud.p2 && hud.p2.hp <= 25
+        ? 'bg-gradient-to-r from-red-500 to-orange-500'
+        : 'bg-gradient-to-r from-yellow-300 via-yellow-400 to-amber-500';
+
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between px-5 pt-3 pb-1.5">
+    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between px-5 pt-3 pb-1.5 select-none">
+      {/* CRT Scanline Overlay matching 16-BIT vs 32-BIT */}
+      <div
+        className={`pointer-events-none absolute inset-0 z-0 ${
+          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
+        }`}
+      />
+
       {/* TOP HUD CLUSTER */}
-      <div className="relative w-full">
+      <div className="relative z-10 w-full">
         {/* Discrete Gamepad + Mute icons top-right corner */}
         <div className="pointer-events-auto absolute top-0 right-0 z-30 flex items-center gap-1.5">
           <button
@@ -134,10 +173,10 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 ? 'Ocultar Controles Virtuais'
                 : 'Mostrar Controles Virtuais'
             }
-            className={`flex items-center justify-center w-9 h-9 border-2 cursor-pointer transition-colors ${
+            className={`flex items-center justify-center w-9 h-9 border-2 cursor-pointer shadow-[2px_2px_0_#000] ${
               touchControlsEnabled
-                ? 'bg-sky-500/25 border-sky-400 text-sky-300'
-                : 'bg-slate-950/90 border-slate-500 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+                ? 'bg-[#0b2748] border-sky-400 text-sky-300'
+                : 'bg-[#090d1c] border-slate-400 text-slate-200 hover:border-amber-400 hover:text-amber-300'
             }`}
           >
             <Gamepad2 size={16} />
@@ -146,7 +185,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             type="button"
             onClick={onToggleMute}
             title={isMuted ? 'Ativar Som' : 'Silenciar'}
-            className="flex items-center justify-center w-9 h-9 bg-slate-950/90 border-2 border-slate-500 text-slate-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
+            className="flex items-center justify-center w-9 h-9 bg-[#090d1c] border-2 border-slate-400 text-slate-100 hover:border-amber-400 hover:text-amber-300 cursor-pointer shadow-[2px_2px_0_#000]"
           >
             {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
           </button>
@@ -157,7 +196,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-5 pr-[92px]">
             {/* P1 Side */}
             <div className="flex items-start gap-2.5">
-              <div className="w-14 h-14 shrink-0 bg-slate-950/90 border-2 border-sky-400 overflow-hidden shadow-[0_3px_0_#000]">
+              <div className="w-14 h-14 shrink-0 bg-[#090d1c] border-2 border-sky-400 overflow-hidden shadow-[3px_3px_0_#000]">
                 <img
                   src={p1Portrait}
                   alt={hud.p1.name}
@@ -170,44 +209,36 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   <span className="font-arcade text-xs text-white arcade-text-shadow-sm truncate">
                     {hud.p1.name}
                   </span>
-                  {/* Round Win Stars (Best of 3) */}
                   <div className="flex items-center gap-1 shrink-0">
                     {[0, 1].map((idx) => (
                       <span
                         key={idx}
-                        className={`w-3.5 h-3.5 inline-block border border-black ${
+                        className={`w-3.5 h-3.5 inline-block border-2 border-black ${
                           hud.p1.roundsWon > idx
-                            ? 'bg-yellow-400 shadow-[0_0_6px_#facc15]'
-                            : 'bg-slate-800/90'
+                            ? 'bg-[#facc15]'
+                            : 'bg-[#1e293b]'
                         }`}
                       />
                     ))}
                   </div>
                 </div>
 
-                {/* HP Bar (drains right-to-left towards center or left-to-right; classic SF2 drains towards center!) */}
-                <div className="relative w-full h-6 bg-red-950 border-2 border-white shadow-[0_3px_0_#000] overflow-hidden">
-                  {/* Smooth red trailing damage bar */}
+                {/* P1 HP Bar (16-BIT = 100% solid flat yellow/red + 2px white border; 32-BIT = arcade 98) */}
+                <div className="relative w-full h-6 bg-[#7f1d1d] border-2 border-white shadow-[3px_3px_0_#000] overflow-hidden">
                   <div
-                    className="absolute right-0 top-0 bottom-0 bg-red-600"
+                    className="absolute right-0 top-0 bottom-0 bg-[#dc2626]"
                     style={{
                       width: `${Math.max(0, (hud.p1.displayHp / hud.p1.maxHp) * 100)}%`,
                     }}
                   />
-                  {/* Active yellow->orange health bar */}
                   <div
-                    className={`absolute right-0 top-0 bottom-0 ${
-                      hud.p1.hp <= 25
-                        ? 'bg-gradient-to-l from-red-500 to-orange-500'
-                        : 'bg-gradient-to-l from-yellow-300 via-yellow-400 to-amber-500'
-                    }`}
+                    className={`absolute right-0 top-0 bottom-0 ${p1HpFill}`}
                     style={{
                       width: `${Math.max(0, (hud.p1.hp / hud.p1.maxHp) * 100)}%`,
                     }}
                   />
                 </div>
 
-                {/* Combo counter */}
                 {hud.p1.combo >= 2 && (
                   <div className="mt-1.5 font-arcade text-sm text-yellow-300 arcade-text-shadow">
                     COMBO {hud.p1.combo} HITS!
@@ -222,14 +253,14 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 type="button"
                 onClick={onToggleFullscreen}
                 title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-                className="pointer-events-auto mb-1 flex items-center gap-1 px-2.5 py-0.5 bg-slate-950/90 border border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-slate-950 font-arcade text-[9px] cursor-pointer whitespace-nowrap shadow-[0_2px_0_#000]"
+                className="pointer-events-auto mb-1 flex items-center gap-1 px-2.5 py-0.5 bg-[#090d1c] border-2 border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[9px] cursor-pointer whitespace-nowrap shadow-[2px_2px_0_#000]"
               >
                 {isFullscreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
                 <span>{isFullscreen ? 'SAIR' : 'FULL'}</span>
               </button>
 
               <div
-                className={`px-3 py-1 bg-slate-950/90 border-2 border-amber-400 font-arcade text-2xl tabular-nums arcade-text-shadow shadow-[0_3px_0_#000] min-w-[72px] text-center ${
+                className={`px-3 py-1 bg-[#090d1c] border-2 border-amber-400 font-arcade text-2xl tabular-nums arcade-text-shadow shadow-[3px_3px_0_#000] min-w-[74px] text-center ${
                   hud.timer <= 10 ? 'text-red-400 animate-arcade-blink' : 'text-amber-300'
                 }`}
               >
@@ -239,7 +270,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
             {/* P2 Side */}
             <div className="flex items-start gap-2.5 flex-row-reverse">
-              <div className="w-14 h-14 shrink-0 bg-slate-950/90 border-2 border-red-500 overflow-hidden shadow-[0_3px_0_#000]">
+              <div className="w-14 h-14 shrink-0 bg-[#090d1c] border-2 border-red-500 overflow-hidden shadow-[3px_3px_0_#000]">
                 <img
                   src={p2Portrait}
                   alt={hud.p2.name}
@@ -256,30 +287,26 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                     {[0, 1].map((idx) => (
                       <span
                         key={idx}
-                        className={`w-3.5 h-3.5 inline-block border border-black ${
+                        className={`w-3.5 h-3.5 inline-block border-2 border-black ${
                           hud.p2 && hud.p2.roundsWon > idx
-                            ? 'bg-yellow-400 shadow-[0_0_6px_#facc15]'
-                            : 'bg-slate-800/90'
+                            ? 'bg-[#facc15]'
+                            : 'bg-[#1e293b]'
                         }`}
                       />
                     ))}
                   </div>
                 </div>
 
-                {/* P2 HP Bar (drains left-to-right towards center) */}
-                <div className="relative w-full h-6 bg-red-950 border-2 border-white shadow-[0_3px_0_#000] overflow-hidden">
+                {/* P2 HP Bar */}
+                <div className="relative w-full h-6 bg-[#7f1d1d] border-2 border-white shadow-[3px_3px_0_#000] overflow-hidden">
                   <div
-                    className="absolute left-0 top-0 bottom-0 bg-red-600"
+                    className="absolute left-0 top-0 bottom-0 bg-[#dc2626]"
                     style={{
                       width: `${Math.max(0, (hud.p2.displayHp / hud.p2.maxHp) * 100)}%`,
                     }}
                   />
                   <div
-                    className={`absolute left-0 top-0 bottom-0 ${
-                      hud.p2.hp <= 25
-                        ? 'bg-gradient-to-r from-red-500 to-orange-500'
-                        : 'bg-gradient-to-r from-yellow-300 via-yellow-400 to-amber-500'
-                    }`}
+                    className={`absolute left-0 top-0 bottom-0 ${p2HpFill}`}
                     style={{
                       width: `${Math.max(0, (hud.p2.hp / hud.p2.maxHp) * 100)}%`,
                     }}
@@ -300,7 +327,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-3">
               {/* P1 Score Card */}
               <div className="flex items-center gap-2.5">
-                <div className="w-12 h-12 shrink-0 bg-slate-950/90 border-2 border-sky-400 overflow-hidden shadow-[0_3px_0_#000]">
+                <div className="w-12 h-12 shrink-0 bg-[#090d1c] border-2 border-sky-400 overflow-hidden shadow-[3px_3px_0_#000]">
                   <img
                     src={p1Portrait}
                     alt={hud.p1.name}
@@ -329,13 +356,13 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   type="button"
                   onClick={onToggleFullscreen}
                   title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-                  className="pointer-events-auto mb-1 flex items-center gap-1 px-2.5 py-0.5 bg-slate-950/90 border border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-slate-950 font-arcade text-[9px] cursor-pointer whitespace-nowrap shadow-[0_2px_0_#000]"
+                  className="pointer-events-auto mb-1 flex items-center gap-1 px-2.5 py-0.5 bg-[#090d1c] border-2 border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[9px] cursor-pointer whitespace-nowrap shadow-[2px_2px_0_#000]"
                 >
                   {isFullscreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
                   <span>{isFullscreen ? 'SAIR' : 'FULL'}</span>
                 </button>
                 <div
-                  className={`px-3 py-1 bg-slate-950/90 border-2 border-amber-400 font-arcade text-2xl tabular-nums arcade-text-shadow shadow-[0_3px_0_#000] min-w-[72px] text-center ${
+                  className={`px-3 py-1 bg-[#090d1c] border-2 border-amber-400 font-arcade text-2xl tabular-nums arcade-text-shadow shadow-[3px_3px_0_#000] min-w-[74px] text-center ${
                     hud.timer <= 10 ? 'text-red-400 animate-arcade-blink' : 'text-amber-300'
                   }`}
                 >
@@ -360,7 +387,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                         </div>
                       )}
                     </div>
-                    <div className="w-12 h-12 shrink-0 bg-slate-950/90 border-2 border-amber-400 overflow-hidden shadow-[0_3px_0_#000]">
+                    <div className="w-12 h-12 shrink-0 bg-[#090d1c] border-2 border-amber-400 overflow-hidden shadow-[3px_3px_0_#000]">
                       <img
                         src={p2Portrait}
                         alt={hud.p2.name}
@@ -371,7 +398,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   </>
                 ) : (
                   <div className="text-right font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm">
-                    FASE BÔNUS
+                    FASE BONUS
                   </div>
                 )}
               </div>
@@ -385,13 +412,19 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   {KWID_STAGE_LABELS[hud.kwid.stage]} · {hud.kwid.hp}/{hud.kwid.maxHp} HP
                 </span>
               </div>
-              <div className="relative w-full h-5 bg-red-950 border-2 border-white shadow-[0_3px_0_#000] overflow-hidden">
+              <div className="relative w-full h-5 bg-[#7f1d1d] border-2 border-white shadow-[3px_3px_0_#000] overflow-hidden">
                 <div
-                  className="absolute left-0 top-0 bottom-0 bg-red-600"
+                  className="absolute left-0 top-0 bottom-0 bg-[#dc2626]"
                   style={{ width: `${kwidDisplayPct}%` }}
                 />
                 <div
-                  className="absolute left-0 top-0 bottom-0 bg-gradient-to-r from-red-500 via-amber-400 to-lime-400"
+                  className={`absolute left-0 top-0 bottom-0 ${
+                    is16Bit
+                      ? kwidPct <= 35
+                        ? 'bg-[#ef4444]'
+                        : 'bg-[#facc15]'
+                      : 'bg-gradient-to-r from-red-500 via-amber-400 to-lime-400'
+                  }`}
                   style={{ width: `${kwidPct}%` }}
                 />
               </div>
@@ -401,9 +434,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
       </div>
 
       {/* CENTER ARCADE ANNOUNCEMENTS */}
-      <div className="flex flex-col items-center justify-center flex-1">
+      <div className="relative z-10 flex flex-col items-center justify-center flex-1">
         {hud.superFlashBanner && (
-          <div className="px-6 py-2.5 bg-slate-950/90 border-y-4 border-yellow-300 font-arcade text-2xl text-yellow-300 arcade-text-shadow tracking-wider mb-3">
+          <div className="px-6 py-2.5 bg-[#090d1c] border-y-4 border-yellow-300 font-arcade text-2xl text-yellow-300 arcade-text-shadow tracking-wider mb-3 shadow-[0_6px_0_#000]">
             {hud.superFlashBanner}
           </div>
         )}
@@ -414,7 +447,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               {hud.announcement}
             </div>
             {hud.announcementSub && (
-              <div className="mt-2 font-arcade text-sm text-white bg-slate-950/85 border-2 border-amber-400 px-4 py-1.5 arcade-text-shadow-sm">
+              <div className="mt-2 font-arcade text-xs text-white bg-[#090d1c] border-2 border-amber-400 px-4 py-1.5 arcade-text-shadow-sm shadow-[4px_4px_0_#000]">
                 {hud.announcementSub}
               </div>
             )}
@@ -422,25 +455,26 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         )}
       </div>
 
-      {/* BOTTOM SPECIAL METERS + FOOTER HINT */}
-      <div className="flex flex-col gap-1.5">
+      {/* BOTTOM SPECIAL METERS + RETRO BITMAP FOOTER HINT */}
+      <div className="relative z-10 flex flex-col gap-1.5">
         <div className="flex items-end justify-between gap-4">
           <SpecialMeterBar
-            label="ESPECIAL / CAFEÍNA (1P)"
+            label="ESPECIAL / CAFEINA (1P)"
             meter={hud.p1.meter}
             align="left"
+            is16Bit={is16Bit}
           />
           {hud.p2 && (
             <SpecialMeterBar
-              label={`ESPECIAL / CAFEÍNA (${hud.p2.isCpu ? 'CPU' : '2P'})`}
+              label={`ESPECIAL / CAFEINA (${hud.p2.isCpu ? 'CPU' : '2P'})`}
               meter={hud.p2.meter}
               align="right"
+              is16Bit={is16Bit}
             />
           )}
         </div>
 
-        {/* Discrete footer hint */}
-        <div className="flex items-center justify-center gap-4 text-xs font-ui text-slate-200/90 arcade-text-shadow-sm">
+        <div className="flex items-center justify-center gap-4 text-[9px] font-arcade text-slate-100 arcade-text-shadow-sm">
           <button
             type="button"
             onClick={onTriggerPause}
@@ -456,6 +490,10 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           >
             [SHIFT] LISTA DE ESPECIAIS
           </button>
+          <span aria-hidden="true">|</span>
+          <span className={is16Bit ? 'text-yellow-300' : 'text-sky-300'}>
+            {is16Bit ? '16-BIT' : '32-BIT'}
+          </span>
         </div>
       </div>
     </div>

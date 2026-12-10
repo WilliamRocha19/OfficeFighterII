@@ -1,11 +1,12 @@
 import React from 'react';
-import { ASSET_URLS, getFighterConfig } from '../game/roster';
+import { getFighterConfig } from '../game/roster';
 import { sound } from '../game/sound';
-import { GameAssets, MatchResult } from '../game/types';
+import { GameAssets, GraphicMode, MatchResult } from '../game/types';
 
 interface VictoryScreenProps {
   result: MatchResult;
   assets: GameAssets;
+  graphicMode: GraphicMode;
   onRematch: () => void;
   onPlayBonus: () => void;
   onChangeFighters: () => void;
@@ -15,15 +16,19 @@ interface VictoryScreenProps {
 export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   result,
   assets,
+  graphicMode,
   onRematch,
   onPlayBonus,
   onChangeFighters,
   onMainMenu,
 }) => {
   const isBonus = result.mode === 'BONUS_1P' || result.mode === 'BONUS_2P';
+  const is16Bit = graphicMode === '16bit';
+  const arenaUrls = is16Bit ? assets.arenaUrls16 : assets.arenaUrls32;
+  const kwidPreviews = is16Bit ? assets.kwidUrls16 : assets.kwidUrls32;
 
   if (isBonus) {
-    const kwidImg = assets.kwidUrls[result.kwidFinalStage] ?? assets.kwidUrls[0];
+    const kwidImg = kwidPreviews[result.kwidFinalStage] ?? kwidPreviews[0];
     const p1Config = getFighterConfig(result.p1FighterId);
     const p2Config = result.p2FighterId ? getFighterConfig(result.p2FighterId) : null;
 
@@ -39,10 +44,10 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
     return (
       <div className="relative w-full h-full overflow-hidden flex flex-col justify-between p-6">
         <img
-          src={ASSET_URLS.arenaKwid}
+          src={arenaUrls.kwid}
           alt="Estacionamento Diretoria"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover pixelated opacity-40"
+          className="absolute inset-0 w-full h-full object-cover pixelated opacity-45"
         />
         <div className="absolute inset-0 bg-gradient-to-b from-slate-950/90 via-slate-950/80 to-slate-950/95" />
 
@@ -69,7 +74,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
               src={kwidImg}
               alt="Estado Final do Kwid"
               referrerPolicy="no-referrer"
-              className="w-full max-w-[340px] h-auto object-contain pixelated"
+              className="w-full max-w-[340px] h-auto object-contain pixelated -scale-x-100"
             />
             <div className="font-arcade text-xs text-slate-200 mt-3 tabular-nums">
               TEMPO RESTANTE: {result.timeRemaining}s
@@ -197,10 +202,10 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   return (
     <div className="relative w-full h-full overflow-hidden flex flex-col justify-between p-6">
       <img
-        src={ASSET_URLS.arenaEscritorio}
+        src={arenaUrls.escritorio}
         alt="Escritório Mesa Única"
         referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover pixelated opacity-40"
+        className="absolute inset-0 w-full h-full object-cover pixelated opacity-45"
       />
       <div className="absolute inset-0 bg-gradient-to-b from-[#070d20]/90 via-[#0a1024]/80 to-[#050812]/95" />
 

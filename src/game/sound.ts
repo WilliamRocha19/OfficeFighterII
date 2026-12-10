@@ -155,6 +155,17 @@ class RetroSoundEngine {
     this.playTone(1046.5, 1318.5, 0.24, 'triangle', 0.14, 0.16);
   }
 
+  public secretUnlock(): void {
+    // Iconic 90s arcade secret code chime (golden ascending arpeggio + sparkle)
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0];
+    notes.forEach((freq, i) => {
+      const t = i * 0.055;
+      this.playTone(freq, freq * 1.01, 0.14, 'square', 0.13, t);
+      this.playTone(freq * 0.5, freq * 0.5, 0.16, 'triangle', 0.1, t);
+    });
+    this.playTone(1046.5, 2093.0, 0.32, 'triangle', 0.12, 0.36);
+  }
+
   public whiff(): void {
     this.playNoise(0.08, 0.1, 'bandpass', 1800, 500, 0, 1.5);
   }

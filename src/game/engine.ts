@@ -10,6 +10,7 @@ import {
   FighterId,
   GameAssets,
   GameMode,
+  GraphicMode,
   GROUND_Y,
   KWID_GROUND_Y,
   KWID_TARGET_WIDTH,
@@ -23,6 +24,15 @@ import {
 const GRAVITY = 2250;
 const ROUND_TIME_NORMAL = 99;
 const ROUND_TIME_BONUS = 40;
+
+const RES_16BIT = { w: 384, h: 216 } as const;
+const RES_32BIT = { w: 512, h: 288 } as const;
+
+// Precomputed 16-bit SNES RGB555-style color quantization lookup table
+const QUANTIZE_16BIT_LUT = new Uint8Array(256);
+for (let i = 0; i < 256; i++) {
+  QUANTIZE_16BIT_LUT[i] = Math.min(255, Math.round(i / 12) * 12);
+}
 
 interface RuntimeFighter {
   slot: 1 | 2;
@@ -180,6 +190,7 @@ export interface EngineInitOptions {
   canvas: HTMLCanvasElement;
   assets: GameAssets;
   mode: GameMode;
+  graphicMode: GraphicMode;
   p1Fighter: FighterId;
   p2Fighter: FighterId | null;
   input: InputManager;
@@ -189,7 +200,10 @@ export interface EngineInitOptions {
 
 export class OfficeFighterEngine {
   private canvas: HTMLCanvasElement;
+  private mainCtx: CanvasRenderingContext2D;
+  private offscreenCanvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private graphicMode: GraphicMode;
   private assets: GameAssets;
   private mode: GameMode;
   private input: InputManager;
@@ -236,11 +250,26 @@ export class OfficeFighterEngine {
 
   constructor(opts: EngineInitOptions) {
     this.canvas = opts.canvas;
-    const ctx = opts.canvas.getContext('2d');
-    if (!ctx) {
+    const mainCtx = opts.canvas.getContext('2d');
+    if (!mainCtx) {
       throw new Error('Contexto 2D indisponível no canvas.');
     }
-    this.ctx = ctx;
+    this.mainCtx = mainCtx;
+    this.graphicMode = opts.graphicMode;
+
+    // Dedicated offscreen pixel-grid canvas (384x216 in 16-BIT, 512x288 in 32-BIT)
+    this.offscreenCanvas = document.createElement('canvas');
+    const res = this.graphicMode === '16bit' ? RES_16BIT : RES_32BIT;
+    this.offscreenCanvas.width = res.w;
+    this.offscreenCanvas.height = res.h;
+    const offCtx = this.offscreenCanvas.getContext('2d', {
+      willReadFrequently: true,
+    });
+    if (!offCtx) {
+      throw new Error('Contexto offscreen indisponível.');
+    }
+    this.ctx = offCtx;
+
     this.assets = opts.assets;
     this.mode = opts.mode;
     this.input = opts.input;
@@ -249,6 +278,14 @@ export class OfficeFighterEngine {
 
     this.initAmbientMotes();
     this.setupMatch(opts.p1Fighter, opts.p2Fighter);
+  }
+
+  public setGraphicMode(mode: GraphicMode): void {
+    if (this.graphicMode === mode) return;
+    this.graphicMode = mode;
+    const res = mode === '16bit' ? RES_16BIT : RES_32BIT;
+    this.offscreenCanvas.width = res.w;
+    this.offscreenCanvas.height = res.h;
   }
 
   private initAmbientMotes(): void {
@@ -1658,7 +1695,8 @@ export class OfficeFighterEngine {
       if (this.kwid.smokeTimer <= 0) {
         this.kwid.smokeTimer = this.kwid.stage === 3 ? 0.045 : 0.11;
         this.particles.push({
-          x: this.kwid.x + 85 + (Math.random() - 0.5) * 45,
+          // Hood / engine is now on the LEFT side because the Kwid faces left!
+          x: this.kwid.x - 85 + (Math.random() - 0.5) * 45,
           y: this.kwid.y - 105,
           vx: (Math.random() - 0.5) * 35,
           vy: -75 - Math.random() * 65,
@@ -1938,9 +1976,15 @@ export class OfficeFighterEngine {
 
   private render(): void {
     const ctx = this.ctx;
+    const offW = this.offscreenCanvas.width;
+    const offH = this.offscreenCanvas.height;
+
+    ctx.clearRect(0, 0, offW, offH);
     ctx.imageSmoothingEnabled = false;
 
     ctx.save();
+    // Scale logical 1280x720 world coordinates cleanly into the low-res pixel grid
+    ctx.scale(offW / CANVAS_WIDTH, offH / CANVAS_HEIGHT);
 
     // Camera Shake offset
     if (this.shakeTimer > 0) {
@@ -2034,6 +2078,59 @@ export class OfficeFighterEngine {
     }
 
     ctx.restore();
+
+    // 8. 16-BIT Mode: Apply SNES color-palette quantization over the unified 384x216 world buffer
+    if (this.graphicMode === '16bit') {
+      const frame = ctx.getImageData(0, 0, offW, offH);
+      const data = frame.data;
+      const lut = QUANTIZE_16BIT_LUT;
+      for (let i = 0; i < data.length; i += 4) {
+        data[i] = lut[data[i]];
+        data[i + 1] = lut[data[i + 1]];
+        data[i + 2] = lut[data[i + 2]];
+      }
+      ctx.putImageData(frame, 0, 0);
+    }
+
+    // 9. Transfer low-res pixel-grid world to main 1280x720 canvas with sharp nearest-neighbor pixels
+    const main = this.mainCtx;
+    main.imageSmoothingEnabled = false;
+    main.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    main.drawImage(
+      this.offscreenCanvas,
+      0,
+      0,
+      offW,
+      offH,
+      0,
+      0,
+      CANVAS_WIDTH,
+      CANVAS_HEIGHT
+    );
+
+    // 10. Crisp readable UI labels on main canvas (Bonus 2P player badges stay razor sharp!)
+    if (this.mode === 'BONUS_2P') {
+      this.renderSharpPlayerBadge(this.p1);
+      if (this.p2) this.renderSharpPlayerBadge(this.p2);
+    }
+  }
+
+  private renderSharpPlayerBadge(f: RuntimeFighter): void {
+    const main = this.mainCtx;
+    const sprites = this.assets.fighters[f.config.id];
+    const cell = sprites.cells[this.getSpriteCellIndex(f)] ?? sprites.cells[0];
+    const drawH = cell ? Math.round(cell.height * sprites.scale * f.scaleY) : 220;
+    const drawBaseY = Math.round(f.y + 4);
+    const label = f.slot === 1 ? '1P' : '2P';
+
+    main.save();
+    main.font = 'bold 13px "Press Start 2P", monospace';
+    main.textAlign = 'center';
+    main.fillStyle = '#000000';
+    main.fillText(label, Math.round(f.x) + 2, Math.round(drawBaseY - drawH - 12));
+    main.fillStyle = f.slot === 1 ? '#38bdf8' : '#facc15';
+    main.fillText(label, Math.round(f.x), Math.round(drawBaseY - drawH - 14));
+    main.restore();
   }
 
   private renderFighterShadow(f: RuntimeFighter): void {
@@ -2135,26 +2232,6 @@ export class OfficeFighterEngine {
     }
 
     ctx.restore();
-
-    // Small P1 / P2 indicator chevron above fighter in 2P Bonus mode (clean, unobtrusive)
-    if (this.mode === 'BONUS_2P') {
-      ctx.save();
-      ctx.font = 'bold 12px "Press Start 2P", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#000000';
-      ctx.fillText(
-        f.slot === 1 ? 'P1' : 'P2',
-        Math.round(f.x) + 2,
-        Math.round(drawBaseY - drawH - 12)
-      );
-      ctx.fillStyle = f.slot === 1 ? '#38bdf8' : '#facc15';
-      ctx.fillText(
-        f.slot === 1 ? 'P1' : 'P2',
-        Math.round(f.x),
-        Math.round(drawBaseY - drawH - 14)
-      );
-      ctx.restore();
-    }
   }
 
   private renderKwid(): void {
@@ -2193,12 +2270,14 @@ export class OfficeFighterEngine {
     ctx.restore();
 
     // Base of Kwid tires anchored firmly at KWID_GROUND_Y + 6 overlapping the shadow
+    // Flipped horizontally (scale(-1, 1)) so front hood faces LEFT toward P1 (classic SF2 bonus car!)
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     ctx.translate(
       Math.round(this.kwid.x + ox),
       Math.round(KWID_GROUND_Y + 6 + oy)
     );
+    ctx.scale(-1, 1);
     if (this.kwid.hitFlashTimer > 0) {
       ctx.filter = 'brightness(1.85)';
     }

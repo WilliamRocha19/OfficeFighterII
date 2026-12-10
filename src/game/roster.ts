@@ -166,6 +166,31 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
   },
 ];
 
+// Standard 12-slot roster layout (4 columns x 3 rows: indices 0..11)
+export const BASE_ROSTER_SLOTS: Array<FighterId | null> = [
+  'will',
+  null,
+  null,
+  'paulo',
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+];
+
+// Dedicated hidden row (Row 3: indices 12, 13, 14, 15).
+// To make future hidden fighters immediately playable, simply register their FighterId here!
+export const SECRET_ROSTER_SLOTS: Array<FighterId | null> = [
+  null,
+  null,
+  null,
+  null,
+];
+
 export function getFighterConfig(id: FighterId): FighterConfig {
   return FIGHTERS_ROSTER.find((f) => f.id === id) ?? FIGHTERS_ROSTER[0];
 }

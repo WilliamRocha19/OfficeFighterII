@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
-import { ASSET_URLS } from '../game/roster';
 import { sound } from '../game/sound';
-import { GameMode } from '../game/types';
+import { GameAssets, GameMode, GraphicMode } from '../game/types';
 
 interface TitleScreenProps {
+  assets: GameAssets;
+  graphicMode: GraphicMode;
+  onChangeGraphicMode: (mode: GraphicMode) => void;
   onSelectMode: (mode: GameMode) => void;
   onOpenCommandList: () => void;
   isOverlayOpen: boolean;
@@ -25,18 +27,18 @@ type MainMenuItem = {
 const MAIN_ITEMS: MainMenuItem[] = [
   {
     id: 'ARCADE_CPU',
-    label: '1P vs CPU',
-    desc: 'Modo Arcade contra IA desafiadora pelo Controle do Ar',
+    label: '1P VS CPU',
+    desc: 'MODO ARCADE CONTRA IA',
   },
   {
     id: 'PVP',
-    label: 'PVP (1P vs 2P)',
-    desc: 'Versus Local no mesmo teclado (Melhor de 3 Rounds)',
+    label: 'PVP (1P VS 2P)',
+    desc: 'VERSUS LOCAL · MELHOR DE 3',
   },
   {
     id: 'BONUS_MENU',
-    label: 'FASE BÔNUS (KWID)',
-    desc: 'Detone o Kwid Branco na vaga Reservado Diretoria!',
+    label: 'FASE BONUS (KWID)',
+    desc: 'DETONE O KWID DA DIRETORIA',
   },
 ];
 
@@ -49,22 +51,25 @@ type BonusMenuItem = {
 const BONUS_ITEMS: BonusMenuItem[] = [
   {
     id: 'BONUS_1P',
-    label: '1P vs KWID',
-    desc: 'Solo · 40 segundos para transformar o carro em sucata (300 HP)',
+    label: '1P VS KWID',
+    desc: 'SOLO · 40 SEGUNDOS · 300 HP',
   },
   {
     id: 'BONUS_2P',
-    label: '2P vs KWID',
-    desc: 'Co-op · Detonem juntos e disputem quem faz mais pontos! (500 HP)',
+    label: '2P VS KWID',
+    desc: 'CO-OP · DISPUTA DE PONTOS · 500 HP',
   },
   {
     id: 'BACK',
     label: 'VOLTAR',
-    desc: 'Retornar ao menu principal',
+    desc: 'RETORNAR AO MENU PRINCIPAL',
   },
 ];
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
+  assets,
+  graphicMode,
+  onChangeGraphicMode,
   onSelectMode,
   onOpenCommandList,
   isOverlayOpen,
@@ -79,6 +84,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [cursor, setCursor] = useState(0);
 
   const items = inBonusSub ? BONUS_ITEMS : MAIN_ITEMS;
+  const is16Bit = graphicMode === '16bit';
+  const backdropUrl = is16Bit
+    ? assets.arenaUrls16.escritorio
+    : assets.arenaUrls32.escritorio;
 
   const activateIndex = (idx: number) => {
     sound.unlock();
@@ -110,6 +119,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       if (
         e.code === 'ArrowUp' ||
         e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
         e.code === 'Space'
       ) {
         e.preventDefault();
@@ -122,6 +133,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         sound.unlock();
         sound.menuMove();
         setCursor((prev) => (prev + 1) % items.length);
+      } else if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+        if (!inBonusSub && graphicMode !== '16bit') {
+          sound.unlock();
+          sound.menuMove();
+          onChangeGraphicMode('16bit');
+        }
+      } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+        if (!inBonusSub && graphicMode !== '32bit') {
+          sound.unlock();
+          sound.menuMove();
+          onChangeGraphicMode('32bit');
+        }
       } else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyG') {
         e.preventDefault();
         activateIndex(cursor);
@@ -142,20 +165,36 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   });
 
   return (
-    <div className="relative w-full h-full overflow-hidden flex flex-col justify-between">
-      {/* Arena Backdrop */}
+    <div className="relative w-[1280px] h-[720px] overflow-hidden flex flex-col justify-between bg-[#050812] select-none">
+      {/* Equalized Pixel-Grid Arena Backdrop (instant 16-BIT vs 32-BIT preview) */}
       <img
-        src={ASSET_URLS.arenaEscritorio}
+        src={backdropUrl}
         alt="Cenário Escritório Mesa Única"
         referrerPolicy="no-referrer"
         className="absolute inset-0 w-full h-full object-cover pixelated"
       />
-      {/* Measured contrast scrim preserving the cold-left vs warm-right office lighting */}
-      <div className="absolute inset-0 bg-gradient-to-b from-[#070d1f]/80 via-[#090d1a]/55 to-[#05070e]/92" />
+      {/* Arcade darkening vignette */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background: is16Bit
+            ? 'linear-gradient(180deg, rgba(4,7,18,0.84) 0%, rgba(7,10,22,0.58) 50%, rgba(3,5,14,0.92) 100%)'
+            : 'linear-gradient(180deg, rgba(5,9,22,0.78) 0%, rgba(8,12,26,0.52) 50%, rgba(4,6,16,0.9) 100%)',
+        }}
+      />
+      {/* CRT Scanline Layer */}
+      <div
+        className={`pointer-events-none absolute inset-0 z-20 ${
+          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
+        }`}
+      />
 
-      {/* Top utility row: Fullscreen top-center + Mute top-right */}
-      <div className="relative z-10 flex items-center justify-between px-5 pt-3">
-        <div className="w-24" />
+      {/* TOP ARCADE CABINET BAR */}
+      <div className="relative z-30 flex items-center justify-between px-5 pt-3">
+        <div className="font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm tracking-wider">
+          CREDIT 09
+        </div>
+
         <button
           type="button"
           onClick={() => {
@@ -163,13 +202,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onToggleFullscreen();
           }}
           title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-          className="flex items-center gap-2 px-3 py-1.5 bg-slate-950/85 border-2 border-amber-400/80 text-amber-300 hover:bg-amber-400 hover:text-slate-950 transition-colors cursor-pointer font-arcade text-[10px] tracking-wide whitespace-nowrap shrink-0"
+          className="flex items-center gap-2 px-3 py-1.5 bg-[#090d1c] border-2 border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black cursor-pointer font-arcade text-[10px] tracking-wide whitespace-nowrap shadow-[3px_3px_0_#000]"
         >
-          {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           <span>{isFullscreen ? 'SAIR TELA CHEIA' : 'TELA CHEIA'}</span>
         </button>
 
-        <div className="w-24 flex justify-end gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => {
@@ -182,10 +221,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 ? 'Ocultar Controles Virtuais'
                 : 'Mostrar Controles Virtuais'
             }
-            className={`flex items-center justify-center w-9 h-9 border-2 transition-colors cursor-pointer ${
+            className={`flex items-center justify-center w-9 h-9 border-2 cursor-pointer shadow-[3px_3px_0_#000] ${
               touchControlsEnabled
-                ? 'bg-sky-500/25 border-sky-400 text-sky-300'
-                : 'bg-slate-950/85 border-slate-500 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+                ? 'bg-[#0b2748] border-sky-400 text-sky-300'
+                : 'bg-[#090d1c] border-slate-400 text-slate-200 hover:border-amber-400 hover:text-amber-300'
             }`}
           >
             <Gamepad2 size={16} />
@@ -194,20 +233,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             type="button"
             onClick={() => onToggleMute()}
             title={isMuted ? 'Ativar Som' : 'Silenciar'}
-            className="flex items-center justify-center w-9 h-9 bg-slate-950/85 border-2 border-slate-500 text-slate-200 hover:border-amber-400 hover:text-amber-300 transition-colors cursor-pointer"
+            className="flex items-center justify-center w-9 h-9 bg-[#090d1c] border-2 border-slate-400 text-slate-100 hover:border-amber-400 hover:text-amber-300 cursor-pointer shadow-[3px_3px_0_#000]"
           >
             {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
           </button>
         </div>
       </div>
 
-      {/* Center Hero Logo & Menu */}
-      <div className="relative z-10 flex flex-col items-center justify-center flex-1 px-8">
+      {/* CENTER HERO LOGO, MENU & DIP SWITCH */}
+      <div className="relative z-30 flex flex-col items-center justify-center flex-1 px-8">
         {/* Bespoke 90s Street Fighter II Style Inline SVG Logo */}
-        <div className="w-[690px] flex flex-col items-center mb-6">
+        <div className="w-[670px] flex flex-col items-center mb-4">
           <svg
-            viewBox="0 0 820 175"
-            className="w-full h-auto drop-shadow-[0_8px_0_rgba(0,0,0,0.9)]"
+            viewBox="0 0 820 170"
+            className="w-full h-auto drop-shadow-[0_8px_0_rgba(0,0,0,0.95)]"
             aria-label="OFFICE FIGHTER II"
           >
             <defs>
@@ -224,27 +263,25 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </linearGradient>
             </defs>
 
-            {/* Diagonal speed accent bar behind title */}
             <polygon
-              points="70,136 775,112 750,148 45,160"
+              points="70,132 775,108 750,144 45,156"
               fill="#b91c1c"
               stroke="#000"
               strokeWidth="4"
             />
             <polygon
-              points="85,134 762,113 746,133 68,148"
+              points="85,130 762,109 746,129 68,144"
               fill="#facc15"
             />
 
-            {/* OFFICE */}
             <text
               x="410"
-              y="68"
+              y="66"
               textAnchor="middle"
               fontFamily="'Press Start 2P', monospace"
               fontSize="52"
-              fill="url(#sfIceChrome)"
-              stroke="#090d1a"
+              fill={is16Bit ? '#7dd3fc' : 'url(#sfIceChrome)'}
+              stroke="#000000"
               strokeWidth="12"
               paintOrder="stroke"
               letterSpacing="4"
@@ -252,15 +289,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               OFFICE
             </text>
 
-            {/* FIGHTER II */}
             <text
               x="410"
-              y="138"
+              y="134"
               textAnchor="middle"
               fontFamily="'Press Start 2P', monospace"
               fontSize="60"
-              fill="url(#sfGoldFire)"
-              stroke="#090d1a"
+              fill={is16Bit ? '#facc15' : 'url(#sfGoldFire)'}
+              stroke="#000000"
               strokeWidth="14"
               paintOrder="stroke"
               letterSpacing="2"
@@ -269,19 +305,19 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </text>
           </svg>
 
-          <h2 className="font-arcade text-amber-300 text-lg tracking-wider text-center arcade-text-shadow -mt-1">
-            A BATALHA DA MESA ÚNICA
+          <h2 className="font-arcade text-amber-300 text-[16px] tracking-wider text-center arcade-text-shadow -mt-1">
+            A BATALHA DA MESA UNICA
           </h2>
-          <p className="font-ui text-sky-100/95 text-base font-semibold tracking-wide text-center mt-1.5 arcade-text-shadow-sm">
-            A disputa definitiva pelo Controle do Ar-Condicionado
+          <p className="font-arcade text-sky-200 text-[9px] tracking-wider text-center mt-2 arcade-text-shadow-sm">
+            DISPUTA PELO CONTROLE DO AR-CONDICIONADO
           </p>
         </div>
 
-        {/* Arcade Menu Options */}
-        <div className="w-[540px] flex flex-col gap-3">
+        {/* Arcade Menu Options (100% Solid Straight Borders & Bitmap Font) */}
+        <div className="w-[560px] flex flex-col gap-2.5">
           {inBonusSub && (
-            <div className="text-center font-arcade text-xs text-amber-300 arcade-text-shadow-sm mb-1">
-              FASE BÔNUS — ESCOLHA O MODO KWID
+            <div className="text-center font-arcade text-[11px] text-amber-300 arcade-text-shadow-sm mb-1">
+              FASE BONUS — ESCOLHA O MODO KWID
             </div>
           )}
 
@@ -298,28 +334,34 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   }
                 }}
                 onClick={() => activateIndex(idx)}
-                className={`group w-full text-left px-5 py-3 border-2 transition-transform duration-150 cursor-pointer flex items-center justify-between gap-4 ${
+                className={`w-full text-left px-5 py-3 border-2 cursor-pointer flex items-center justify-between gap-4 ${
                   selected
-                    ? 'bg-gradient-to-r from-amber-500/95 via-orange-500/95 to-red-600/95 border-yellow-200 text-slate-950 scale-[1.02] shadow-[0_6px_0_#000]'
-                    : 'bg-slate-950/85 border-slate-600/90 text-slate-100 hover:border-amber-400/80 shadow-[0_4px_0_#000]'
+                    ? is16Bit
+                      ? 'bg-[#f59e0b] border-white text-black shadow-[5px_5px_0_#000]'
+                      : 'bg-gradient-to-r from-[#f59e0b] via-[#ea580c] to-[#dc2626] border-yellow-200 text-black shadow-[5px_5px_0_#000]'
+                    : 'bg-[#090d1c] border-slate-400 text-white hover:border-amber-400 shadow-[4px_4px_0_#000]'
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-3">
                     <span
-                      className={`font-arcade text-xs ${
-                        selected ? 'text-slate-950 animate-arcade-blink' : 'opacity-0'
+                      className={`font-arcade text-[12px] ${
+                        selected ? 'text-black animate-arcade-blink' : 'opacity-0'
                       }`}
                     >
                       ▶
                     </span>
-                    <span className="font-arcade text-xs sm:text-sm tracking-wide whitespace-nowrap">
+                    <span
+                      className={`font-arcade text-[13px] tracking-wide whitespace-nowrap ${
+                        selected ? 'text-black' : 'text-white arcade-text-shadow-sm'
+                      }`}
+                    >
                       {item.label}
                     </span>
                   </div>
                   <div
-                    className={`font-ui text-xs sm:text-sm mt-1 pl-5 truncate ${
-                      selected ? 'text-slate-950 font-bold' : 'text-slate-300'
+                    className={`font-arcade text-[8px] mt-1.5 pl-6 tracking-wide truncate ${
+                      selected ? 'text-[#1c1000]' : 'text-slate-300'
                     }`}
                   >
                     {item.desc}
@@ -329,15 +371,60 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             );
           })}
         </div>
+
+        {/* ARCADE DIP SWITCH: MODO GRÁFICO [ 16-BIT ] / [ 32-BIT ] */}
+        {!inBonusSub && (
+          <div className="mt-5 px-4 py-2.5 bg-[#090d1c] border-2 border-amber-400 shadow-[4px_4px_0_#000] flex items-center gap-4">
+            <span className="font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm whitespace-nowrap">
+              MODO GRAFICO:
+            </span>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  sound.unlock();
+                  sound.menuMove();
+                  onChangeGraphicMode('16bit');
+                }}
+                className={`px-3 py-1.5 border-2 font-arcade text-[10px] cursor-pointer whitespace-nowrap ${
+                  is16Bit
+                    ? 'bg-[#facc15] border-white text-black shadow-[2px_2px_0_#000]'
+                    : 'bg-[#11182c] border-slate-500 text-slate-300 hover:border-amber-300 hover:text-white'
+                }`}
+              >
+                [ 16-BIT ]
+              </button>
+
+              <span className="font-arcade text-[10px] text-slate-400">/</span>
+
+              <button
+                type="button"
+                onClick={() => {
+                  sound.unlock();
+                  sound.menuMove();
+                  onChangeGraphicMode('32bit');
+                }}
+                className={`px-3 py-1.5 border-2 font-arcade text-[10px] cursor-pointer whitespace-nowrap ${
+                  !is16Bit
+                    ? 'bg-[#38bdf8] border-white text-black shadow-[2px_2px_0_#000]'
+                    : 'bg-[#11182c] border-slate-500 text-slate-300 hover:border-sky-300 hover:text-white'
+                }`}
+              >
+                [ 32-BIT ]
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Bottom single-line control hint */}
-      <div className="relative z-10 pb-3.5 px-4 flex items-center justify-center">
-        <div className="font-ui text-xs sm:text-sm text-slate-200/95 arcade-text-shadow-sm flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-          <span>W/S ou ↑/↓ Navegar</span>
-          <span aria-hidden="true">·</span>
-          <span>ENTER Selecionar</span>
-          <span aria-hidden="true">·</span>
+      {/* BOTTOM RETRO BITMAP CONTROL FOOTER */}
+      <div className="relative z-30 pb-3.5 px-5 flex items-center justify-center">
+        <div className="px-4 py-1.5 bg-[#090d1c] border-2 border-slate-500 shadow-[3px_3px_0_#000] font-arcade text-[9px] text-slate-100 arcade-text-shadow-sm flex items-center justify-center gap-4">
+          <span>W/S OU SETAS: MENU</span>
+          <span className="text-slate-500">|</span>
+          <span>ENTER: JOGAR</span>
+          <span className="text-slate-500">|</span>
           <button
             type="button"
             onClick={() => {
@@ -345,9 +432,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               sound.menuSelect();
               onOpenCommandList();
             }}
-            className="text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer font-bold"
+            className="text-amber-300 hover:text-yellow-200 cursor-pointer"
           >
-            SHIFT Lista de Especiais
+            [SHIFT] LISTA DE ESPECIAIS
           </button>
         </div>
       </div>

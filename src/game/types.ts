@@ -20,6 +20,8 @@ export type GameMode =
   | 'BONUS_1P'
   | 'BONUS_2P';
 
+export type GraphicMode = '16bit' | '32bit';
+
 export type FighterId = 'will' | 'paulo';
 
 export type FighterAction =
@@ -52,6 +54,10 @@ export interface FighterSprites {
   portraitAltUrl: string;
   bigPortraitUrl: string;
   bigPortraitAltUrl: string;
+  bigPortrait16Url: string;
+  bigPortraitAlt16Url: string;
+  bigPortrait32Url: string;
+  bigPortraitAlt32Url: string;
   victoryUrl: string;
   victoryAltUrl: string;
 }
@@ -61,9 +67,19 @@ export interface GameAssets {
   vfx: SpriteCell[]; // 5 cells: [0] pigeon, [1] ppt1, [2] ppt2, [3] fire pillar, [4] hit spark
   kwid: SpriteCell[]; // 4 cells: [0] intact, [1] light, [2] heavy, [3] burning wreck
   kwidUrls: string[];
+  kwidUrls16: string[];
+  kwidUrls32: string[];
   arenas: {
     escritorio: HTMLImageElement;
     kwid: HTMLImageElement;
+  };
+  arenaUrls16: {
+    escritorio: string;
+    kwid: string;
+  };
+  arenaUrls32: {
+    escritorio: string;
+    kwid: string;
   };
 }
 

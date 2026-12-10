@@ -229,6 +229,58 @@ async function tryLoadImage(url?: string): Promise<HTMLImageElement | null> {
   }
 }
 
+/**
+ * Downsamples a sprite/image onto a crisp target pixel width using nearest-neighbor
+ * resampling and optional 16-bit SNES color palette quantization (5-bit/channel steps).
+ */
+function pixelateCanvas(
+  source: HTMLCanvasElement | HTMLImageElement,
+  targetWidth: number,
+  quantize16Bit: boolean,
+  hardAlphaThreshold = true
+): string {
+  const srcW =
+    source instanceof HTMLImageElement ? source.naturalWidth : source.width;
+  const srcH =
+    source instanceof HTMLImageElement ? source.naturalHeight : source.height;
+  if (srcW <= 0 || srcH <= 0) return '';
+
+  const outW = Math.max(1, Math.min(srcW, Math.round(targetWidth)));
+  const outH = Math.max(1, Math.round((srcH / srcW) * outW));
+
+  const out = document.createElement('canvas');
+  out.width = outW;
+  out.height = outH;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return '';
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(source, 0, 0, outW, outH);
+
+  if (quantize16Bit) {
+    const imgData = ctx.getImageData(0, 0, outW, outH);
+    const d = imgData.data;
+    // Authentic 16-bit SNES RGB555-style quantization (~24 steps per channel)
+    const step = 12;
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3];
+      if (hardAlphaThreshold && a < 110) {
+        d[i + 3] = 0;
+        continue;
+      }
+      if (hardAlphaThreshold) {
+        d[i + 3] = 255;
+      }
+      d[i] = Math.min(255, Math.round(d[i] / step) * step);
+      d[i + 1] = Math.min(255, Math.round(d[i + 1] / step) * step);
+      d[i + 2] = Math.min(255, Math.round(d[i + 2] / step) * step);
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  return out.toDataURL('image/png');
+}
+
 export async function loadAndProcessAssets(
   onProgress?: (pct: number, label: string) => void
 ): Promise<GameAssets> {
@@ -264,7 +316,7 @@ export async function loadAndProcessAssets(
   const pauloCells = sliceAndTrimGrid(pauloKeyed, 5, 3, 2);
   const pauloAlt = createAltPaletteCells(pauloCells);
 
-  onProgress?.(74, 'Processando Big Portraits Alpha 3...');
+  onProgress?.(74, 'Processando Big Portraits 16-BIT / 32-BIT...');
   const willBigCell = willPortraitImg
     ? processStandalonePortrait(willPortraitImg)
     : null;
@@ -294,20 +346,42 @@ export async function loadAndProcessAssets(
   ): FighterSprites => {
     const idleH = Math.max(1, cells[0]?.height ?? TARGET_IDLE_HEIGHT);
     const scale = TARGET_IDLE_HEIGHT / idleH;
-    const portraitUrl = cells[14]?.canvas.toDataURL('image/png') ?? '';
-    const portraitAltUrl = altCells[14]?.canvas.toDataURL('image/png') ?? '';
+    const portraitCell = cells[14];
+    const portraitAltCell = altCells[14];
+    const portraitUrl = portraitCell?.canvas.toDataURL('image/png') ?? '';
+    const portraitAltUrl = portraitAltCell?.canvas.toDataURL('image/png') ?? '';
+
+    const bigSource = bigCell?.canvas ?? portraitCell?.canvas;
+    const bigAltSource = bigAltCell?.canvas ?? portraitAltCell?.canvas;
+
+    const bigPortraitUrl = bigCell
+      ? bigCell.canvas.toDataURL('image/png')
+      : portraitUrl;
+    const bigPortraitAltUrl = bigAltCell
+      ? bigAltCell.canvas.toDataURL('image/png')
+      : portraitAltUrl;
+
     return {
       cells,
       p2AltCells: altCells,
       scale,
       portraitUrl,
       portraitAltUrl,
-      // Automatic fallback to slot 14 if bigPortrait isn't provided
-      bigPortraitUrl: bigCell
-        ? bigCell.canvas.toDataURL('image/png')
+      bigPortraitUrl,
+      bigPortraitAltUrl,
+      // 16-BIT pixelated big portrait (~130px wide + 16-bit palette quantization)
+      bigPortrait16Url: bigSource
+        ? pixelateCanvas(bigSource, 130, true, true)
         : portraitUrl,
-      bigPortraitAltUrl: bigAltCell
-        ? bigAltCell.canvas.toDataURL('image/png')
+      bigPortraitAlt16Url: bigAltSource
+        ? pixelateCanvas(bigAltSource, 130, true, true)
+        : portraitAltUrl,
+      // 32-BIT pixelated big portrait (~240px wide, Alpha 3 crisp linework)
+      bigPortrait32Url: bigSource
+        ? pixelateCanvas(bigSource, 240, false, false)
+        : portraitUrl,
+      bigPortraitAlt32Url: bigAltSource
+        ? pixelateCanvas(bigAltSource, 240, false, false)
         : portraitAltUrl,
       victoryUrl: cells[13]?.canvas.toDataURL('image/png') ?? '',
       victoryAltUrl: altCells[13]?.canvas.toDataURL('image/png') ?? '',
@@ -331,16 +405,35 @@ export async function loadAndProcessAssets(
     }
   }
 
+  onProgress?.(95, 'Equalizando malha de pixels 16-BIT e 32-BIT...');
+
+  const kwidUrls = kwidCells.map((c) => c.canvas.toDataURL('image/png'));
+  const kwidUrls16 = kwidCells.map((c) => pixelateCanvas(c.canvas, 132, true, true));
+  const kwidUrls32 = kwidCells.map((c) => pixelateCanvas(c.canvas, 224, false, false));
+
+  const arenaUrls16 = {
+    escritorio: pixelateCanvas(arenaEscritorio, 384, true, false),
+    kwid: pixelateCanvas(arenaKwid, 384, true, false),
+  };
+  const arenaUrls32 = {
+    escritorio: pixelateCanvas(arenaEscritorio, 512, false, false),
+    kwid: pixelateCanvas(arenaKwid, 512, false, false),
+  };
+
   onProgress?.(100, 'Pronto para a batalha!');
 
   return {
     fighters,
     vfx: vfxCells,
     kwid: kwidCells,
-    kwidUrls: kwidCells.map((c) => c.canvas.toDataURL('image/png')),
+    kwidUrls,
+    kwidUrls16,
+    kwidUrls32,
     arenas: {
       escritorio: arenaEscritorio,
       kwid: arenaKwid,
     },
+    arenaUrls16,
+    arenaUrls32,
   };
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Gamepad2,
@@ -8,19 +8,18 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { PlayerActionKey } from '../game/input';
-import { getFighterConfig } from '../game/roster';
+import {
+  BASE_ROSTER_SLOTS,
+  getFighterConfig,
+  SECRET_ROSTER_SLOTS,
+} from '../game/roster';
 import { sound } from '../game/sound';
-import { FighterId, GameAssets, GameMode } from '../game/types';
-
-export type SelectVirtualInputHandler = (
-  action: PlayerActionKey | 'start' | 'back',
-  pressed: boolean
-) => void;
+import { FighterId, GameAssets, GameMode, GraphicMode } from '../game/types';
 
 interface SelectScreenProps {
   mode: GameMode;
   assets: GameAssets;
+  graphicMode: GraphicMode;
   onConfirm: (p1: FighterId, p2: FighterId | null) => void;
   onBack: () => void;
   isFullscreen: boolean;
@@ -29,36 +28,27 @@ interface SelectScreenProps {
   onToggleMute: () => void;
   touchControlsEnabled: boolean;
   onToggleTouchControls: () => void;
-  virtualInputRef?: React.MutableRefObject<SelectVirtualInputHandler | null>;
 }
 
 const GRID_COLS = 4;
-const GRID_ROWS = 3;
+const BASE_ROWS = 3;
+const SECRET_ROWS = 4;
+const SECRET_TRIGGER_COUNT = 5;
 
-// Exact 12-slot roster layout (indices 0..11, left-to-right, top-to-bottom)
-// Index 0 (Row 1, Col 1): WILL ROCHA
-// Index 3 (Row 1, Col 4): PAULO
-// All other 10 slots: locked '?'
-const GRID_SLOTS: Array<FighterId | null> = [
-  'will',
-  null,
-  null,
-  'paulo',
-  null,
-  null,
-  null,
-  null,
-  null,
-  null,
-  null,
-  null,
-];
-
-function moveGridIndex(current: number, dx: number, dy: number): number {
-  const col = ((current % GRID_COLS) + dx + GRID_COLS) % GRID_COLS;
-  const row =
-    ((Math.floor(current / GRID_COLS) + dy + GRID_ROWS) % GRID_ROWS);
-  return row * GRID_COLS + col;
+/**
+ * Strictly clamped grid movement (NO wrap-around on any edge).
+ */
+function moveGridClamped(
+  current: number,
+  dx: number,
+  dy: number,
+  maxRows: number
+): number {
+  const col = current % GRID_COLS;
+  const row = Math.floor(current / GRID_COLS);
+  const nextCol = Math.max(0, Math.min(GRID_COLS - 1, col + dx));
+  const nextRow = Math.max(0, Math.min(maxRows - 1, row + dy));
+  return nextRow * GRID_COLS + nextCol;
 }
 
 const MiniFighterStage: React.FC<{
@@ -66,8 +56,9 @@ const MiniFighterStage: React.FC<{
   fighterId: FighterId;
   facing: 1 | -1;
   confirmed: boolean;
+  is16Bit: boolean;
   altPalette?: boolean;
-}> = ({ assets, fighterId, facing, confirmed, altPalette }) => {
+}> = ({ assets, fighterId, facing, confirmed, is16Bit, altPalette }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -75,6 +66,14 @@ const MiniFighterStage: React.FC<{
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    // Equalize mini sprite internal pixel grid with 16-BIT vs 32-BIT mode
+    const resW = is16Bit ? 64 : 112;
+    const resH = is16Bit ? 68 : 120;
+    if (canvas.width !== resW || canvas.height !== resH) {
+      canvas.width = resW;
+      canvas.height = resH;
+    }
 
     let raf = 0;
     const draw = (now: number) => {
@@ -91,8 +90,8 @@ const MiniFighterStage: React.FC<{
         ctx.save();
         ctx.imageSmoothingEnabled = false;
 
-        const maxH = canvas.height - 22;
-        const maxW = canvas.width - 22;
+        const maxH = canvas.height - (is16Bit ? 8 : 14);
+        const maxW = canvas.width - (is16Bit ? 8 : 14);
         const scale = Math.min(maxH / cell.height, maxW / cell.width);
         // Strictly grounded micro-breathing via bottom-anchored scaleY only (zero vertical bob)
         const breathY = confirmed
@@ -100,16 +99,27 @@ const MiniFighterStage: React.FC<{
           : 1 + (Math.sin(now * 0.0065) * 0.5 + 0.5) * 0.015;
         const w = Math.round(cell.width * scale);
         const h = Math.round(cell.height * scale * breathY);
-        const groundY = canvas.height - 14;
+        const groundY = canvas.height - (is16Bit ? 5 : 9);
 
         // Ground shadow fixed directly under feet
         ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
         ctx.beginPath();
-        ctx.ellipse(canvas.width / 2, groundY, 44, 8, 0, 0, Math.PI * 2);
+        ctx.ellipse(
+          Math.round(canvas.width / 2),
+          groundY,
+          Math.round(canvas.width * 0.24),
+          is16Bit ? 3 : 5,
+          0,
+          0,
+          Math.PI * 2
+        );
         ctx.fill();
 
-        // Feet firmly anchored on groundY + 4 overlapping shadow center
-        ctx.translate(canvas.width / 2, groundY + 4);
+        // Feet firmly anchored overlapping shadow center
+        ctx.translate(
+          Math.round(canvas.width / 2),
+          groundY + (is16Bit ? 1 : 2)
+        );
         ctx.scale(facing, 1);
         ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
         ctx.restore();
@@ -120,14 +130,14 @@ const MiniFighterStage: React.FC<{
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [assets, fighterId, facing, confirmed, altPalette]);
+  }, [assets, fighterId, facing, confirmed, is16Bit, altPalette]);
 
   return (
     <canvas
       ref={canvasRef}
-      width={184}
-      height={196}
-      className="w-[172px] h-[184px] pixelated pointer-events-none select-none"
+      width={is16Bit ? 64 : 112}
+      height={is16Bit ? 68 : 120}
+      className="w-[168px] h-[180px] pixelated pointer-events-none select-none"
     />
   );
 };
@@ -135,6 +145,7 @@ const MiniFighterStage: React.FC<{
 export const SelectScreen: React.FC<SelectScreenProps> = ({
   mode,
   assets,
+  graphicMode,
   onConfirm,
   onBack,
   isFullscreen,
@@ -143,11 +154,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   onToggleMute,
   touchControlsEnabled,
   onToggleTouchControls,
-  virtualInputRef,
 }) => {
   const isTwoPlayer = mode === 'PVP' || mode === 'BONUS_2P';
   const isArcadeCpu = mode === 'ARCADE_CPU';
   const isBonus1P = mode === 'BONUS_1P';
+  const is16Bit = graphicMode === '16bit';
 
   // Cursors: P1 starts on slot 0 (Will), P2 starts on slot 3 (Paulo) in 2P modes
   const [p1Slot, setP1Slot] = useState<number>(0);
@@ -159,12 +170,30 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const [deniedSlot, setDeniedSlot] = useState<number | null>(null);
   const [cpuSelecting, setCpuSelecting] = useState(false);
 
+  // Secret Row (Row 3: indices 12, 13, 14, 15) state
+  const [secretUnlocked, setSecretUnlocked] = useState(false);
+  const [secretFlashKey, setSecretFlashKey] = useState(0);
+  const [secretBannerVisible, setSecretBannerVisible] = useState(false);
+
   const launchingRef = useRef(false);
   const deniedTimerRef = useRef<number | null>(null);
-  const virtualPressedRef = useRef<Record<string, boolean>>({});
+  const secretBannerTimerRef = useRef<number | null>(null);
+  const p1DownStreakRef = useRef(0);
+  const p2DownStreakRef = useRef(0);
+  const hotspotTapCountRef = useRef(0);
 
-  const p1FighterId = GRID_SLOTS[p1Slot] ?? null;
-  const p2FighterId = p2Slot >= 0 ? GRID_SLOTS[p2Slot] ?? null : null;
+  const visibleSlots = useMemo(
+    () =>
+      secretUnlocked
+        ? [...BASE_ROSTER_SLOTS, ...SECRET_ROSTER_SLOTS]
+        : BASE_ROSTER_SLOTS,
+    [secretUnlocked]
+  );
+
+  const maxRows = secretUnlocked ? SECRET_ROWS : BASE_ROWS;
+
+  const p1FighterId = visibleSlots[p1Slot] ?? null;
+  const p2FighterId = p2Slot >= 0 ? visibleSlots[p2Slot] ?? null : null;
 
   const p1Config = p1FighterId ? getFighterConfig(p1FighterId) : null;
   const p2Config = p2FighterId ? getFighterConfig(p2FighterId) : null;
@@ -172,6 +201,25 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const isMirror = Boolean(
     p1FighterId && p2FighterId && p1FighterId === p2FighterId
   );
+
+  const unlockSecretRow = useCallback(() => {
+    setSecretUnlocked((prev) => {
+      if (prev) return prev;
+      sound.secretUnlock();
+      setSecretFlashKey((k) => k + 1);
+      setSecretBannerVisible(true);
+      if (secretBannerTimerRef.current !== null) {
+        window.clearTimeout(secretBannerTimerRef.current);
+      }
+      secretBannerTimerRef.current = window.setTimeout(() => {
+        setSecretBannerVisible(false);
+      }, 2400);
+      return true;
+    });
+    p1DownStreakRef.current = 0;
+    p2DownStreakRef.current = 0;
+    hotspotTapCountRef.current = 0;
+  }, []);
 
   const triggerDenied = useCallback((slotIdx: number) => {
     sound.selectLocked();
@@ -189,6 +237,9 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       if (deniedTimerRef.current !== null) {
         window.clearTimeout(deniedTimerRef.current);
       }
+      if (secretBannerTimerRef.current !== null) {
+        window.clearTimeout(secretBannerTimerRef.current);
+      }
     };
   }, []);
 
@@ -199,12 +250,17 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     setP1Locked(false);
     setP2Locked(false);
     setCpuSelecting(false);
+    setSecretUnlocked(false);
+    setSecretBannerVisible(false);
+    p1DownStreakRef.current = 0;
+    p2DownStreakRef.current = 0;
+    hotspotTapCountRef.current = 0;
     launchingRef.current = false;
   }, [isTwoPlayer, mode]);
 
   const confirmP1 = useCallback(() => {
     if (p1Locked || launchingRef.current) return;
-    const fighter = GRID_SLOTS[p1Slot];
+    const fighter = visibleSlots[p1Slot];
     if (!fighter) {
       triggerDenied(p1Slot);
       return;
@@ -212,11 +268,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     sound.selectConfirm();
     setP1Locked(true);
     setP1FlashKey((k) => k + 1);
-  }, [p1Locked, p1Slot, triggerDenied]);
+  }, [p1Locked, p1Slot, triggerDenied, visibleSlots]);
 
   const confirmP2 = useCallback(() => {
     if (!isTwoPlayer || p2Locked || launchingRef.current) return;
-    const fighter = p2Slot >= 0 ? GRID_SLOTS[p2Slot] : null;
+    const fighter = p2Slot >= 0 ? visibleSlots[p2Slot] : null;
     if (!fighter) {
       triggerDenied(p2Slot);
       return;
@@ -224,7 +280,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     sound.selectConfirm();
     setP2Locked(true);
     setP2FlashKey((k) => k + 1);
-  }, [isTwoPlayer, p2Locked, p2Slot, triggerDenied]);
+  }, [isTwoPlayer, p2Locked, p2Slot, triggerDenied, visibleSlots]);
 
   const cancelOrBackP1 = useCallback(() => {
     if (launchingRef.current) return;
@@ -255,9 +311,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     const targetFighter: FighterId = p1FighterId === 'will' ? 'paulo' : 'will';
     setCpuSelecting(true);
 
-    // Classic fast arcade cursor sequence ending on opponent slot
-    const sequence =
-      targetSlot === 3 ? [1, 2, 7, 6, 3] : [2, 1, 4, 5, 0];
+    const sequence = targetSlot === 3 ? [1, 2, 7, 6, 3] : [2, 1, 4, 5, 0];
 
     const timers: number[] = [];
     sequence.forEach((slotIdx, step) => {
@@ -308,54 +362,41 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     return () => window.clearTimeout(timer);
   }, [isTwoPlayer, onConfirm, p1FighterId, p1Locked, p2FighterId, p2Locked]);
 
-  // Wire mobile DuckStation virtual controls into SelectScreen P1 navigation
+  // Keyboard controls: strictly clamped boundaries + 5x DOWN on Row 2 unlocks Secret Row!
   useEffect(() => {
-    if (!virtualInputRef) return;
+    const movePlayerClamped = (
+      player: 1 | 2,
+      dx: number,
+      dy: number
+    ) => {
+      const cur = player === 1 ? p1Slot : p2Slot < 0 ? 3 : p2Slot;
+      const curRow = Math.floor(cur / GRID_COLS);
+      const streakRef = player === 1 ? p1DownStreakRef : p2DownStreakRef;
 
-    virtualInputRef.current = (action, pressed) => {
-      const prev = Boolean(virtualPressedRef.current[action]);
-      virtualPressedRef.current[action] = pressed;
-      if (!pressed || prev) return; // strictly rising edge
-
-      sound.unlock();
-
-      if (action === 'back' || action === 'kick') {
-        cancelOrBackP1();
+      // Secret trigger: pressing DOWN 5 consecutive times while already on Row 2
+      if (!secretUnlocked && dy === 1 && dx === 0 && curRow === BASE_ROWS - 1) {
+        streakRef.current += 1;
+        if (streakRef.current >= SECRET_TRIGGER_COUNT) {
+          unlockSecretRow();
+          // Immediately step cursor into the newly revealed secret row directly below!
+          const nextSlot = (BASE_ROWS) * GRID_COLS + (cur % GRID_COLS);
+          if (player === 1) setP1Slot(nextSlot);
+          else setP2Slot(nextSlot);
+        }
         return;
       }
-      if (
-        action === 'punch' ||
-        action === 'special' ||
-        action === 'heavy' ||
-        action === 'start'
-      ) {
-        confirmP1();
-        return;
-      }
-      if (p1Locked || launchingRef.current) return;
 
-      if (action === 'left') {
+      // Any non-bottom-down move resets the consecutive DOWN counter
+      streakRef.current = 0;
+
+      const next = moveGridClamped(cur, dx, dy, maxRows);
+      if (next !== cur) {
         sound.menuMove();
-        setP1Slot((s) => moveGridIndex(s, -1, 0));
-      } else if (action === 'right') {
-        sound.menuMove();
-        setP1Slot((s) => moveGridIndex(s, 1, 0));
-      } else if (action === 'up') {
-        sound.menuMove();
-        setP1Slot((s) => moveGridIndex(s, 0, -1));
-      } else if (action === 'down') {
-        sound.menuMove();
-        setP1Slot((s) => moveGridIndex(s, 0, 1));
+        if (player === 1) setP1Slot(next);
+        else setP2Slot(next);
       }
     };
 
-    return () => {
-      virtualInputRef.current = null;
-    };
-  }, [cancelOrBackP1, confirmP1, p1Locked, virtualInputRef]);
-
-  // Keyboard controls (P1: WASD + G/Enter + H/Esc; P2: Arrows + Num1/Num3 + Num2)
-  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.code === 'ArrowLeft' ||
@@ -383,31 +424,28 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       // P1 navigation & confirm
       if (!p1Locked && !launchingRef.current) {
         if (e.code === 'KeyA' || (!isTwoPlayer && e.code === 'ArrowLeft')) {
-          sound.menuMove();
-          setP1Slot((s) => moveGridIndex(s, -1, 0));
+          movePlayerClamped(1, -1, 0);
         } else if (
           e.code === 'KeyD' ||
           (!isTwoPlayer && e.code === 'ArrowRight')
         ) {
-          sound.menuMove();
-          setP1Slot((s) => moveGridIndex(s, 1, 0));
+          movePlayerClamped(1, 1, 0);
         } else if (
           e.code === 'KeyW' ||
           (!isTwoPlayer && e.code === 'ArrowUp')
         ) {
-          sound.menuMove();
-          setP1Slot((s) => moveGridIndex(s, 0, -1));
+          movePlayerClamped(1, 0, -1);
         } else if (
           e.code === 'KeyS' ||
           (!isTwoPlayer && e.code === 'ArrowDown')
         ) {
-          sound.menuMove();
-          setP1Slot((s) => moveGridIndex(s, 0, 1));
+          movePlayerClamped(1, 0, 1);
         } else if (
           e.code === 'KeyG' ||
           e.code === 'Enter' ||
           (!isTwoPlayer && e.code === 'Space')
         ) {
+          p1DownStreakRef.current = 0;
           confirmP1();
         }
       }
@@ -420,18 +458,15 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         }
         if (!p2Locked) {
           if (e.code === 'ArrowLeft') {
-            sound.menuMove();
-            setP2Slot((s) => moveGridIndex(s < 0 ? 3 : s, -1, 0));
+            movePlayerClamped(2, -1, 0);
           } else if (e.code === 'ArrowRight') {
-            sound.menuMove();
-            setP2Slot((s) => moveGridIndex(s < 0 ? 3 : s, 1, 0));
+            movePlayerClamped(2, 1, 0);
           } else if (e.code === 'ArrowUp') {
-            sound.menuMove();
-            setP2Slot((s) => moveGridIndex(s < 0 ? 3 : s, 0, -1));
+            movePlayerClamped(2, 0, -1);
           } else if (e.code === 'ArrowDown') {
-            sound.menuMove();
-            setP2Slot((s) => moveGridIndex(s < 0 ? 3 : s, 0, 1));
+            movePlayerClamped(2, 0, 1);
           } else if (e.code === 'Numpad1' || e.code === 'Numpad3') {
+            p2DownStreakRef.current = 0;
             confirmP2();
           }
         }
@@ -446,18 +481,24 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     confirmP1,
     confirmP2,
     isTwoPlayer,
+    maxRows,
     onBack,
     p1Locked,
+    p1Slot,
     p2Locked,
+    p2Slot,
+    secretUnlocked,
+    unlockSecretRow,
   ]);
 
-  // Mouse / Direct Touch handler on any of the 12 grid slots
+  // Mouse / Direct Touch handler on grid slots
   const handleSlotClick = (slotIdx: number) => {
     if (launchingRef.current) return;
     sound.unlock();
-    const fighter = GRID_SLOTS[slotIdx];
+    p1DownStreakRef.current = 0;
+    p2DownStreakRef.current = 0;
+    const fighter = visibleSlots[slotIdx];
 
-    // Determine which player is actively picking via click/touch
     const editingP2 = isTwoPlayer && p1Locked && !p2Locked;
 
     if (!fighter) {
@@ -494,17 +535,27 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     }
   };
 
+  // Invisible hotspot beneath Row 2 for mouse/touch secret unlock (5 taps)
+  const handleSecretHotspotTap = () => {
+    if (secretUnlocked || launchingRef.current) return;
+    sound.unlock();
+    hotspotTapCountRef.current += 1;
+    if (hotspotTapCountRef.current >= SECRET_TRIGGER_COUNT) {
+      unlockSecretRow();
+    }
+  };
+
   const modeLabel =
     mode === 'ARCADE_CPU'
       ? 'MODO ARCADE · 1P VS CPU'
       : mode === 'PVP'
         ? 'PVP LOCAL · 1P VS 2P'
         : mode === 'BONUS_1P'
-          ? 'FASE BÔNUS · 1P VS KWID'
-          : 'FASE BÔNUS · 2P CO-OP';
+          ? 'FASE BONUS · 1P VS KWID'
+          : 'FASE BONUS · 2P CO-OP';
 
   const rightHeaderLabel = isBonus1P
-    ? 'ALVO BÔNUS'
+    ? 'ALVO BONUS'
     : isArcadeCpu
       ? cpuSelecting
         ? 'CPU ESCOLHENDO...'
@@ -518,65 +569,64 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const topMarqueeText =
     'SELECT PLAYER  •  OFFICE FIGHTER II  •  ESCOLHA SEU LUTADOR  •  SELECT PLAYER  •  OFFICE FIGHTER II  •  ESCOLHA SEU LUTADOR  •  ';
   const bottomMarqueeText =
-    'OFFICE FIGHTER II  •  A BATALHA DA MESA ÚNICA  •  OFFICE FIGHTER II  •  A BATALHA DA MESA ÚNICA  •  ';
+    'OFFICE FIGHTER II  •  A BATALHA DA MESA UNICA  •  OFFICE FIGHTER II  •  A BATALHA DA MESA UNICA  •  ';
 
+  // Pick pixel-grid equalized Big Portraits matching 16-BIT (~130px) vs 32-BIT (~240px)
   const p1BigPortrait = p1FighterId
-    ? assets.fighters[p1FighterId].bigPortraitUrl
+    ? is16Bit
+      ? assets.fighters[p1FighterId].bigPortrait16Url
+      : assets.fighters[p1FighterId].bigPortrait32Url
     : null;
+
   const p2BigPortrait = p2FighterId
     ? isMirror
-      ? assets.fighters[p2FighterId].bigPortraitAltUrl
-      : assets.fighters[p2FighterId].bigPortraitUrl
+      ? is16Bit
+        ? assets.fighters[p2FighterId].bigPortraitAlt16Url
+        : assets.fighters[p2FighterId].bigPortraitAlt32Url
+      : is16Bit
+        ? assets.fighters[p2FighterId].bigPortrait16Url
+        : assets.fighters[p2FighterId].bigPortrait32Url
     : null;
+
+  const kwidPreviewUrl = is16Bit ? assets.kwidUrls16[0] : assets.kwidUrls32[0];
 
   return (
     <div className="relative w-[1280px] h-[720px] overflow-hidden flex flex-col bg-[#04060d] select-none">
-      {/* Subtle arcade scanline grid texture */}
+      {/* CRT Scanline Layer */}
       <div
-        className="pointer-events-none absolute inset-0 z-30 opacity-[0.07]"
-        style={{
-          backgroundImage:
-            'repeating-linear-gradient(0deg, #000 0px, #000 2px, transparent 2px, transparent 4px)',
-        }}
+        className={`pointer-events-none absolute inset-0 z-30 ${
+          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
+        }`}
       />
 
-      {/* TOP MARQUEE BAR (40px) */}
-      <div className="relative z-40 h-[40px] shrink-0 bg-[#050814] border-b-2 border-amber-400/80 overflow-hidden flex items-center">
-        <div className="flex w-max whitespace-nowrap animate-sfa3-marquee-left">
-          <span className="font-arcade text-[15px] tracking-wider text-amber-300 arcade-text-shadow-sm pr-6">
-            {topMarqueeText}
-          </span>
-          <span
-            aria-hidden="true"
-            className="font-arcade text-[15px] tracking-wider text-amber-300 arcade-text-shadow-sm pr-6"
-          >
-            {topMarqueeText}
+      {/* DEDICATED TOP UTILITY BAR (34px) — ZERO overlap with scrolling marquee */}
+      <div className="relative z-40 h-[34px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => {
+            sound.unlock();
+            sound.menuBack();
+            onBack();
+          }}
+          className="flex items-center gap-1.5 px-2.5 py-1 bg-[#0b1224] border-2 border-slate-400 text-white hover:border-amber-400 hover:text-amber-300 font-arcade text-[9px] cursor-pointer whitespace-nowrap shadow-[2px_2px_0_#000]"
+        >
+          <ArrowLeft size={12} />
+          <span>VOLTAR</span>
+        </button>
+
+        <div className="font-arcade text-[9px] tracking-wider text-slate-300 arcade-text-shadow-sm">
+          MODO:{' '}
+          <span className={is16Bit ? 'text-yellow-300' : 'text-sky-300'}>
+            {is16Bit ? '16-BIT' : '32-BIT'}
           </span>
         </div>
 
-        {/* Left Corner Back Button */}
-        <div className="absolute left-0 inset-y-0 flex items-center pl-2.5 pr-5 bg-gradient-to-r from-[#050814] via-[#050814]/95 to-transparent">
-          <button
-            type="button"
-            onClick={() => {
-              sound.unlock();
-              sound.menuBack();
-              onBack();
-            }}
-            className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-950/95 border-2 border-slate-400 text-slate-100 hover:border-amber-400 hover:text-amber-300 font-arcade text-[9px] cursor-pointer whitespace-nowrap"
-          >
-            <ArrowLeft size={12} />
-            <span>VOLTAR</span>
-          </button>
-        </div>
-
-        {/* Right Corner Utility Controls */}
-        <div className="absolute right-0 inset-y-0 flex items-center gap-1.5 pr-2.5 pl-6 bg-gradient-to-l from-[#050814] via-[#050814]/95 to-transparent">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={onToggleFullscreen}
             title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-            className="flex items-center gap-1 px-2 py-1 bg-slate-950/95 border border-amber-400/80 text-amber-300 hover:bg-amber-400 hover:text-slate-950 font-arcade text-[8px] cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1 px-2.5 py-1 bg-[#0b1224] border-2 border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[8px] cursor-pointer whitespace-nowrap shadow-[2px_2px_0_#000]"
           >
             {isFullscreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
             <span>{isFullscreen ? 'SAIR' : 'TELA CHEIA'}</span>
@@ -593,10 +643,10 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 ? 'Ocultar Controles Virtuais'
                 : 'Mostrar Controles Virtuais'
             }
-            className={`flex items-center justify-center w-7 h-7 border cursor-pointer transition-colors ${
+            className={`flex items-center justify-center w-7 h-7 border-2 cursor-pointer shadow-[2px_2px_0_#000] ${
               touchControlsEnabled
-                ? 'bg-sky-500/30 border-sky-400 text-sky-300'
-                : 'bg-slate-950/95 border-slate-500 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+                ? 'bg-[#0b2748] border-sky-400 text-sky-300'
+                : 'bg-[#0b1224] border-slate-400 text-slate-200 hover:border-amber-400 hover:text-amber-300'
             }`}
           >
             <Gamepad2 size={14} />
@@ -605,85 +655,102 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             type="button"
             onClick={onToggleMute}
             title={isMuted ? 'Ativar Som' : 'Silenciar'}
-            className="flex items-center justify-center w-7 h-7 bg-slate-950/95 border border-slate-500 text-slate-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
+            className="flex items-center justify-center w-7 h-7 bg-[#0b1224] border-2 border-slate-400 text-slate-100 hover:border-amber-400 hover:text-amber-300 cursor-pointer shadow-[2px_2px_0_#000]"
           >
             {isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
           </button>
         </div>
       </div>
 
-      {/* SUB-BAR: 1P SELECT (Blue) | MODE | 2P / CPU (Red) (30px) */}
-      <div className="relative z-30 h-[30px] shrink-0 bg-[#090d1b] border-b-2 border-slate-800 flex items-center justify-between px-5">
-        <div className="flex items-center gap-2.5">
-          <span className="inline-block w-2.5 h-2.5 bg-[#00AAFF] shadow-[0_0_8px_#00AAFF]" />
-          <span className="font-arcade text-[12px] tracking-wider text-[#38bdf8] arcade-text-shadow-sm">
+      {/* UNOBSTRUCTED TOP MARQUEE BAR (34px) */}
+      <div className="relative z-40 h-[34px] shrink-0 bg-[#050814] border-b-2 border-amber-400 overflow-hidden flex items-center">
+        <div className="flex w-max whitespace-nowrap animate-sfa3-marquee-left">
+          <span className="font-arcade text-[13px] tracking-wider text-amber-300 arcade-text-shadow-sm pr-6">
+            {topMarqueeText}
+          </span>
+          <span
+            aria-hidden="true"
+            className="font-arcade text-[13px] tracking-wider text-amber-300 arcade-text-shadow-sm pr-6"
+          >
+            {topMarqueeText}
+          </span>
+        </div>
+      </div>
+
+      {/* SUB-BAR: 1P SELECT (Blue) | MODE | 2P / CPU (Red) (28px) */}
+      <div className="relative z-30 h-[28px] shrink-0 bg-[#090d1b] border-b-2 border-slate-700 flex items-center justify-between px-5">
+        <div className="flex items-center gap-2">
+          <span className="inline-block w-2.5 h-2.5 bg-[#00AAFF] border border-white" />
+          <span className="font-arcade text-[11px] tracking-wider text-[#38bdf8] arcade-text-shadow-sm">
             {p1Locked ? '1P PRONTO!' : '1P SELECT'}
           </span>
         </div>
 
-        <div className="font-ui text-[13px] font-bold tracking-[0.18em] text-amber-300 uppercase">
+        <div className="font-arcade text-[10px] tracking-wider text-amber-300 arcade-text-shadow-sm">
           {modeLabel}
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <span className="font-arcade text-[12px] tracking-wider text-[#ff4444] arcade-text-shadow-sm">
+        <div className="flex items-center gap-2">
+          <span className="font-arcade text-[11px] tracking-wider text-[#ff4444] arcade-text-shadow-sm">
             {rightHeaderLabel}
           </span>
-          <span className="inline-block w-2.5 h-2.5 bg-[#FF2222] shadow-[0_0_8px_#FF2222]" />
+          <span className="inline-block w-2.5 h-2.5 bg-[#FF2222] border border-white" />
         </div>
       </div>
 
-      {/* MAIN STREET FIGHTER ALPHA 3 SPLIT ARENA (614px) */}
+      {/* MAIN STREET FIGHTER ALPHA 3 SPLIT ARENA (592px) */}
       <div className="relative flex-1 w-full overflow-hidden flex bg-[#060913]">
         {/* ================= LEFT SIDE: 1P BLUE PANEL ================= */}
-        <div className="relative w-1/2 h-full overflow-hidden border-r border-slate-900/80">
+        <div className="relative w-1/2 h-full overflow-hidden border-r border-slate-900">
           {p1Config && p1BigPortrait ? (
             <>
               {/* Diagonal Blue Ray Gradient */}
               <div
                 className="absolute inset-0"
                 style={{
-                  background:
-                    'linear-gradient(128deg, #00184a 0%, #003388 32%, #0077dd 70%, #00AAFF 100%)',
+                  background: is16Bit
+                    ? 'linear-gradient(128deg, #002060 0%, #003898 50%, #0088ee 100%)'
+                    : 'linear-gradient(128deg, #00184a 0%, #003388 32%, #0077dd 70%, #00AAFF 100%)',
                 }}
               />
               {/* Diagonal Speed Stripes */}
               <div
-                className="absolute inset-0 opacity-30"
+                className="absolute inset-0 opacity-28"
                 style={{
                   backgroundImage:
                     'repeating-linear-gradient(-26deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 14px, transparent 14px, transparent 42px)',
                 }}
               />
-              {/* Dark vignette bottom & center seam for strong contrast */}
+              {/* Bottom Dark Contrast Backing */}
               <div
                 className="absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(180deg, rgba(0,12,38,0.2) 0%, transparent 45%, rgba(2,6,18,0.88) 92%, rgba(2,6,18,0.97) 100%)',
+                    'linear-gradient(180deg, rgba(0,12,38,0.18) 0%, transparent 48%, rgba(2,6,18,0.92) 92%, rgba(2,6,18,0.98) 100%)',
                 }}
               />
 
-              {/* BIG PORTRAIT P1 (Waist-up, scaleX = 1 looking RIGHT toward center) */}
+              {/* BIG PORTRAIT P1 (16-BIT ~130px or 32-BIT ~240px pixel grid, scaleX = 1 looking RIGHT) */}
               <div
-                key={`p1-portrait-${p1Config.id}`}
-                className="absolute inset-y-0 left-[-14px] w-[460px] flex items-end justify-start pointer-events-none animate-sfa3-slide-left"
+                key={`p1-portrait-${p1Config.id}-${graphicMode}`}
+                className="absolute inset-y-0 left-[-14px] w-[455px] flex items-end justify-start pointer-events-none animate-sfa3-slide-left"
               >
                 <img
                   src={p1BigPortrait}
                   alt={p1Config.name}
                   referrerPolicy="no-referrer"
-                  className="h-[94%] w-auto max-w-none object-contain object-bottom drop-shadow-[6px_0_16px_rgba(0,0,0,0.72)]"
+                  className="h-[94%] w-auto max-w-none object-contain object-bottom pixelated drop-shadow-[6px_0_0_rgba(0,0,0,0.65)]"
                 />
               </div>
 
               {/* MINI ANIMATED SPRITE IN FRONT OF LOWER PORTRAIT */}
-              <div className="absolute left-[228px] bottom-[92px] z-10 pointer-events-none">
+              <div className="absolute left-[224px] bottom-[96px] z-10 pointer-events-none">
                 <MiniFighterStage
                   assets={assets}
                   fighterId={p1Config.id}
                   facing={1}
                   confirmed={p1Locked}
+                  is16Bit={is16Bit}
                 />
               </div>
 
@@ -696,39 +763,35 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               )}
 
               {/* P1 STYLIZED ARCADE NAMEPLATE (BOTTOM LEFT) */}
-              <div className="absolute left-0 right-[185px] bottom-0 z-10 px-6 pb-4 pt-6 bg-gradient-to-t from-[#020612]/95 via-[#030b20]/80 to-transparent">
+              <div className="absolute left-0 right-[195px] bottom-0 z-10 px-5 pb-3.5 pt-5 bg-gradient-to-t from-[#020612] via-[#030b20]/90 to-transparent">
                 <div className="flex items-center gap-2 mb-1">
-                  <span className="px-2 py-0.5 bg-[#0099FF] text-slate-950 font-arcade text-[9px] tracking-wider">
+                  <span className="px-2 py-0.5 bg-[#0099FF] text-black font-arcade text-[8px] border border-white">
                     1P
                   </span>
-                  <span className="font-ui text-[13px] font-bold uppercase tracking-[0.2em] text-sky-200">
+                  <span className="font-arcade text-[9px] uppercase tracking-wider text-sky-200 arcade-text-shadow-sm">
                     {p1Config.archetype}
                   </span>
                   {p1Locked && (
-                    <span className="ml-auto px-2 py-0.5 bg-amber-400 text-slate-950 font-arcade text-[9px]">
+                    <span className="ml-auto px-2 py-0.5 bg-amber-400 text-black font-arcade text-[8px] border border-white">
                       PRONTO!
                     </span>
                   )}
                 </div>
 
                 <div
-                  className="font-arcade text-[27px] leading-none text-white italic tracking-tight"
+                  className="font-arcade text-[24px] leading-none text-white italic tracking-tight"
                   style={{
                     textShadow:
-                      '4px 4px 0 #002266, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 0 0 18px rgba(0,170,255,0.75)',
+                      '4px 4px 0 #002266, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000',
                   }}
                 >
                   {p1Config.name}
                 </div>
 
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <div className="font-ui text-[12px] text-sky-100/90 truncate">
-                    <span className="text-cyan-300 font-bold">ESP: </span>
-                    {p1Config.special1.name}
-                    <span className="mx-1.5 text-slate-500">|</span>
-                    <span className="text-amber-300 font-bold">SUPER: </span>
-                    {p1Config.special2.name}
-                  </div>
+                <div className="mt-2 font-arcade text-[8px] text-sky-100 truncate arcade-text-shadow-sm">
+                  <span className="text-cyan-300">ESP:</span> {p1Config.special1.name}
+                  <span className="mx-1.5 text-slate-500">|</span>
+                  <span className="text-amber-300">SUPER:</span> {p1Config.special2.name}
                 </div>
 
                 <div className="mt-2.5 flex items-center gap-2">
@@ -736,7 +799,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                     <button
                       type="button"
                       onClick={confirmP1}
-                      className="px-4 py-1.5 bg-[#0099FF] hover:bg-[#38bdf8] text-slate-950 font-arcade text-[10px] border-2 border-white/80 shadow-[0_3px_0_#002255] cursor-pointer whitespace-nowrap"
+                      className="px-3.5 py-1.5 bg-[#0099FF] hover:bg-[#38bdf8] text-black font-arcade text-[9px] border-2 border-white shadow-[3px_3px_0_#000] cursor-pointer whitespace-nowrap"
                     >
                       CONFIRMAR 1P (G)
                     </button>
@@ -746,7 +809,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                       <button
                         type="button"
                         onClick={cancelOrBackP1}
-                        className="px-3 py-1 bg-slate-900/90 hover:bg-slate-800 text-sky-200 font-arcade text-[9px] border border-sky-400/70 cursor-pointer whitespace-nowrap"
+                        className="px-3 py-1 bg-[#090d1c] hover:bg-slate-800 text-sky-200 font-arcade text-[8px] border-2 border-sky-400 cursor-pointer whitespace-nowrap"
                       >
                         TROCAR 1P (H)
                       </button>
@@ -757,7 +820,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             </>
           ) : (
             /* LOCKED '?' SLOT STATE FOR P1 (NO ART, NO NAME) */
-            <div className="relative w-full h-full bg-[#070912] flex flex-col items-center justify-center pr-[190px]">
+            <div className="relative w-full h-full bg-[#070912] flex flex-col items-center justify-center pr-[200px]">
               <div
                 className="absolute inset-0 opacity-20"
                 style={{
@@ -766,14 +829,31 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 }}
               />
               <div className="relative z-10 flex flex-col items-center text-center">
-                <div className="w-24 h-24 border-2 border-slate-700 bg-slate-950/90 flex items-center justify-center mb-4 shadow-[inset_0_0_24px_rgba(0,0,0,0.9)]">
-                  <Lock size={34} className="text-slate-600" />
+                <div
+                  className={`w-24 h-24 border-2 bg-[#090d1c] flex items-center justify-center mb-4 shadow-[4px_4px_0_#000] ${
+                    p1Slot >= 12 ? 'border-amber-400' : 'border-slate-600'
+                  }`}
+                >
+                  <Lock
+                    size={34}
+                    className={
+                      p1Slot >= 12 ? 'text-amber-300' : 'text-slate-500'
+                    }
+                  />
                 </div>
-                <div className="font-arcade text-[28px] text-slate-600 tracking-widest arcade-text-shadow-sm">
+                <div
+                  className={`font-arcade text-[26px] tracking-widest arcade-text-shadow-sm ${
+                    p1Slot >= 12 ? 'text-amber-300' : 'text-slate-500'
+                  }`}
+                >
                   ???
                 </div>
-                <div className="mt-2 font-ui text-[13px] font-bold uppercase tracking-[0.22em] text-slate-500">
-                  LUTADOR BLOQUEADO
+                <div
+                  className={`mt-2 font-arcade text-[9px] tracking-wider ${
+                    p1Slot >= 12 ? 'text-purple-300' : 'text-slate-400'
+                  }`}
+                >
+                  {p1Slot >= 12 ? 'LUTADOR SECRETO' : 'SLOT BLOQUEADO'}
                 </div>
               </div>
             </div>
@@ -781,15 +861,16 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         </div>
 
         {/* ================= RIGHT SIDE: 2P / CPU / KWID RED PANEL ================= */}
-        <div className="relative w-1/2 h-full overflow-hidden border-l border-slate-900/80">
+        <div className="relative w-1/2 h-full overflow-hidden border-l border-slate-900">
           {isBonus1P ? (
-            /* BONUS 1P: AUTOMATIC KWID BRANCO PANEL */
+            /* BONUS 1P: AUTOMATIC KWID BRANCO PANEL (FACING LEFT!) */
             <>
               <div
                 className="absolute inset-0"
                 style={{
-                  background:
-                    'linear-gradient(232deg, #3c0000 0%, #770000 32%, #cc1515 70%, #FF3333 100%)',
+                  background: is16Bit
+                    ? 'linear-gradient(232deg, #4a0000 0%, #880000 50%, #e02020 100%)'
+                    : 'linear-gradient(232deg, #3c0000 0%, #770000 32%, #cc1515 70%, #FF3333 100%)',
                 }}
               />
               <div
@@ -803,97 +884,96 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 className="absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(180deg, rgba(24,0,0,0.22) 0%, transparent 45%, rgba(16,3,6,0.9) 92%, rgba(12,2,4,0.97) 100%)',
+                    'linear-gradient(180deg, rgba(24,0,0,0.18) 0%, transparent 48%, rgba(16,3,6,0.92) 92%, rgba(12,2,4,0.98) 100%)',
                 }}
               />
 
-              {/* Intact Kwid Branco Display */}
-              <div className="absolute inset-0 pl-[195px] pr-6 pb-[105px] flex flex-col items-center justify-center">
+              {/* Intact Kwid Branco Display (Mirrored facing LEFT!) */}
+              <div className="absolute inset-0 pl-[200px] pr-6 pb-[105px] flex flex-col items-center justify-center">
                 <div className="relative flex flex-col items-center justify-center">
                   <img
-                    src={assets.kwidUrls[0]}
+                    src={kwidPreviewUrl}
                     alt="Kwid Branco"
                     referrerPolicy="no-referrer"
-                    className="w-[370px] h-auto object-contain pixelated drop-shadow-[0_14px_20px_rgba(0,0,0,0.8)] relative z-10"
+                    className="w-[360px] h-auto object-contain pixelated -scale-x-100 drop-shadow-[0_12px_0_rgba(0,0,0,0.65)] relative z-10"
                   />
-                  <div className="w-[290px] h-[18px] -mt-3 rounded-full bg-black/65 blur-[2px]" />
+                  <div className="w-[280px] h-[16px] -mt-3 rounded-full bg-black/65" />
                 </div>
               </div>
 
               {/* Kwid Bonus Nameplate */}
-              <div className="absolute right-0 left-[185px] bottom-0 z-10 px-6 pb-4 pt-6 text-right bg-gradient-to-t from-[#120204]/95 via-[#240407]/80 to-transparent">
+              <div className="absolute right-0 left-[195px] bottom-0 z-10 px-5 pb-3.5 pt-5 text-right bg-gradient-to-t from-[#120204] via-[#240407]/90 to-transparent">
                 <div className="flex items-center justify-end gap-2 mb-1">
-                  <span className="font-ui text-[13px] font-bold uppercase tracking-[0.2em] text-amber-200">
-                    300 HP · 40 SEGUNDOS
+                  <span className="font-arcade text-[9px] text-amber-200 arcade-text-shadow-sm">
+                    300 HP · 40S
                   </span>
-                  <span className="px-2 py-0.5 bg-amber-400 text-slate-950 font-arcade text-[9px] tracking-wider">
-                    ALVO BÔNUS
+                  <span className="px-2 py-0.5 bg-amber-400 text-black font-arcade text-[8px] border border-white">
+                    ALVO BONUS
                   </span>
                 </div>
 
                 <div
-                  className="font-arcade text-[25px] leading-none text-amber-300 italic tracking-tight"
+                  className="font-arcade text-[23px] leading-none text-amber-300 italic tracking-tight"
                   style={{
                     textShadow:
-                      '4px 4px 0 #550000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 0 0 18px rgba(255,51,51,0.75)',
+                      '4px 4px 0 #550000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000',
                   }}
                 >
                   KWID BRANCO
                 </div>
 
-                <div className="mt-2 font-ui text-[13px] font-bold text-red-100/95 tracking-wide">
-                  KWID BRANCO — ALVO BÔNUS
+                <div className="mt-2 font-arcade text-[8px] text-red-100 tracking-wide arcade-text-shadow-sm">
+                  KWID BRANCO — ALVO BONUS
                 </div>
               </div>
             </>
           ) : p2Config && p2BigPortrait ? (
             /* REGISTERED FIGHTER ON RIGHT (P2 OR CPU) */
             <>
-              {/* Diagonal Red Ray Gradient */}
               <div
                 className="absolute inset-0"
                 style={{
-                  background:
-                    'linear-gradient(232deg, #3c0000 0%, #770000 32%, #cc1515 70%, #FF3333 100%)',
+                  background: is16Bit
+                    ? 'linear-gradient(232deg, #4a0000 0%, #880000 50%, #e02020 100%)'
+                    : 'linear-gradient(232deg, #3c0000 0%, #770000 32%, #cc1515 70%, #FF3333 100%)',
                 }}
               />
-              {/* Diagonal Speed Stripes */}
               <div
-                className="absolute inset-0 opacity-30"
+                className="absolute inset-0 opacity-28"
                 style={{
                   backgroundImage:
                     'repeating-linear-gradient(26deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 14px, transparent 14px, transparent 42px)',
                 }}
               />
-              {/* Bottom vignette */}
               <div
                 className="absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(180deg, rgba(28,0,0,0.2) 0%, transparent 45%, rgba(16,3,6,0.88) 92%, rgba(12,2,4,0.97) 100%)',
+                    'linear-gradient(180deg, rgba(28,0,0,0.18) 0%, transparent 48%, rgba(16,3,6,0.92) 92%, rgba(12,2,4,0.98) 100%)',
                 }}
               />
 
-              {/* BIG PORTRAIT P2/CPU (HORIZONTALLY MIRRORED: scaleX = -1 so character faces LEFT toward P1!) */}
+              {/* BIG PORTRAIT P2/CPU (HORIZONTALLY MIRRORED: scaleX = -1 facing LEFT toward P1!) */}
               <div
-                key={`p2-portrait-${p2Config.id}`}
-                className="absolute inset-y-0 right-[-14px] w-[460px] flex items-end justify-end pointer-events-none animate-sfa3-slide-right"
+                key={`p2-portrait-${p2Config.id}-${graphicMode}`}
+                className="absolute inset-y-0 right-[-14px] w-[455px] flex items-end justify-end pointer-events-none animate-sfa3-slide-right"
               >
                 <img
                   src={p2BigPortrait}
                   alt={p2Config.name}
                   referrerPolicy="no-referrer"
-                  className="h-[94%] w-auto max-w-none object-contain object-bottom -scale-x-100 drop-shadow-[-6px_0_16px_rgba(0,0,0,0.72)]"
+                  className="h-[94%] w-auto max-w-none object-contain object-bottom pixelated -scale-x-100 drop-shadow-[-6px_0_0_rgba(0,0,0,0.65)]"
                 />
               </div>
 
               {/* MIRRORED MINI ANIMATED SPRITE IN FRONT OF LOWER PORTRAIT */}
-              <div className="absolute right-[228px] bottom-[92px] z-10 pointer-events-none">
+              <div className="absolute right-[224px] bottom-[96px] z-10 pointer-events-none">
                 <MiniFighterStage
                   assets={assets}
                   fighterId={p2Config.id}
                   facing={-1}
                   confirmed={p2Locked}
+                  is16Bit={is16Bit}
                   altPalette={isMirror}
                 />
               </div>
@@ -907,37 +987,35 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               )}
 
               {/* P2/CPU STYLIZED ARCADE NAMEPLATE (BOTTOM RIGHT) */}
-              <div className="absolute right-0 left-[185px] bottom-0 z-10 px-6 pb-4 pt-6 text-right bg-gradient-to-t from-[#120204]/95 via-[#220408]/80 to-transparent">
+              <div className="absolute right-0 left-[195px] bottom-0 z-10 px-5 pb-3.5 pt-5 text-right bg-gradient-to-t from-[#120204] via-[#220408]/90 to-transparent">
                 <div className="flex items-center justify-end gap-2 mb-1">
                   {p2Locked && (
-                    <span className="mr-auto px-2 py-0.5 bg-amber-400 text-slate-950 font-arcade text-[9px]">
+                    <span className="mr-auto px-2 py-0.5 bg-amber-400 text-black font-arcade text-[8px] border border-white">
                       PRONTO!
                     </span>
                   )}
-                  <span className="font-ui text-[13px] font-bold uppercase tracking-[0.2em] text-red-200">
+                  <span className="font-arcade text-[9px] uppercase tracking-wider text-red-200 arcade-text-shadow-sm">
                     {p2Config.archetype}
                   </span>
-                  <span className="px-2 py-0.5 bg-[#FF2222] text-white font-arcade text-[9px] tracking-wider">
+                  <span className="px-2 py-0.5 bg-[#FF2222] text-white font-arcade text-[8px] border border-white">
                     {isArcadeCpu ? 'CPU' : '2P'}
                   </span>
                 </div>
 
                 <div
-                  className="font-arcade text-[27px] leading-none text-amber-200 italic tracking-tight"
+                  className="font-arcade text-[24px] leading-none text-amber-200 italic tracking-tight"
                   style={{
                     textShadow:
-                      '4px 4px 0 #5c0000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 0 0 18px rgba(255,48,48,0.8)',
+                      '4px 4px 0 #5c0000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000',
                   }}
                 >
                   {p2Config.name}
                 </div>
 
-                <div className="mt-2 font-ui text-[12px] text-red-100/90 truncate">
-                  <span className="text-amber-300 font-bold">ESP: </span>
-                  {p2Config.special1.name}
+                <div className="mt-2 font-arcade text-[8px] text-red-100 truncate arcade-text-shadow-sm">
+                  <span className="text-amber-300">ESP:</span> {p2Config.special1.name}
                   <span className="mx-1.5 text-slate-500">|</span>
-                  <span className="text-orange-300 font-bold">SUPER: </span>
-                  {p2Config.special2.name}
+                  <span className="text-orange-300">SUPER:</span> {p2Config.special2.name}
                 </div>
 
                 {isTwoPlayer && (
@@ -946,7 +1024,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                       <button
                         type="button"
                         onClick={confirmP2}
-                        className="px-4 py-1.5 bg-[#FF2222] hover:bg-[#ff4d4d] text-white font-arcade text-[10px] border-2 border-white/80 shadow-[0_3px_0_#550000] cursor-pointer whitespace-nowrap"
+                        className="px-3.5 py-1.5 bg-[#FF2222] hover:bg-[#ff4d4d] text-white font-arcade text-[9px] border-2 border-white shadow-[3px_3px_0_#000] cursor-pointer whitespace-nowrap"
                       >
                         CONFIRMAR 2P (NUM 1)
                       </button>
@@ -955,7 +1033,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                         <button
                           type="button"
                           onClick={cancelP2}
-                          className="px-3 py-1 bg-slate-900/90 hover:bg-slate-800 text-red-200 font-arcade text-[9px] border border-red-400/70 cursor-pointer whitespace-nowrap"
+                          className="px-3 py-1 bg-[#090d1c] hover:bg-slate-800 text-red-200 font-arcade text-[8px] border-2 border-red-400 cursor-pointer whitespace-nowrap"
                         >
                           TROCAR 2P (NUM 2)
                         </button>
@@ -967,7 +1045,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             </>
           ) : (
             /* LOCKED '?' OR CPU WAITING STATE FOR RIGHT SIDE (NO ART, NO NAME) */
-            <div className="relative w-full h-full bg-[#0a070b] flex flex-col items-center justify-center pl-[190px]">
+            <div className="relative w-full h-full bg-[#0a070b] flex flex-col items-center justify-center pl-[200px]">
               <div
                 className="absolute inset-0 opacity-20"
                 style={{
@@ -976,51 +1054,90 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 }}
               />
               <div className="relative z-10 flex flex-col items-center text-center">
-                <div className="w-24 h-24 border-2 border-slate-700 bg-slate-950/90 flex items-center justify-center mb-4 shadow-[inset_0_0_24px_rgba(0,0,0,0.9)]">
+                <div
+                  className={`w-24 h-24 border-2 bg-[#090d1c] flex items-center justify-center mb-4 shadow-[4px_4px_0_#000] ${
+                    p2Slot >= 12 ? 'border-amber-400' : 'border-slate-600'
+                  }`}
+                >
                   {isArcadeCpu && !cpuSelecting ? (
-                    <span className="font-arcade text-[18px] text-red-500/80 animate-arcade-blink">
+                    <span className="font-arcade text-[16px] text-red-500 animate-arcade-blink">
                       CPU
                     </span>
                   ) : (
-                    <Lock size={34} className="text-slate-600" />
+                    <Lock
+                      size={34}
+                      className={
+                        p2Slot >= 12 ? 'text-amber-300' : 'text-slate-500'
+                      }
+                    />
                   )}
                 </div>
-                <div className="font-arcade text-[28px] text-slate-600 tracking-widest arcade-text-shadow-sm">
+                <div
+                  className={`font-arcade text-[26px] tracking-widest arcade-text-shadow-sm ${
+                    p2Slot >= 12 ? 'text-amber-300' : 'text-slate-500'
+                  }`}
+                >
                   ???
                 </div>
-                <div className="mt-2 font-ui text-[13px] font-bold uppercase tracking-[0.22em] text-slate-500">
+                <div
+                  className={`mt-2 font-arcade text-[9px] tracking-wider ${
+                    p2Slot >= 12 ? 'text-purple-300' : 'text-slate-400'
+                  }`}
+                >
                   {isArcadeCpu
                     ? cpuSelecting
-                      ? 'SELECIONANDO ADVERSÁRIO...'
+                      ? 'SELECIONANDO...'
                       : 'AGUARDANDO 1P'
-                    : 'LUTADOR BLOQUEADO'}
+                    : p2Slot >= 12
+                      ? 'LUTADOR SECRETO'
+                      : 'SLOT BLOQUEADO'}
                 </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* ================= CENTER OVERLAPPING 4x3 ROSTER GRID (12 SLOTS) ================= */}
-        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center pb-5">
-          {/* VS Badge above grid */}
-          <div className="mb-2.5 flex items-center gap-3">
-            <div className="h-[2px] w-14 bg-gradient-to-r from-transparent to-[#0099FF]" />
-            <span
-              className="font-arcade text-[18px] text-amber-300 italic tracking-widest"
-              style={{
-                textShadow:
-                  '3px 3px 0 #000, -1px -1px 0 #000, 0 0 14px rgba(251,191,36,0.7)',
-              }}
-            >
-              VS
-            </span>
-            <div className="h-[2px] w-14 bg-gradient-to-l from-transparent to-[#FF2222]" />
+        {/* ================= CENTER OVERLAPPING 4x3 (+ SECRET ROW 3) ROSTER GRID ================= */}
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
+          {/* VS Badge / Secret Unlocked Notification above grid */}
+          <div className="mb-2 flex flex-col items-center">
+            {secretBannerVisible ? (
+              <div className="px-3 py-1 bg-[#2a0c4a] border-2 border-amber-300 font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm shadow-[3px_3px_0_#000]">
+                ★ LINHA SECRETA DESBLOQUEADA! ★
+              </div>
+            ) : (
+              <div className="flex items-center gap-3">
+                <div className="h-[3px] w-14 bg-[#0099FF]" />
+                <span
+                  className="font-arcade text-[17px] text-amber-300 italic tracking-widest"
+                  style={{
+                    textShadow: '3px 3px 0 #000, -1px -1px 0 #000',
+                  }}
+                >
+                  VS
+                </span>
+                <div className="h-[3px] w-14 bg-[#FF2222]" />
+              </div>
+            )}
           </div>
 
-          {/* 4 Columns x 3 Rows Arcade Grid Container */}
-          <div className="pointer-events-auto p-2.5 bg-[#070a14]/92 border-2 border-slate-500/85 shadow-[0_14px_40px_rgba(0,0,0,0.95),inset_0_0_16px_rgba(0,0,0,0.85)]">
-            <div className="grid grid-cols-4 gap-2">
-              {GRID_SLOTS.map((slotFighterId, idx) => {
+          {/* Grid Frame (4x3 base -> expands dynamically to 4x4 when secret unlocked) */}
+          <div className="relative pointer-events-auto p-2 bg-[#070a14] border-2 border-slate-400 shadow-[0_10px_0_#000]">
+            {/* Golden / Purple Secret Unlock Flash Overlay */}
+            {secretFlashKey > 0 && (
+              <div
+                key={`secret-flash-${secretFlashKey}`}
+                className="pointer-events-none absolute inset-0 z-30 animate-secret-flash"
+                style={{
+                  background:
+                    'linear-gradient(135deg, rgba(250,204,21,0.92) 0%, rgba(168,85,247,0.88) 100%)',
+                }}
+              />
+            )}
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {visibleSlots.map((slotFighterId, idx) => {
+                const isSecretRowSlot = idx >= 12;
                 const isP1Here = p1Slot === idx;
                 const isP2Here =
                   !isBonus1P && p2Slot === idx && (isTwoPlayer || isArcadeCpu);
@@ -1039,12 +1156,20 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                     type="button"
                     onClick={() => handleSlotClick(idx)}
                     aria-label={
-                      fighterCfg ? fighterCfg.name : `Slot bloqueado ${idx + 1}`
+                      fighterCfg
+                        ? fighterCfg.name
+                        : isSecretRowSlot
+                          ? `Slot secreto ${idx - 11}`
+                          : `Slot bloqueado ${idx + 1}`
                     }
-                    className={`relative w-[96px] h-[96px] overflow-hidden flex items-center justify-center cursor-pointer transition-transform duration-100 ${
+                    className={`relative w-[88px] h-[88px] overflow-hidden flex items-center justify-center cursor-pointer transition-transform duration-100 ${
+                      isSecretRowSlot ? 'animate-secret-reveal' : ''
+                    } ${
                       slotFighterId
-                        ? 'bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950'
-                        : 'bg-gradient-to-b from-[#161a24] via-[#0e1119] to-[#080a10]'
+                        ? 'bg-[#12192e]'
+                        : isSecretRowSlot
+                          ? 'bg-gradient-to-b from-[#2e104d] via-[#1c0a33] to-[#0f061c]'
+                          : 'bg-[#111520]'
                     } ${
                       isDenied
                         ? 'scale-95 ring-2 ring-red-500'
@@ -1053,16 +1178,18 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                           : 'hover:brightness-115'
                     }`}
                   >
-                    {/* Base inner metallic frame */}
+                    {/* Base inner metallic/secret frame */}
                     <div
-                      className={`pointer-events-none absolute inset-0 border ${
-                        slotFighterId
-                          ? 'border-slate-500/70'
-                          : 'border-slate-700/60'
+                      className={`pointer-events-none absolute inset-0 border-2 ${
+                        isSecretRowSlot
+                          ? 'border-amber-400/90 shadow-[inset_0_0_12px_rgba(192,132,252,0.55)]'
+                          : slotFighterId
+                            ? 'border-slate-500'
+                            : 'border-slate-700'
                       }`}
                     />
 
-                    {/* Slot Content: Portrait Thumbnail (0 & 3) OR Classic Metallic '?' */}
+                    {/* Slot Content: Fighter Thumbnail OR Classic '?' / Secret '?' */}
                     {thumbUrl && fighterCfg ? (
                       <>
                         <img
@@ -1071,15 +1198,31 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-contain object-bottom pixelated p-0.5"
                         />
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/75 to-transparent pt-2.5 pb-1 px-1 text-center">
-                          <span className="font-arcade text-[8px] text-white tracking-tight block leading-none arcade-text-shadow-sm">
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/90 py-1 px-1 text-center border-t border-slate-700">
+                          <span className="font-arcade text-[7px] text-white tracking-tight block leading-none">
                             {fighterCfg.shortName}
                           </span>
                         </div>
                       </>
+                    ) : isSecretRowSlot ? (
+                      <div className="relative w-full h-full flex flex-col items-center justify-center">
+                        <span
+                          className={`font-arcade text-[26px] leading-none select-none ${
+                            isDenied ? 'text-red-400' : 'text-amber-300'
+                          }`}
+                          style={{
+                            textShadow:
+                              '2px 2px 0 #000, 0 0 10px rgba(192,132,252,0.85)',
+                          }}
+                        >
+                          ?
+                        </span>
+                        <span className="mt-1.5 px-1 py-0.5 bg-[#3b0764] border border-amber-300/80 font-arcade text-[6px] text-amber-200 tracking-wider leading-none">
+                          SECRETO
+                        </span>
+                      </div>
                     ) : (
                       <div className="relative w-full h-full flex items-center justify-center">
-                        {/* Brushed dark metal diagonal glint */}
                         <div
                           className="pointer-events-none absolute inset-0 opacity-25"
                           style={{
@@ -1088,16 +1231,15 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                           }}
                         />
                         <span
-                          className={`font-arcade text-[30px] leading-none select-none ${
+                          className={`font-arcade text-[28px] leading-none select-none ${
                             isDenied
                               ? 'text-red-500'
                               : isP1Here || isP2Here
-                                ? 'text-slate-300'
-                                : 'text-slate-500/75'
+                                ? 'text-slate-200'
+                                : 'text-slate-500'
                           }`}
                           style={{
-                            textShadow:
-                              '2px 2px 0 #000, -1px -1px 0 rgba(255,255,255,0.12)',
+                            textShadow: '2px 2px 0 #000',
                           }}
                         >
                           ?
@@ -1108,55 +1250,51 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                     {/* CURSOR OVERLAYS: P1 BLUE, P2/CPU RED, OR SPLIT BLUE/RED MIRROR */}
                     {isBothHere ? (
                       <>
-                        {/* Left Half Neon Blue Border */}
                         <div
                           className="pointer-events-none absolute inset-y-0 left-0 w-1/2 border-l-[4px] border-t-[4px] border-b-[4px] border-[#0099FF]"
                           style={{
-                            boxShadow:
-                              'inset 4px 0 12px rgba(0,153,255,0.65), 0 0 14px rgba(0,153,255,0.9)',
+                            boxShadow: 'inset 4px 0 10px rgba(0,153,255,0.6)',
                           }}
                         />
-                        {/* Right Half Neon Red Border */}
                         <div
                           className="pointer-events-none absolute inset-y-0 right-0 w-1/2 border-r-[4px] border-t-[4px] border-b-[4px] border-[#FF2222]"
                           style={{
-                            boxShadow:
-                              'inset -4px 0 12px rgba(255,34,34,0.65), 0 0 14px rgba(255,34,34,0.9)',
+                            boxShadow: 'inset -4px 0 10px rgba(255,34,34,0.6)',
                           }}
                         />
                       </>
                     ) : isP1Here ? (
                       <div
                         className={`pointer-events-none absolute inset-0 border-[4px] border-[#0099FF] ${
-                          p1Locked ? 'bg-sky-400/15' : ''
+                          p1Locked ? 'bg-sky-400/20' : ''
                         }`}
                         style={{
                           boxShadow:
-                            '0 0 16px rgba(0,153,255,0.95), inset 0 0 12px rgba(0,170,255,0.55)',
+                            '0 0 14px rgba(0,153,255,0.9), inset 0 0 10px rgba(0,170,255,0.5)',
                         }}
                       />
                     ) : isP2Here ? (
                       <div
                         className={`pointer-events-none absolute inset-0 border-[4px] border-[#FF2222] ${
-                          p2Locked ? 'bg-red-500/15' : ''
+                          p2Locked ? 'bg-red-500/20' : ''
                         }`}
                         style={{
                           boxShadow:
-                            '0 0 16px rgba(255,34,34,0.95), inset 0 0 12px rgba(255,60,60,0.55)',
+                            '0 0 14px rgba(255,34,34,0.9), inset 0 0 10px rgba(255,60,60,0.5)',
                         }}
                       />
                     ) : null}
 
                     {/* 1P Corner Tag */}
                     {isP1Here && (
-                      <span className="pointer-events-none absolute top-0 left-0 z-20 px-1.5 py-0.5 bg-[#0099FF] text-slate-950 font-arcade text-[8px] leading-none shadow-[1px_1px_0_#000]">
+                      <span className="pointer-events-none absolute top-0 left-0 z-20 px-1.5 py-0.5 bg-[#0099FF] text-black font-arcade text-[7px] leading-none shadow-[1px_1px_0_#000]">
                         1P
                       </span>
                     )}
 
                     {/* 2P / CPU Corner Tag */}
                     {isP2Here && (
-                      <span className="pointer-events-none absolute top-0 right-0 z-20 px-1.5 py-0.5 bg-[#FF2222] text-white font-arcade text-[8px] leading-none shadow-[-1px_1px_0_#000]">
+                      <span className="pointer-events-none absolute top-0 right-0 z-20 px-1.5 py-0.5 bg-[#FF2222] text-white font-arcade text-[7px] leading-none shadow-[-1px_1px_0_#000]">
                         {isArcadeCpu ? 'CPU' : '2P'}
                       </span>
                     )}
@@ -1166,24 +1304,39 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             </div>
           </div>
 
-          {/* Compact Controls Legend Under Grid */}
-          <div className="mt-2.5 px-3.5 py-1 bg-[#050814]/90 border border-slate-700/80 font-ui text-[12px] text-slate-200 tracking-wide text-center shadow-[0_4px_12px_rgba(0,0,0,0.8)]">
+          {/* INVISIBLE SECRET HOTSPOT DIRECTLY BELOW LAST ROW (5 clicks/taps reveals Row 3!) */}
+          {!secretUnlocked && (
+            <button
+              type="button"
+              onClick={handleSecretHotspotTap}
+              tabIndex={-1}
+              aria-hidden="true"
+              className="pointer-events-auto w-[372px] h-[38px] bg-transparent border-0 outline-none cursor-default"
+            />
+          )}
+
+          {/* Compact Retro Bitmap Controls Legend Under Grid */}
+          <div
+            className={`${
+              secretUnlocked ? 'mt-2.5' : 'mt-0.5'
+            } px-3.5 py-1.5 bg-[#070b18] border-2 border-slate-500 font-arcade text-[8px] text-slate-100 tracking-wide text-center shadow-[3px_3px_0_#000]`}
+          >
             {isTwoPlayer
-              ? '1P: W A S D + G (H Voltar)   •   2P: SETAS + NUM 1 / NUM 3 (NUM 2 Cancelar)'
-              : 'W A S D ou SETAS Mover   •   G ou ENTER Confirmar   •   H ou ESC Voltar'}
+              ? '1P: WASD+G (H VOLTAR) · 2P: SETAS+NUM1 (NUM2 CANCELAR)'
+              : 'WASD/SETAS MOVER · G/ENTER CONFIRMAR · H/ESC VOLTAR'}
           </div>
         </div>
       </div>
 
-      {/* BOTTOM MARQUEE BAR (36px) */}
-      <div className="relative z-40 h-[36px] shrink-0 bg-[#050814] border-t-2 border-amber-400/80 overflow-hidden flex items-center">
+      {/* BOTTOM MARQUEE BAR (32px) */}
+      <div className="relative z-40 h-[32px] shrink-0 bg-[#050814] border-t-2 border-amber-400 overflow-hidden flex items-center">
         <div className="flex w-max whitespace-nowrap animate-sfa3-marquee-right">
-          <span className="font-arcade text-[13px] tracking-wider text-sky-300 arcade-text-shadow-sm pr-6">
+          <span className="font-arcade text-[12px] tracking-wider text-sky-300 arcade-text-shadow-sm pr-6">
             {bottomMarqueeText}
           </span>
           <span
             aria-hidden="true"
-            className="font-arcade text-[13px] tracking-wider text-sky-300 arcade-text-shadow-sm pr-6"
+            className="font-arcade text-[12px] tracking-wider text-sky-300 arcade-text-shadow-sm pr-6"
           >
             {bottomMarqueeText}
           </span>

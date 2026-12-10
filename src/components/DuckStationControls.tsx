@@ -56,13 +56,33 @@ const FACE_BUTTONS: Array<{
   },
 ];
 
+const DPAD_STORAGE_KEY = 'office_fighter_dpad_mode';
+
+function readSavedAnalogMode(): boolean {
+  try {
+    return window.localStorage.getItem(DPAD_STORAGE_KEY) === 'analog';
+  } catch {
+    return false;
+  }
+}
+
+function saveAnalogMode(isAnalog: boolean): void {
+  try {
+    window.localStorage.setItem(DPAD_STORAGE_KEY, isAnalog ? 'analog' : 'dpad');
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+}
+
 export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
   layout,
   onActionChange,
   onSelectPress,
   onPausePress,
 }) => {
-  const [analogMode, setAnalogMode] = useState(false);
+  const [analogMode, setAnalogMode] = useState<boolean>(() =>
+    readSavedAnalogMode()
+  );
   const [dirs, setDirs] = useState<DirectionState>(EMPTY_DIRS);
   const [stickOffset, setStickOffset] = useState({ x: 0, y: 0 });
   const [activeFace, setActiveFace] = useState<Record<FaceActionKey, boolean>>({
@@ -246,11 +266,11 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
   const isPortrait = layout === 'portrait';
   const padSizeClass = isPortrait
     ? 'w-[146px] h-[146px]'
-    : 'w-[132px] h-[132px]';
+    : 'w-[126px] h-[126px]';
   const diamondSizeClass = isPortrait
     ? 'w-[152px] h-[152px]'
-    : 'w-[138px] h-[138px]';
-  const faceBtnSizeClass = isPortrait ? 'w-[52px] h-[52px]' : 'w-[48px] h-[48px]';
+    : 'w-[132px] h-[132px]';
+  const faceBtnSizeClass = isPortrait ? 'w-[52px] h-[52px]' : 'w-[46px] h-[46px]';
 
   const baseTouchGuardStyle: React.CSSProperties = {
     touchAction: 'none',
@@ -478,7 +498,11 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
           leftPointerIdRef.current = null;
           applyDirs(EMPTY_DIRS);
           setStickOffset({ x: 0, y: 0 });
-          setAnalogMode((prev) => !prev);
+          setAnalogMode((prev) => {
+            const next = !prev;
+            saveAnalogMode(next);
+            return next;
+          });
         }}
         onPointerUp={() => setCenterPressed(null)}
         onPointerCancel={() => setCenterPressed(null)}
@@ -589,8 +613,11 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     return (
       <div
         onContextMenu={(e) => e.preventDefault()}
-        style={baseTouchGuardStyle}
-        className="w-full flex-1 bg-black flex flex-col items-center justify-between px-4 py-4 overflow-hidden"
+        style={{
+          ...baseTouchGuardStyle,
+          paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
+        }}
+        className="w-full flex-1 bg-black flex flex-col items-center justify-between px-4 pt-3 overflow-hidden"
       >
         <div className="w-full max-w-[460px] flex-1 flex items-center justify-between gap-2">
           {leftSection}
@@ -601,16 +628,21 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     );
   }
 
-  // Landscape Mode: Translucent overlay on left, right, and bottom-center over fullscreen canvas
+  // Landscape Mode: Translucent overlay on left, right, and bottom-center with safe margins
   return (
     <div
       onContextMenu={(e) => e.preventDefault()}
-      style={baseTouchGuardStyle}
-      className="pointer-events-none fixed inset-0 z-30 flex items-end justify-between px-5 pb-3"
+      style={{
+        ...baseTouchGuardStyle,
+        paddingLeft: 'max(24px, calc(env(safe-area-inset-left) + 16px))',
+        paddingRight: 'max(24px, calc(env(safe-area-inset-right) + 16px))',
+        paddingBottom: 'max(22px, calc(env(safe-area-inset-bottom) + 14px))',
+      }}
+      className="pointer-events-none fixed inset-0 z-30 flex items-end justify-between"
     >
-      <div className="mb-1">{leftSection}</div>
-      <div className="mb-0.5">{centerSection}</div>
-      <div className="mb-1">{rightSection}</div>
+      <div className="mb-1.5">{leftSection}</div>
+      <div className="mb-1.5">{centerSection}</div>
+      <div className="mb-1.5">{rightSection}</div>
     </div>
   );
 };

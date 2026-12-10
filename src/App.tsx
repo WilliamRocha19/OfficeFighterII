@@ -2,10 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CombatHud } from './components/CombatHud';
 import { DuckStationControls } from './components/DuckStationControls';
 import { CommandListOverlay, PauseOverlay } from './components/Overlays';
-import {
-  SelectScreen,
-  SelectVirtualInputHandler,
-} from './components/SelectScreen';
+import { SelectScreen } from './components/SelectScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { VictoryScreen } from './components/VictoryScreen';
 import { OfficeFighterEngine } from './game/engine';
@@ -18,10 +15,30 @@ import {
   FighterId,
   GameAssets,
   GameMode,
+  GraphicMode,
   MatchHudState,
   MatchResult,
   ScreenState,
 } from './game/types';
+
+const GRAPHIC_MODE_STORAGE_KEY = 'office_fighter_graphic_mode';
+
+function readSavedGraphicMode(): GraphicMode {
+  try {
+    const saved = window.localStorage.getItem(GRAPHIC_MODE_STORAGE_KEY);
+    return saved === '32bit' ? '32bit' : '16bit';
+  } catch {
+    return '16bit';
+  }
+}
+
+function saveGraphicMode(mode: GraphicMode): void {
+  try {
+    window.localStorage.setItem(GRAPHIC_MODE_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function detectMobileTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -49,6 +66,9 @@ export default function App() {
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [graphicMode, setGraphicMode] = useState<GraphicMode>(() =>
+    readSavedGraphicMode()
+  );
   const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(
     () => detectMobileTouchDevice()
   );
@@ -66,7 +86,6 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<OfficeFighterEngine | null>(null);
   const inputRef = useRef<InputManager | null>(null);
-  const selectVirtualInputRef = useRef<SelectVirtualInputHandler | null>(null);
 
   // Measure actual visible mobile/desktop viewport (including visualViewport & safe-area)
   useEffect(() => {
@@ -168,6 +187,12 @@ export default function App() {
     setTouchControlsEnabled((prev) => !prev);
   }, []);
 
+  const handleChangeGraphicMode = useCallback((next: GraphicMode) => {
+    setGraphicMode(next);
+    saveGraphicMode(next);
+    engineRef.current?.setGraphicMode(next);
+  }, []);
+
   // Mount & run isolated 60fps Canvas combat engine when PLAYING
   useEffect(() => {
     if (screen !== 'PLAYING' || !assets || !canvasRef.current) return;
@@ -179,6 +204,7 @@ export default function App() {
       canvas: canvasRef.current,
       assets,
       mode,
+      graphicMode,
       p1Fighter,
       p2Fighter,
       input,
@@ -222,7 +248,7 @@ export default function App() {
       engineRef.current = null;
       inputRef.current = null;
     };
-  }, [assets, mode, p1Fighter, p2Fighter, screen]);
+  }, [assets, graphicMode, mode, p1Fighter, p2Fighter, screen]);
 
   const handleSelectMode = useCallback((selected: GameMode) => {
     setMode(selected);
@@ -258,37 +284,23 @@ export default function App() {
   const handleVirtualAction = useCallback(
     (action: PlayerActionKey, pressed: boolean) => {
       if (pressed) sound.unlock();
-      if (screen === 'SELECT') {
-        selectVirtualInputRef.current?.(action, pressed);
-        return;
-      }
       inputRef.current?.setVirtualAction(1, action, pressed);
     },
-    [screen]
+    []
   );
 
   const handleVirtualSelect = useCallback(() => {
     sound.unlock();
-    if (screen === 'SELECT') {
-      selectVirtualInputRef.current?.('back', true);
-      selectVirtualInputRef.current?.('back', false);
-      return;
-    }
     const eng = engineRef.current;
     if (!eng) return;
     const next = !eng.isShowingCommandList();
     eng.setShowCommandList(next);
     if (next) sound.menuSelect();
     else sound.menuBack();
-  }, [screen]);
+  }, []);
 
   const handleVirtualPause = useCallback(() => {
     sound.unlock();
-    if (screen === 'SELECT') {
-      selectVirtualInputRef.current?.('start', true);
-      selectVirtualInputRef.current?.('start', false);
-      return;
-    }
     const eng = engineRef.current;
     if (!eng) return;
     if (eng.isShowingCommandList()) {
@@ -300,17 +312,18 @@ export default function App() {
     eng.setPaused(next);
     if (next) sound.menuSelect();
     else sound.menuBack();
-  }, [screen]);
+  }, []);
 
+  // Show DuckStation virtual controls ONLY during active combat (PLAYING: fights & Bonus Kwid)
   const isPortrait = viewportSize.h > viewportSize.w;
-  const isTouchControlScreen = screen === 'PLAYING' || screen === 'SELECT';
   const showPortraitDock =
-    isTouchControlScreen && touchControlsEnabled && isPortrait;
+    screen === 'PLAYING' && touchControlsEnabled && isPortrait;
   const showLandscapeOverlay =
-    isTouchControlScreen &&
+    screen === 'PLAYING' &&
     touchControlsEnabled &&
     !isPortrait &&
-    !(screen === 'PLAYING' && (hudState?.paused || hudState?.showCommandList));
+    !hudState?.paused &&
+    !hudState?.showCommandList;
 
   // Compute exact stage scale:
   // - In Portrait + Touch Controls during Playing: fit 16:9 canvas cleanly at top (up to 52% height) so bottom half is solid black DuckStation dock
@@ -393,9 +406,12 @@ export default function App() {
             )}
 
             {/* TITLE SCREEN */}
-            {screen === 'TITLE' && (
+            {screen === 'TITLE' && assets && (
               <>
                 <TitleScreen
+                  assets={assets}
+                  graphicMode={graphicMode}
+                  onChangeGraphicMode={handleChangeGraphicMode}
                   onSelectMode={handleSelectMode}
                   onOpenCommandList={() => setTitleCommandListOpen(true)}
                   isOverlayOpen={titleCommandListOpen}
@@ -420,6 +436,7 @@ export default function App() {
               <SelectScreen
                 mode={mode}
                 assets={assets}
+                graphicMode={graphicMode}
                 onConfirm={handleConfirmFighters}
                 onBack={() => setScreen('TITLE')}
                 isFullscreen={isFullscreen}
@@ -428,7 +445,6 @@ export default function App() {
                 onToggleMute={toggleMute}
                 touchControlsEnabled={touchControlsEnabled}
                 onToggleTouchControls={toggleTouchControls}
-                virtualInputRef={selectVirtualInputRef}
               />
             )}
 
@@ -446,6 +462,7 @@ export default function App() {
                   <CombatHud
                     hud={hudState}
                     assets={assets}
+                    graphicMode={graphicMode}
                     isFullscreen={isFullscreen}
                     onToggleFullscreen={toggleFullscreen}
                     isMuted={isMuted}
@@ -479,6 +496,7 @@ export default function App() {
               <VictoryScreen
                 result={matchResult}
                 assets={assets}
+                graphicMode={graphicMode}
                 onRematch={handleRematch}
                 onPlayBonus={handlePlayBonusFromVictory}
                 onChangeFighters={() => setScreen('SELECT')}
