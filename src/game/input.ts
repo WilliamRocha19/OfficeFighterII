@@ -1,3 +1,5 @@
+import type { NetP2InputPacket } from './types';
+
 export type PlayerActionKey =
   | 'up'
   | 'down'
@@ -14,6 +16,8 @@ export interface PlayerInputState {
   /** Tracks recent press timestamps for responsive chord detection (Heavy + Special) */
   lastPressTime: Record<PlayerActionKey, number>;
 }
+
+export type InputRoutingMode = 'offline' | 'online_host' | 'online_guest';
 
 const ALL_ACTIONS: PlayerActionKey[] = [
   'up',
@@ -72,12 +76,120 @@ function createEmptyPlayerState(): PlayerInputState {
   return { held, justPressed, lastPressTime };
 }
 
+function createEmptyActionMap(): Record<PlayerActionKey, boolean> {
+  return {
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+    punch: false,
+    kick: false,
+    heavy: false,
+    special: false,
+  };
+}
+
 export class InputManager {
   public p1: PlayerInputState = createEmptyPlayerState();
   public p2: PlayerInputState = createEmptyPlayerState();
+
+  private routingMode: InputRoutingMode;
   private active = false;
+  private localInputBlocked = false;
   private onPauseCallback?: () => void;
   private onCommandListCallback?: () => void;
+  private onGuestInputChange?: (pkt: NetP2InputPacket) => void;
+
+  // Separate keyboard & virtual sources for clean OR-combining in Online Guest mode
+  private guestKeyA: Record<PlayerActionKey, boolean> = createEmptyActionMap();
+  private guestKeyB: Record<PlayerActionKey, boolean> = createEmptyActionMap();
+  private guestVirtual: Record<PlayerActionKey, boolean> = createEmptyActionMap();
+  private lastEmittedGuestPacket: NetP2InputPacket | null = null;
+
+  constructor(routingMode: InputRoutingMode = 'offline') {
+    this.routingMode = routingMode;
+  }
+
+  public setLocalInputBlocked(blocked: boolean): void {
+    this.localInputBlocked = blocked;
+    if (blocked) {
+      if (this.routingMode === 'online_guest') {
+        this.clearGuestSources();
+        this.emitGuestIfChanged();
+      } else if (this.routingMode === 'online_host') {
+        this.clearPlayer(this.p1);
+      } else {
+        this.clearAll();
+      }
+    }
+  }
+
+  private clearPlayer(target: PlayerInputState): void {
+    for (const k of ALL_ACTIONS) {
+      target.held[k] = false;
+      target.justPressed[k] = false;
+    }
+  }
+
+  private clearGuestSources(): void {
+    for (const k of ALL_ACTIONS) {
+      this.guestKeyA[k] = false;
+      this.guestKeyB[k] = false;
+      this.guestVirtual[k] = false;
+    }
+    this.clearPlayer(this.p2);
+  }
+
+  private computeGuestPacket(): NetP2InputPacket {
+    if (this.localInputBlocked) {
+      return {
+        type: 'p2_input',
+        left: false,
+        right: false,
+        up: false,
+        down: false,
+        punch: false,
+        kick: false,
+        heavy: false,
+        special: false,
+      };
+    }
+    return {
+      type: 'p2_input',
+      left: this.guestKeyA.left || this.guestKeyB.left || this.guestVirtual.left,
+      right: this.guestKeyA.right || this.guestKeyB.right || this.guestVirtual.right,
+      up: this.guestKeyA.up || this.guestKeyB.up || this.guestVirtual.up,
+      down: this.guestKeyA.down || this.guestKeyB.down || this.guestVirtual.down,
+      punch: this.guestKeyA.punch || this.guestKeyB.punch || this.guestVirtual.punch,
+      kick: this.guestKeyA.kick || this.guestKeyB.kick || this.guestVirtual.kick,
+      heavy: this.guestKeyA.heavy || this.guestKeyB.heavy || this.guestVirtual.heavy,
+      special: this.guestKeyA.special || this.guestKeyB.special || this.guestVirtual.special,
+    };
+  }
+
+  public getGuestInputPacket(): NetP2InputPacket {
+    return this.computeGuestPacket();
+  }
+
+  private emitGuestIfChanged(): void {
+    const next = this.computeGuestPacket();
+    const prev = this.lastEmittedGuestPacket;
+    const changed =
+      !prev ||
+      prev.left !== next.left ||
+      prev.right !== next.right ||
+      prev.up !== next.up ||
+      prev.down !== next.down ||
+      prev.punch !== next.punch ||
+      prev.kick !== next.kick ||
+      prev.heavy !== next.heavy ||
+      prev.special !== next.special;
+
+    if (changed) {
+      this.lastEmittedGuestPacket = next;
+      this.onGuestInputChange?.(next);
+    }
+  }
 
   private handleKeyDown = (e: KeyboardEvent) => {
     if (PREVENT_DEFAULT_CODES.has(e.code)) {
@@ -98,8 +210,36 @@ export class InputManager {
       return;
     }
 
+    if (this.localInputBlocked) return;
+
     const now = performance.now() / 1000;
     const p1Action = P1_BINDINGS[e.code];
+    const p2Action = P2_BINDINGS[e.code];
+
+    if (this.routingMode === 'online_guest') {
+      // On Guest device, BOTH WASD+YGHJ and Arrows+5123 control P2!
+      if (p1Action) this.guestKeyA[p1Action] = true;
+      if (p2Action) this.guestKeyB[p2Action] = true;
+      if (p1Action || p2Action) {
+        this.emitGuestIfChanged();
+      }
+      return;
+    }
+
+    if (this.routingMode === 'online_host') {
+      // On Host device, local keyboard (WASD+YGHJ or Arrows+5123) controls P1; P2 comes strictly from WebRTC!
+      const mapped = p1Action ?? p2Action;
+      if (mapped) {
+        if (!this.p1.held[mapped]) {
+          this.p1.justPressed[mapped] = true;
+          this.p1.lastPressTime[mapped] = now;
+        }
+        this.p1.held[mapped] = true;
+      }
+      return;
+    }
+
+    // Standard Offline mode (1P vs CPU, PvP Local, Bonus 1P/2P)
     if (p1Action) {
       if (!this.p1.held[p1Action]) {
         this.p1.justPressed[p1Action] = true;
@@ -108,7 +248,6 @@ export class InputManager {
       this.p1.held[p1Action] = true;
     }
 
-    const p2Action = P2_BINDINGS[e.code];
     if (p2Action) {
       if (!this.p2.held[p2Action]) {
         this.p2.justPressed[p2Action] = true;
@@ -120,25 +259,52 @@ export class InputManager {
 
   private handleKeyUp = (e: KeyboardEvent) => {
     const p1Action = P1_BINDINGS[e.code];
+    const p2Action = P2_BINDINGS[e.code];
+
+    if (this.routingMode === 'online_guest') {
+      if (p1Action) this.guestKeyA[p1Action] = false;
+      if (p2Action) this.guestKeyB[p2Action] = false;
+      if (p1Action || p2Action) {
+        this.emitGuestIfChanged();
+      }
+      return;
+    }
+
+    if (this.routingMode === 'online_host') {
+      const mapped = p1Action ?? p2Action;
+      if (mapped) {
+        this.p1.held[mapped] = false;
+      }
+      return;
+    }
+
     if (p1Action) {
       this.p1.held[p1Action] = false;
     }
-    const p2Action = P2_BINDINGS[e.code];
     if (p2Action) {
       this.p2.held[p2Action] = false;
     }
   };
 
   private handleBlur = () => {
-    this.clearAll();
+    if (this.routingMode === 'online_guest') {
+      this.clearGuestSources();
+      this.emitGuestIfChanged();
+    } else if (this.routingMode === 'online_host') {
+      this.clearPlayer(this.p1);
+    } else {
+      this.clearAll();
+    }
   };
 
   public attach(callbacks: {
     onPause: () => void;
     onCommandList: () => void;
+    onGuestInputChange?: (pkt: NetP2InputPacket) => void;
   }): void {
     this.onPauseCallback = callbacks.onPause;
     this.onCommandListCallback = callbacks.onCommandList;
+    this.onGuestInputChange = callbacks.onGuestInputChange;
     this.active = true;
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
@@ -147,19 +313,34 @@ export class InputManager {
 
   public detach(): void {
     this.active = false;
+    this.onGuestInputChange = undefined;
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
     this.clearAll();
   }
 
-  /** Hook for future mobile virtual touch buttons */
+  /** Hook for DuckStation virtual touch buttons */
   public setVirtualAction(
     player: 1 | 2,
     action: PlayerActionKey,
     pressed: boolean
   ): void {
-    const target = player === 1 ? this.p1 : this.p2;
+    if (this.localInputBlocked && pressed) return;
+
+    if (this.routingMode === 'online_guest') {
+      // On Guest device, DuckStation virtual buttons ALWAYS drive P2!
+      this.guestVirtual[action] = pressed;
+      this.emitGuestIfChanged();
+      return;
+    }
+
+    const target =
+      this.routingMode === 'online_host'
+        ? this.p1
+        : player === 1
+          ? this.p1
+          : this.p2;
     const now = performance.now() / 1000;
     if (pressed && !target.held[action]) {
       target.justPressed[action] = true;
@@ -168,12 +349,26 @@ export class InputManager {
     target.held[action] = pressed;
   }
 
-  public clearAll(): void {
+  /** Host applies incoming P2 input packet received over WebRTC */
+  public applyRemoteP2Input(pkt: NetP2InputPacket): void {
+    const now = performance.now() / 1000;
     for (const k of ALL_ACTIONS) {
-      this.p1.held[k] = false;
-      this.p1.justPressed[k] = false;
-      this.p2.held[k] = false;
-      this.p2.justPressed[k] = false;
+      const pressed = Boolean(pkt[k]);
+      if (pressed && !this.p2.held[k]) {
+        this.p2.justPressed[k] = true;
+        this.p2.lastPressTime[k] = now;
+      }
+      this.p2.held[k] = pressed;
+    }
+  }
+
+  public clearAll(): void {
+    this.clearPlayer(this.p1);
+    this.clearPlayer(this.p2);
+    for (const k of ALL_ACTIONS) {
+      this.guestKeyA[k] = false;
+      this.guestKeyB[k] = false;
+      this.guestVirtual[k] = false;
     }
   }
 

@@ -1,6 +1,11 @@
 import React from 'react';
 import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
-import { GameAssets, GraphicMode, MatchHudState } from '../game/types';
+import {
+  GameAssets,
+  GraphicMode,
+  MatchHudState,
+  OnlineRole,
+} from '../game/types';
 
 interface CombatHudProps {
   hud: MatchHudState;
@@ -14,6 +19,8 @@ interface CombatHudProps {
   onToggleTouchControls: () => void;
   onTriggerPause: () => void;
   onTriggerCommandList: () => void;
+  onlineRole?: OnlineRole | null;
+  onlinePingMs?: number | null;
 }
 
 const KWID_STAGE_LABELS = [
@@ -118,8 +125,19 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onToggleTouchControls,
   onTriggerPause,
   onTriggerCommandList,
+  onlineRole,
+  onlinePingMs,
 }) => {
   const is16Bit = graphicMode === '16bit';
+  const isOnline = Boolean(onlineRole);
+  const pingBadgeClass =
+    onlinePingMs === null || onlinePingMs === undefined
+      ? 'text-slate-300 border-slate-500'
+      : onlinePingMs < 45
+        ? 'text-emerald-300 border-emerald-400'
+        : onlinePingMs < 100
+          ? 'text-yellow-300 border-yellow-400'
+          : 'text-red-400 border-red-500';
 
   const p1Portrait = hud.p1.isAltPalette
     ? assets.fighters[hud.p1.fighterId].portraitAltUrl
@@ -218,6 +236,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="font-arcade text-xs text-white arcade-text-shadow-sm truncate">
                     {hud.p1.name}
+                    {onlineRole === 'host' ? ' (VOCE)' : ''}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {[0, 1].map((idx) => (
@@ -278,6 +297,14 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               >
                 {String(hud.timer).padStart(2, '0')}
               </div>
+
+              {isOnline && (
+                <div
+                  className={`mt-1 px-2 py-0.5 bg-[#050814] border-2 font-arcade text-[8px] tabular-nums shadow-[2px_2px_0_#000] whitespace-nowrap ${pingBadgeClass}`}
+                >
+                  PING: {onlinePingMs !== null && onlinePingMs !== undefined ? `${onlinePingMs}ms` : '--'}
+                </div>
+              )}
             </div>
 
             {/* P2 Side */}
@@ -293,7 +320,12 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               <div className="flex-1 min-w-0 pt-0.5">
                 <div className="flex items-center justify-between gap-2 mb-1 flex-row-reverse">
                   <span className="font-arcade text-xs text-white arcade-text-shadow-sm truncate">
-                    {hud.p2.name} {hud.p2.isCpu ? '(CPU)' : ''}
+                    {hud.p2.name}{' '}
+                    {hud.p2.isCpu
+                      ? '(CPU)'
+                      : onlineRole === 'guest'
+                        ? '(VOCE)'
+                        : ''}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {[0, 1].map((idx) => (
@@ -382,6 +414,13 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 >
                   {String(hud.timer).padStart(2, '0')}
                 </div>
+                {isOnline && (
+                  <div
+                    className={`mt-1 px-2 py-0.5 bg-[#050814] border-2 font-arcade text-[8px] tabular-nums shadow-[2px_2px_0_#000] whitespace-nowrap ${pingBadgeClass}`}
+                  >
+                    PING: {onlinePingMs !== null && onlinePingMs !== undefined ? `${onlinePingMs}ms` : '--'}
+                  </div>
+                )}
               </div>
 
               {/* P2 Score Card (if 2P vs KWID) */}

@@ -10,6 +10,7 @@ export const STAGE_RIGHT = 1185;
 export type ScreenState =
   | 'LOADING'
   | 'TITLE'
+  | 'ONLINE_LOBBY'
   | 'SELECT'
   | 'PLAYING'
   | 'VICTORY';
@@ -21,6 +22,136 @@ export type GameMode =
   | 'BONUS_2P';
 
 export type GraphicMode = '16bit' | '32bit';
+
+export type OnlineRole = 'host' | 'guest';
+export type OnlineSubMode = 'PVP' | 'BONUS_2P';
+
+export type SfxEventName =
+  | 'whiff'
+  | 'jump'
+  | 'land'
+  | 'punch'
+  | 'kick'
+  | 'heavy'
+  | 'block'
+  | 'broom'
+  | 'super'
+  | 'pigeon'
+  | 'ppt'
+  | 'churras'
+  | 'kwidHit'
+  | 'kwidHeavy'
+  | 'kwidExplode'
+  | 'round'
+  | 'fight'
+  | 'ko'
+  | 'victory';
+
+export interface NetP2InputPacket {
+  type: 'p2_input';
+  left: boolean;
+  right: boolean;
+  up: boolean;
+  down: boolean;
+  punch: boolean;
+  kick: boolean;
+  heavy: boolean;
+  special: boolean;
+}
+
+export interface NetSelectStatePacket {
+  type: 'select_state';
+  role: 'p1' | 'p2';
+  cursor: number;
+  confirmed: boolean;
+  fighterId: FighterId | null;
+  secretUnlocked?: boolean;
+}
+
+export interface NetStartMatchPacket {
+  type: 'start_match';
+  mode: OnlineSubMode;
+  p1FighterId: FighterId;
+  p2FighterId: FighterId;
+}
+
+export interface NetFighterState {
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  grounded: boolean;
+  animState: FighterAction;
+  animFrame: number;
+  hp: number;
+  displayHp: number;
+  maxHp: number;
+  special: number;
+  roundsWon: number;
+  score: number;
+  combo: number;
+  hitFlash: number;
+  scaleX: number;
+  scaleY: number;
+}
+
+export interface NetKwidState {
+  active: boolean;
+  hp: number;
+  displayHp: number;
+  maxHp: number;
+  damageStage: 0 | 1 | 2 | 3;
+  shakeTimer: number;
+  hitFlash: number;
+}
+
+export interface NetVfxState {
+  id: number;
+  t: 0 | 1 | 2 | 3 | 4; // 0: pigeon, 1: ppt1, 2: ppt2, 3: fire pillar, 4: hit spark
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  scale: number;
+  layer?: 'back' | 'front';
+  w?: number;
+  h?: number;
+  rot?: number;
+  alpha?: number;
+  isGuard?: boolean;
+}
+
+export interface NetGameStatePacket {
+  type: 'game_state';
+  p1: NetFighterState;
+  p2: NetFighterState | null;
+  kwid: NetKwidState;
+  vfx: NetVfxState[];
+  phase: 'INTRO' | 'FIGHTING' | 'ROUND_END' | 'MATCH_OVER';
+  round: number;
+  timer: number;
+  announcement: string | null;
+  announcementSub: string | null;
+  superFlashBanner: string | null;
+  superFlash: number;
+  superFreeze: boolean;
+  superCasterSlot: 1 | 2 | null;
+  screenShake: number;
+  screenFlashColor: string;
+  winner: 1 | 2 | 'DRAW' | null;
+  sfxQueue: SfxEventName[];
+}
+
+export type NetPacket =
+  | { type: 'room_info'; mode: OnlineSubMode }
+  | NetSelectStatePacket
+  | NetStartMatchPacket
+  | NetP2InputPacket
+  | NetGameStatePacket
+  | { type: 'match_result'; result: MatchResult }
+  | { type: 'go_select'; mode: OnlineSubMode }
+  | { type: 'post_match_action'; action: 'rematch' | 'change_fighters' | 'bonus' }
+  | { type: 'ping'; t: number }
+  | { type: 'pong'; t: number }
+  | { type: 'leave' };
 
 export type VirtualUiAction =
   | 'left'

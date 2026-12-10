@@ -8,6 +8,7 @@ interface PauseOverlayProps {
   onRestart: () => void;
   onChangeFighters: () => void;
   onMainMenu: () => void;
+  isOnline?: boolean;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
@@ -16,14 +17,20 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
   onRestart,
   onChangeFighters,
   onMainMenu,
+  isOnline = false,
   virtualInputRef,
 }) => {
-  const options = [
-    { label: 'CONTINUAR', action: onResume },
-    { label: 'REINICIAR', action: onRestart },
-    { label: 'TROCAR LUTADORES', action: onChangeFighters },
-    { label: 'MENU PRINCIPAL', action: onMainMenu },
-  ];
+  const options = isOnline
+    ? [
+        { label: 'CONTINUAR', action: onResume },
+        { label: 'SAIR DA SALA', action: onMainMenu },
+      ]
+    : [
+        { label: 'CONTINUAR', action: onResume },
+        { label: 'REINICIAR', action: onRestart },
+        { label: 'TROCAR LUTADORES', action: onChangeFighters },
+        { label: 'MENU PRINCIPAL', action: onMainMenu },
+      ];
 
   const [cursor, setCursor] = useState(0);
   const virtualPrevRef = useRef<Record<string, boolean>>({});
@@ -96,10 +103,12 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
     <div className="absolute inset-0 z-40 bg-black/82 flex items-center justify-center p-4 select-none">
       <div className="pixel-arcade-panel w-[440px] p-6 flex flex-col items-center">
         <h2 className="font-arcade text-2xl text-amber-300 arcade-text-shadow mb-2 tracking-wider">
-          PAUSA
+          {isOnline ? 'MENU ONLINE' : 'PAUSA'}
         </h2>
         <p className="font-arcade text-[8px] text-slate-300 arcade-text-shadow-sm mb-5 text-center leading-relaxed">
-          W/S OU SETAS · ENTER CONFIRMAR · ESC VOLTAR
+          {isOnline
+            ? 'A PARTIDA ONLINE CONTINUA ATIVA · ESC CONTINUAR'
+            : 'W/S OU SETAS · ENTER CONFIRMAR · ESC VOLTAR'}
         </p>
 
         <div className="w-full flex flex-col gap-3">
@@ -317,6 +326,76 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
             </div>
           ))}
         </div>
+      </div>
+    </div>
+  );
+};
+
+interface OpponentDisconnectedOverlayProps {
+  onReturnToMenu: () => void;
+  virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
+}
+
+export const OpponentDisconnectedOverlay: React.FC<
+  OpponentDisconnectedOverlayProps
+> = ({ onReturnToMenu, virtualInputRef }) => {
+  const virtualPrevRef = useRef<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!virtualInputRef) return;
+    virtualInputRef.current = (action, pressed) => {
+      const prev = Boolean(virtualPrevRef.current[action]);
+      virtualPrevRef.current[action] = pressed;
+      if (!pressed || prev) return;
+      if (
+        action === 'punch' ||
+        action === 'kick' ||
+        action === 'special' ||
+        action === 'start' ||
+        action === 'select'
+      ) {
+        sound.unlock();
+        sound.menuSelect();
+        onReturnToMenu();
+      }
+    };
+    return () => {
+      virtualInputRef.current = null;
+    };
+  }, [onReturnToMenu, virtualInputRef]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') {
+        e.preventDefault();
+        sound.menuSelect();
+        onReturnToMenu();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onReturnToMenu]);
+
+  return (
+    <div className="absolute inset-0 z-50 bg-black/88 flex items-center justify-center p-5 select-none">
+      <div className="pixel-arcade-panel !border-red-500 w-[560px] p-7 flex flex-col items-center text-center gap-5">
+        <div className="font-arcade text-2xl text-red-400 arcade-text-shadow leading-snug">
+          OPONENTE DESCONECTADO
+        </div>
+        <p className="font-arcade text-[10px] text-slate-200 arcade-text-shadow-sm leading-relaxed">
+          A CONEXAO P2P COM O OUTRO JOGADOR FOI ENCERRADA.
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            sound.unlock();
+            sound.menuSelect();
+            onReturnToMenu();
+          }}
+          className="pixel-arcade-btn pixel-btn-active border-white text-black px-7 h-[52px] font-arcade text-[12px] cursor-pointer whitespace-nowrap"
+        >
+          ▶ VOLTAR AO MENU PRINCIPAL
+        </button>
       </div>
     </div>
   );

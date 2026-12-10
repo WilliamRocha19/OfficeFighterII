@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CombatHud } from './components/CombatHud';
 import { DuckStationControls } from './components/DuckStationControls';
-import { CommandListOverlay, PauseOverlay } from './components/Overlays';
+import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
+import {
+  CommandListOverlay,
+  OpponentDisconnectedOverlay,
+  PauseOverlay,
+} from './components/Overlays';
 import { SelectScreen } from './components/SelectScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { VictoryScreen } from './components/VictoryScreen';
 import { OfficeFighterEngine } from './game/engine';
 import { InputManager, PlayerActionKey } from './game/input';
+import { NetworkManager, sanitizeRoomCode } from './game/networkManager';
 import { sound } from './game/sound';
 import { loadAndProcessAssets } from './game/spriteProcessor';
 import {
@@ -18,6 +24,8 @@ import {
   GraphicMode,
   MatchHudState,
   MatchResult,
+  OnlineRole,
+  OnlineSubMode,
   ScreenState,
   VirtualUiInputHandler,
 } from './game/types';
@@ -50,6 +58,32 @@ function detectMobileTouchDevice(): boolean {
   );
 }
 
+function readInviteCodeFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('sala');
+    if (!raw) return null;
+    const clean = sanitizeRoomCode(raw);
+    return clean.length === 4 ? clean : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearInviteCodeFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('sala')) {
+      url.searchParams.delete('sala');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    }
+  } catch {
+    // ignore history errors
+  }
+}
+
 export default function App() {
   const [screen, setScreen] = useState<ScreenState>('LOADING');
   const [loadPct, setLoadPct] = useState(0);
@@ -60,10 +94,20 @@ export default function App() {
   const [mode, setMode] = useState<GameMode>('ARCADE_CPU');
   const [p1Fighter, setP1Fighter] = useState<FighterId>('will');
   const [p2Fighter, setP2Fighter] = useState<FighterId | null>('paulo');
+  const [matchSessionId, setMatchSessionId] = useState(0);
 
   const [hudState, setHudState] = useState<MatchHudState | null>(null);
   const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
   const [titleCommandListOpen, setTitleCommandListOpen] = useState(false);
+
+  // Online P2P WebRTC state (PeerJS)
+  const net = useMemo(() => new NetworkManager(), []);
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(
+    () => readInviteCodeFromUrl()
+  );
+  const [onlineRole, setOnlineRole] = useState<OnlineRole | null>(null);
+  const [onlinePingMs, setOnlinePingMs] = useState<number | null>(null);
+  const [opponentDisconnected, setOpponentDisconnected] = useState(false);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -88,6 +132,113 @@ export default function App() {
   const engineRef = useRef<OfficeFighterEngine | null>(null);
   const inputRef = useRef<InputManager | null>(null);
   const uiVirtualInputRef = useRef<VirtualUiInputHandler | null>(null);
+
+  // Keep refs to latest online session fields for network packet callbacks
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  const onlineRoleRef = useRef(onlineRole);
+  onlineRoleRef.current = onlineRole;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const p1FighterRef = useRef(p1Fighter);
+  p1FighterRef.current = p1Fighter;
+  const p2FighterRef = useRef(p2Fighter);
+  p2FighterRef.current = p2Fighter;
+
+  // Cleanly destroy PeerJS on full app unmount
+  useEffect(() => {
+    return () => {
+      net.destroy();
+    };
+  }, [net]);
+
+  // Subscribe to Ping updates, Disconnect events, and Post-Match Sync packets
+  useEffect(() => {
+    const offPing = net.onPing((ms) => {
+      setOnlinePingMs(ms);
+    });
+
+    const offDisconnect = net.onOpponentDisconnect(() => {
+      const curScreen = screenRef.current;
+      if (
+        curScreen === 'SELECT' ||
+        curScreen === 'PLAYING' ||
+        curScreen === 'VICTORY'
+      ) {
+        setOpponentDisconnected(true);
+      }
+    });
+
+    const offPacket = net.onPacket((pkt) => {
+      const role = onlineRoleRef.current;
+      if (!role) return;
+
+      // Host receives post-match action requested by Guest on Victory screen
+      if (role === 'host' && pkt.type === 'post_match_action') {
+        const curMode: OnlineSubMode =
+          modeRef.current === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
+        const curP1 = p1FighterRef.current;
+        const curP2 = p2FighterRef.current ?? 'paulo';
+
+        if (pkt.action === 'rematch') {
+          net.send({
+            type: 'start_match',
+            mode: curMode,
+            p1FighterId: curP1,
+            p2FighterId: curP2,
+          });
+          setMode(curMode);
+          setMatchResult(null);
+          setHudState(null);
+          setMatchSessionId((id) => id + 1);
+          setScreen('PLAYING');
+        } else if (pkt.action === 'bonus') {
+          net.send({
+            type: 'start_match',
+            mode: 'BONUS_2P',
+            p1FighterId: curP1,
+            p2FighterId: curP2,
+          });
+          setMode('BONUS_2P');
+          setMatchResult(null);
+          setHudState(null);
+          setMatchSessionId((id) => id + 1);
+          setScreen('PLAYING');
+        } else if (pkt.action === 'change_fighters') {
+          net.send({ type: 'go_select', mode: curMode });
+          setMode(curMode);
+          setMatchResult(null);
+          setHudState(null);
+          setScreen('SELECT');
+        }
+        return;
+      }
+
+      // Guest receives authoritative screen transitions from Host (Victory Rematch / Bonus / Select)
+      if (role === 'guest') {
+        if (pkt.type === 'start_match' && screenRef.current !== 'SELECT') {
+          setMode(pkt.mode);
+          setP1Fighter(pkt.p1FighterId);
+          setP2Fighter(pkt.p2FighterId);
+          setMatchResult(null);
+          setHudState(null);
+          setMatchSessionId((id) => id + 1);
+          setScreen('PLAYING');
+        } else if (pkt.type === 'go_select') {
+          setMode(pkt.mode);
+          setMatchResult(null);
+          setHudState(null);
+          setScreen('SELECT');
+        }
+      }
+    });
+
+    return () => {
+      offPing();
+      offDisconnect();
+      offPacket();
+    };
+  }, [net]);
 
   // Measure actual visible mobile/desktop viewport (including visualViewport & safe-area)
   useEffect(() => {
@@ -139,7 +290,7 @@ export default function App() {
     };
   }, []);
 
-  // Preload & process all 6 assets with Chroma Key + Auto-Slicing
+  // Preload & process all assets with Chroma Key + Auto-Slicing
   useEffect(() => {
     let mounted = true;
     loadAndProcessAssets((pct, label) => {
@@ -150,7 +301,12 @@ export default function App() {
       .then((loaded) => {
         if (!mounted) return;
         setAssets(loaded);
-        setScreen('TITLE');
+        // If opened via invite link (?sala=XXXX), go straight to Online Lobby!
+        if (readInviteCodeFromUrl()) {
+          setScreen('ONLINE_LOBBY');
+        } else {
+          setScreen('TITLE');
+        }
       })
       .catch((err) => {
         if (!mounted) return;
@@ -195,11 +351,29 @@ export default function App() {
     engineRef.current?.setGraphicMode(next);
   }, []);
 
+  const exitOnlineToTitle = useCallback(() => {
+    net.disconnect();
+    setOnlineRole(null);
+    setOnlinePingMs(null);
+    setOpponentDisconnected(false);
+    setPendingInviteCode(null);
+    clearInviteCodeFromUrl();
+    setMatchResult(null);
+    setHudState(null);
+    setScreen('TITLE');
+  }, [net]);
+
   // Mount & run isolated 60fps Canvas combat engine when PLAYING
   useEffect(() => {
     if (screen !== 'PLAYING' || !assets || !canvasRef.current) return;
 
-    const input = new InputManager();
+    const routingMode =
+      onlineRole === 'host'
+        ? 'online_host'
+        : onlineRole === 'guest'
+          ? 'online_guest'
+          : 'offline';
+    const input = new InputManager(routingMode);
     inputRef.current = input;
 
     const engine = new OfficeFighterEngine({
@@ -210,6 +384,7 @@ export default function App() {
       p1Fighter,
       p2Fighter,
       input,
+      online: onlineRole ? { role: onlineRole, net } : null,
       onHudUpdate: (snapshot) => {
         setHudState(snapshot);
       },
@@ -240,6 +415,12 @@ export default function App() {
         if (nextShow) sound.menuSelect();
         else sound.menuBack();
       },
+      onGuestInputChange:
+        onlineRole === 'guest'
+          ? (pkt) => {
+              net.send(pkt);
+            }
+          : undefined,
     });
 
     engine.start();
@@ -250,13 +431,50 @@ export default function App() {
       engineRef.current = null;
       inputRef.current = null;
     };
-  }, [assets, graphicMode, mode, p1Fighter, p2Fighter, screen]);
+  }, [
+    assets,
+    graphicMode,
+    matchSessionId,
+    mode,
+    net,
+    onlineRole,
+    p1Fighter,
+    p2Fighter,
+    screen,
+  ]);
 
-  const handleSelectMode = useCallback((selected: GameMode) => {
-    setMode(selected);
+  const handleSelectMode = useCallback(
+    (selected: GameMode) => {
+      net.disconnect();
+      setOnlineRole(null);
+      setOnlinePingMs(null);
+      setOpponentDisconnected(false);
+      setMode(selected);
+      setTitleCommandListOpen(false);
+      setScreen('SELECT');
+    },
+    [net]
+  );
+
+  const handleOpenOnlineLobby = useCallback(() => {
     setTitleCommandListOpen(false);
-    setScreen('SELECT');
+    setOpponentDisconnected(false);
+    setOnlineRole(null);
+    setOnlinePingMs(null);
+    setScreen('ONLINE_LOBBY');
   }, []);
+
+  const handleOnlineConnected = useCallback(
+    (role: OnlineRole, subMode: OnlineSubMode) => {
+      setOnlineRole(role);
+      setMode(subMode);
+      setOpponentDisconnected(false);
+      setPendingInviteCode(null);
+      clearInviteCodeFromUrl();
+      setScreen('SELECT');
+    },
+    []
+  );
 
   const handleConfirmFighters = useCallback(
     (p1: FighterId, p2: FighterId | null) => {
@@ -264,32 +482,94 @@ export default function App() {
       setP2Fighter(p2);
       setMatchResult(null);
       setHudState(null);
+      setMatchSessionId((id) => id + 1);
       setScreen('PLAYING');
     },
     []
   );
 
   const handleRematch = useCallback(() => {
+    if (onlineRole === 'host') {
+      const subMode: OnlineSubMode = mode === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
+      net.send({
+        type: 'start_match',
+        mode: subMode,
+        p1FighterId: p1Fighter,
+        p2FighterId: p2Fighter ?? 'paulo',
+      });
+      setMatchResult(null);
+      setHudState(null);
+      setMatchSessionId((id) => id + 1);
+      setScreen('PLAYING');
+      return;
+    }
+    if (onlineRole === 'guest') {
+      net.send({ type: 'post_match_action', action: 'rematch' });
+      return;
+    }
     setMatchResult(null);
     setHudState(null);
+    setMatchSessionId((id) => id + 1);
     setScreen('PLAYING');
-  }, []);
+  }, [mode, net, onlineRole, p1Fighter, p2Fighter]);
 
   const handlePlayBonusFromVictory = useCallback(() => {
+    if (onlineRole === 'host') {
+      net.send({
+        type: 'start_match',
+        mode: 'BONUS_2P',
+        p1FighterId: p1Fighter,
+        p2FighterId: p2Fighter ?? 'paulo',
+      });
+      setMode('BONUS_2P');
+      setMatchResult(null);
+      setHudState(null);
+      setMatchSessionId((id) => id + 1);
+      setScreen('PLAYING');
+      return;
+    }
+    if (onlineRole === 'guest') {
+      net.send({ type: 'post_match_action', action: 'bonus' });
+      return;
+    }
     const nextBonusMode: GameMode = mode === 'PVP' ? 'BONUS_2P' : 'BONUS_1P';
     setMode(nextBonusMode);
     setMatchResult(null);
     setHudState(null);
+    setMatchSessionId((id) => id + 1);
     setScreen('PLAYING');
-  }, [mode]);
+  }, [mode, net, onlineRole, p1Fighter, p2Fighter]);
+
+  const handleChangeFightersFromVictory = useCallback(() => {
+    if (onlineRole === 'host') {
+      const subMode: OnlineSubMode = mode === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
+      net.send({ type: 'go_select', mode: subMode });
+      setMatchResult(null);
+      setHudState(null);
+      setScreen('SELECT');
+      return;
+    }
+    if (onlineRole === 'guest') {
+      net.send({ type: 'post_match_action', action: 'change_fighters' });
+      return;
+    }
+    setMatchResult(null);
+    setHudState(null);
+    setScreen('SELECT');
+  }, [mode, net, onlineRole]);
 
   const isActiveCombat =
-    screen === 'PLAYING' && !hudState?.paused && !hudState?.showCommandList;
+    screen === 'PLAYING' &&
+    !hudState?.paused &&
+    !hudState?.showCommandList &&
+    !opponentDisconnected;
 
   // Release any held virtual combat keys whenever entering a menu/pause overlay
   useEffect(() => {
     if (!isActiveCombat) {
-      inputRef.current?.clearAll();
+      inputRef.current?.setLocalInputBlocked(true);
+    } else {
+      inputRef.current?.setLocalInputBlocked(false);
     }
   }, [isActiveCombat]);
 
@@ -320,8 +600,8 @@ export default function App() {
   }, []);
 
   // Unified DuckStation controller routing:
-  // - During active unpaused combat -> drives fighter physics & combat inputs
-  // - On Title, Select, Pause, Command List, Victory -> drives UI navigation/confirm/cancel
+  // - During active unpaused combat -> drives fighter physics & combat inputs (1P local / 2P on Online Guest!)
+  // - On Title, Lobby, Select, Pause, Command List, Victory -> drives UI navigation/confirm/cancel
   const handleVirtualAction = useCallback(
     (action: PlayerActionKey, pressed: boolean) => {
       if (pressed) sound.unlock();
@@ -364,7 +644,8 @@ export default function App() {
     touchControlsEnabled &&
     !isPortrait &&
     !hudState?.paused &&
-    !hudState?.showCommandList;
+    !hudState?.showCommandList &&
+    !opponentDisconnected;
 
   // Compute exact stage scale:
   // - In Portrait + Touch Controls: fit 16:9 canvas cleanly at top (up to 50% height) so bottom half is solid black DuckStation dock
@@ -377,6 +658,18 @@ export default function App() {
   const stageScale = Math.min(safeW / CANVAS_WIDTH, safeH / CANVAS_HEIGHT);
   const scaledW = Math.max(1, Math.floor(CANVAS_WIDTH * stageScale));
   const scaledH = Math.max(1, Math.floor(CANVAS_HEIGHT * stageScale));
+
+  const onlineSelectSession = useMemo(
+    () =>
+      onlineRole
+        ? {
+            role: onlineRole,
+            net,
+            pingMs: onlinePingMs,
+          }
+        : null,
+    [net, onlinePingMs, onlineRole]
+  );
 
   return (
     <main
@@ -454,6 +747,7 @@ export default function App() {
                   graphicMode={graphicMode}
                   onChangeGraphicMode={handleChangeGraphicMode}
                   onSelectMode={handleSelectMode}
+                  onOpenOnlineLobby={handleOpenOnlineLobby}
                   onOpenCommandList={() => setTitleCommandListOpen(true)}
                   isOverlayOpen={titleCommandListOpen}
                   isFullscreen={isFullscreen}
@@ -474,14 +768,15 @@ export default function App() {
               </>
             )}
 
-            {/* CHARACTER SELECT SCREEN */}
-            {screen === 'SELECT' && assets && (
-              <SelectScreen
-                mode={mode}
+            {/* ONLINE P2P LOBBY SCREEN */}
+            {screen === 'ONLINE_LOBBY' && assets && (
+              <OnlineLobbyScreen
                 assets={assets}
                 graphicMode={graphicMode}
-                onConfirm={handleConfirmFighters}
-                onBack={() => setScreen('TITLE')}
+                net={net}
+                initialJoinCode={pendingInviteCode}
+                onConnected={handleOnlineConnected}
+                onBack={exitOnlineToTitle}
                 isFullscreen={isFullscreen}
                 onToggleFullscreen={toggleFullscreen}
                 isMuted={isMuted}
@@ -489,6 +784,25 @@ export default function App() {
                 touchControlsEnabled={touchControlsEnabled}
                 onToggleTouchControls={toggleTouchControls}
                 virtualInputRef={uiVirtualInputRef}
+              />
+            )}
+
+            {/* CHARACTER SELECT SCREEN (Offline & Online Synced) */}
+            {screen === 'SELECT' && assets && (
+              <SelectScreen
+                mode={mode}
+                assets={assets}
+                graphicMode={graphicMode}
+                onConfirm={handleConfirmFighters}
+                onBack={onlineRole ? exitOnlineToTitle : () => setScreen('TITLE')}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                isMuted={isMuted}
+                onToggleMute={toggleMute}
+                touchControlsEnabled={touchControlsEnabled}
+                onToggleTouchControls={toggleTouchControls}
+                virtualInputRef={uiVirtualInputRef}
+                onlineSession={onlineSelectSession}
               />
             )}
 
@@ -515,20 +829,23 @@ export default function App() {
                     onToggleTouchControls={toggleTouchControls}
                     onTriggerPause={handleHudPause}
                     onTriggerCommandList={handleHudSelect}
+                    onlineRole={onlineRole}
+                    onlinePingMs={onlinePingMs}
                   />
                 )}
 
-                {hudState?.paused && (
+                {hudState?.paused && !opponentDisconnected && (
                   <PauseOverlay
+                    isOnline={Boolean(onlineRole)}
                     onResume={() => engineRef.current?.setPaused(false)}
                     onRestart={() => engineRef.current?.restartMatch()}
                     onChangeFighters={() => setScreen('SELECT')}
-                    onMainMenu={() => setScreen('TITLE')}
+                    onMainMenu={onlineRole ? exitOnlineToTitle : () => setScreen('TITLE')}
                     virtualInputRef={uiVirtualInputRef}
                   />
                 )}
 
-                {hudState?.showCommandList && (
+                {hudState?.showCommandList && !opponentDisconnected && (
                   <CommandListOverlay
                     onClose={() => engineRef.current?.setShowCommandList(false)}
                     virtualInputRef={uiVirtualInputRef}
@@ -543,10 +860,19 @@ export default function App() {
                 result={matchResult}
                 assets={assets}
                 graphicMode={graphicMode}
+                isOnline={Boolean(onlineRole)}
                 onRematch={handleRematch}
                 onPlayBonus={handlePlayBonusFromVictory}
-                onChangeFighters={() => setScreen('SELECT')}
-                onMainMenu={() => setScreen('TITLE')}
+                onChangeFighters={handleChangeFightersFromVictory}
+                onMainMenu={onlineRole ? exitOnlineToTitle : () => setScreen('TITLE')}
+                virtualInputRef={uiVirtualInputRef}
+              />
+            )}
+
+            {/* OPPONENT DISCONNECTED OVERLAY (Online Select / Combat / Victory) */}
+            {opponentDisconnected && (
+              <OpponentDisconnectedOverlay
+                onReturnToMenu={exitOnlineToTitle}
                 virtualInputRef={uiVirtualInputRef}
               />
             )}

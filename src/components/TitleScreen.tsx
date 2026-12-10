@@ -13,6 +13,7 @@ interface TitleScreenProps {
   graphicMode: GraphicMode;
   onChangeGraphicMode: (mode: GraphicMode) => void;
   onSelectMode: (mode: GameMode) => void;
+  onOpenOnlineLobby: () => void;
   onOpenCommandList: () => void;
   isOverlayOpen: boolean;
   isFullscreen: boolean;
@@ -25,14 +26,25 @@ interface TitleScreenProps {
 }
 
 type MainMenuItem = {
-  id: 'ARCADE_CPU' | 'PVP' | 'BONUS_MENU';
+  id: 'ARCADE_CPU' | 'PVP_MENU' | 'BONUS_MENU';
   label: string;
 };
 
 const MAIN_ITEMS: MainMenuItem[] = [
   { id: 'ARCADE_CPU', label: '1P VS CPU' },
-  { id: 'PVP', label: 'PVP (1P VS 2P)' },
+  { id: 'PVP_MENU', label: 'PVP' },
   { id: 'BONUS_MENU', label: 'FASE BONUS (KWID)' },
+];
+
+type PvpMenuItem = {
+  id: 'PVP_LOCAL' | 'PVP_ONLINE' | 'BACK';
+  label: string;
+};
+
+const PVP_ITEMS: PvpMenuItem[] = [
+  { id: 'PVP_LOCAL', label: 'PVP LOCAL (1 PC)' },
+  { id: 'PVP_ONLINE', label: 'PVP ONLINE (2 TELAS)' },
+  { id: 'BACK', label: 'VOLTAR' },
 ];
 
 type BonusMenuItem = {
@@ -46,11 +58,14 @@ const BONUS_ITEMS: BonusMenuItem[] = [
   { id: 'BACK', label: 'VOLTAR' },
 ];
 
+type SubMenuType = 'MAIN' | 'PVP' | 'BONUS';
+
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   assets,
   graphicMode,
   onChangeGraphicMode,
   onSelectMode,
+  onOpenOnlineLobby,
   onOpenCommandList,
   isOverlayOpen,
   isFullscreen,
@@ -61,41 +76,65 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onToggleTouchControls,
   virtualInputRef,
 }) => {
-  const [inBonusSub, setInBonusSub] = useState(false);
+  const [subMenu, setSubMenu] = useState<SubMenuType>('MAIN');
   const [cursor, setCursor] = useState(0);
   const virtualPrevRef = useRef<Record<string, boolean>>({});
 
-  const items = inBonusSub ? BONUS_ITEMS : MAIN_ITEMS;
+  const items =
+    subMenu === 'PVP'
+      ? PVP_ITEMS
+      : subMenu === 'BONUS'
+        ? BONUS_ITEMS
+        : MAIN_ITEMS;
   const is16Bit = graphicMode === '16bit';
   const backdropUrl = is16Bit
     ? assets.arenaUrls16.escritorio
     : assets.arenaUrls32.escritorio;
 
+  const returnToMain = useCallback(() => {
+    sound.menuBack();
+    const targetCursor = subMenu === 'PVP' ? 1 : 2;
+    setSubMenu('MAIN');
+    setCursor(targetCursor);
+  }, [subMenu]);
+
   const activateIndex = useCallback(
     (idx: number) => {
       sound.unlock();
-      if (!inBonusSub) {
+      if (subMenu === 'MAIN') {
         const item = MAIN_ITEMS[idx];
         sound.menuSelect();
-        if (item.id === 'BONUS_MENU') {
-          setInBonusSub(true);
+        if (item.id === 'PVP_MENU') {
+          setSubMenu('PVP');
+          setCursor(0);
+        } else if (item.id === 'BONUS_MENU') {
+          setSubMenu('BONUS');
           setCursor(0);
         } else {
           onSelectMode(item.id);
         }
+      } else if (subMenu === 'PVP') {
+        const item = PVP_ITEMS[idx];
+        if (item.id === 'BACK') {
+          returnToMain();
+        } else if (item.id === 'PVP_ONLINE') {
+          sound.menuSelect();
+          onOpenOnlineLobby();
+        } else {
+          sound.menuSelect();
+          onSelectMode('PVP');
+        }
       } else {
         const item = BONUS_ITEMS[idx];
         if (item.id === 'BACK') {
-          sound.menuBack();
-          setInBonusSub(false);
-          setCursor(2);
+          returnToMain();
         } else {
           sound.menuSelect();
           onSelectMode(item.id);
         }
       }
     },
-    [inBonusSub, onSelectMode]
+    [onOpenOnlineLobby, onSelectMode, returnToMain, subMenu]
   );
 
   // DuckStation virtual controller support in portrait mode
@@ -114,12 +153,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       } else if (action === 'down') {
         sound.menuMove();
         setCursor((c) => (c + 1) % items.length);
-      } else if (action === 'left' && !inBonusSub) {
+      } else if (action === 'left' && subMenu === 'MAIN') {
         if (graphicMode !== '16bit') {
           sound.menuMove();
           onChangeGraphicMode('16bit');
         }
-      } else if (action === 'right' && !inBonusSub) {
+      } else if (action === 'right' && subMenu === 'MAIN') {
         if (graphicMode !== '32bit') {
           sound.menuMove();
           onChangeGraphicMode('32bit');
@@ -127,6 +166,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       } else if (action === 'select') {
         sound.menuSelect();
         onOpenCommandList();
+      } else if (action === 'kick' && subMenu !== 'MAIN') {
+        returnToMain();
       } else if (
         action === 'punch' ||
         action === 'kick' ||
@@ -144,11 +185,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     activateIndex,
     cursor,
     graphicMode,
-    inBonusSub,
     isOverlayOpen,
     items.length,
     onChangeGraphicMode,
     onOpenCommandList,
+    returnToMain,
+    subMenu,
     virtualInputRef,
   ]);
 
@@ -173,13 +215,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         sound.menuMove();
         setCursor((prev) => (prev + 1) % items.length);
       } else if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
-        if (!inBonusSub && graphicMode !== '16bit') {
+        if (subMenu === 'MAIN' && graphicMode !== '16bit') {
           sound.unlock();
           sound.menuMove();
           onChangeGraphicMode('16bit');
         }
       } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
-        if (!inBonusSub && graphicMode !== '32bit') {
+        if (subMenu === 'MAIN' && graphicMode !== '32bit') {
           sound.unlock();
           sound.menuMove();
           onChangeGraphicMode('32bit');
@@ -187,10 +229,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       } else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyG') {
         e.preventDefault();
         activateIndex(cursor);
-      } else if (e.code === 'Escape' && inBonusSub) {
-        sound.menuBack();
-        setInBonusSub(false);
-        setCursor(2);
+      } else if (e.code === 'Escape' && subMenu !== 'MAIN') {
+        returnToMain();
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         e.preventDefault();
         sound.unlock();
@@ -471,8 +511,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {/* CLEAN DESCRIPTION-FREE ARCADE MENU OPTIONS */}
-        <div className="w-[510px] flex flex-col gap-3 mt-2">
-          {inBonusSub && (
+        <div className="w-[540px] flex flex-col gap-3 mt-2">
+          {subMenu === 'PVP' && (
+            <div className="text-center font-arcade text-[11px] text-sky-300 arcade-text-shadow-sm mb-0.5">
+              PVP — ESCOLHA LOCAL OU ONLINE
+            </div>
+          )}
+          {subMenu === 'BONUS' && (
             <div className="text-center font-arcade text-[11px] text-amber-300 arcade-text-shadow-sm mb-0.5">
               FASE BONUS — ESCOLHA O MODO KWID
             </div>
@@ -526,7 +571,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {/* COMPACT 32-BIT ARCADE DIP SWITCH: MODO GRAFICO */}
-        {!inBonusSub && (
+        {subMenu === 'MAIN' && (
           <div className="mt-5 px-4 py-2 bg-[#090d1c] border-[3px] border-amber-400 shadow-[4px_4px_0_#000] flex items-center gap-3.5">
             <span className="font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm whitespace-nowrap">
               MODO GRAFICO:

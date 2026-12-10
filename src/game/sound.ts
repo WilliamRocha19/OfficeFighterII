@@ -1,4 +1,5 @@
 // Pure Web Audio API 90s Arcade Sound Synthesizer (no external audio files)
+import type { SfxEventName } from './types';
 
 class RetroSoundEngine {
   private ctx: AudioContext | null = null;
@@ -294,6 +295,68 @@ class RetroSoundEngine {
     for (const n of melody) {
       this.playTone(n.f, n.f, n.d, 'square', 0.13, n.t);
       this.playTone(n.f * 0.5, n.f * 0.5, n.d, 'triangle', 0.1, n.t);
+    }
+  }
+
+  public playByName(name: SfxEventName): void {
+    switch (name) {
+      case 'whiff':
+        this.whiff();
+        break;
+      case 'jump':
+        this.jump();
+        break;
+      case 'land':
+        this.land();
+        break;
+      case 'punch':
+        this.punchHit();
+        break;
+      case 'kick':
+        this.kickHit();
+        break;
+      case 'heavy':
+        this.heavyHit();
+        break;
+      case 'block':
+        this.block();
+        break;
+      case 'broom':
+        this.broomSweep();
+        break;
+      case 'super':
+        this.superFlash();
+        break;
+      case 'pigeon':
+        this.pigeonFlock();
+        break;
+      case 'ppt':
+        this.pptSlide();
+        break;
+      case 'churras':
+        this.churrasFire();
+        break;
+      case 'kwidHit':
+        this.kwidHit(false);
+        break;
+      case 'kwidHeavy':
+        this.kwidHit(true);
+        break;
+      case 'kwidExplode':
+        this.kwidExplode();
+        break;
+      case 'round':
+        this.roundAnnounce();
+        break;
+      case 'fight':
+        this.fightAnnounce();
+        break;
+      case 'ko':
+        this.koFanfare();
+        break;
+      case 'victory':
+        this.victoryFanfare();
+        break;
     }
   }
 }

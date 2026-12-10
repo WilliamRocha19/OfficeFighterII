@@ -16,6 +16,7 @@ interface VictoryScreenProps {
   onPlayBonus: () => void;
   onChangeFighters: () => void;
   onMainMenu: () => void;
+  isOnline?: boolean;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
@@ -27,6 +28,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   onPlayBonus,
   onChangeFighters,
   onMainMenu,
+  isOnline = false,
   virtualInputRef,
 }) => {
   const isBonus = result.mode === 'BONUS_1P' || result.mode === 'BONUS_2P';
@@ -38,13 +40,21 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
     ? [
         { label: 'JOGAR NOVAMENTE', onClick: onRematch, primary: true },
         { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
-        { label: 'MENU PRINCIPAL', onClick: onMainMenu, primary: false },
+        {
+          label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
+          onClick: onMainMenu,
+          primary: false,
+        },
       ]
     : [
         { label: 'REVANCHE', onClick: onRematch, primary: true },
         { label: 'FASE BONUS (KWID)', onClick: onPlayBonus, primary: false },
         { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
-        { label: 'MENU PRINCIPAL', onClick: onMainMenu, primary: false },
+        {
+          label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
+          onClick: onMainMenu,
+          primary: false,
+        },
       ];
 
   const [cursor, setCursor] = useState(0);
@@ -134,7 +144,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
         {/* Header */}
         <div className="relative z-10 text-center">
           <div className="font-arcade text-xs text-amber-300 tracking-wider arcade-text-shadow-sm">
-            RESULTADO DA FASE BONUS
+            {isOnline ? 'ONLINE CO-OP · RESULTADO DA FASE BONUS' : 'RESULTADO DA FASE BONUS'}
           </div>
           {result.kwidDestroyed ? (
             <h1 className="font-arcade text-2xl text-yellow-300 arcade-text-shadow mt-2 leading-snug">
@@ -292,7 +302,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
       {/* Top Winner Banner */}
       <div className="relative z-10 text-center">
         <div className="font-arcade text-xs text-cyan-300 tracking-widest arcade-text-shadow-sm">
-          FIM DE LUTA · ROUNDS {result.roundsP1} X {result.roundsP2}
+          {isOnline ? 'PVP ONLINE · ' : ''}FIM DE LUTA · ROUNDS {result.roundsP1} X {result.roundsP2}
         </div>
         <h1 className="font-arcade text-3xl text-yellow-300 arcade-text-shadow mt-2">
           {winnerConfig.name} — {winnerTag}

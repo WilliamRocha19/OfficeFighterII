@@ -8,6 +8,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { NetworkManager } from '../game/networkManager';
 import {
   BASE_ROSTER_SLOTS,
   getFighterConfig,
@@ -19,9 +20,17 @@ import {
   GameAssets,
   GameMode,
   GraphicMode,
+  OnlineRole,
+  OnlineSubMode,
   VirtualUiAction,
   VirtualUiInputHandler,
 } from '../game/types';
+
+export interface OnlineSelectSession {
+  role: OnlineRole;
+  net: NetworkManager;
+  pingMs: number | null;
+}
 
 interface SelectScreenProps {
   mode: GameMode;
@@ -36,6 +45,7 @@ interface SelectScreenProps {
   touchControlsEnabled: boolean;
   onToggleTouchControls: () => void;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
+  onlineSession?: OnlineSelectSession | null;
 }
 
 const GRID_COLS = 4;
@@ -163,10 +173,15 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   touchControlsEnabled,
   onToggleTouchControls,
   virtualInputRef,
+  onlineSession,
 }) => {
-  const isTwoPlayer = mode === 'PVP' || mode === 'BONUS_2P';
-  const isArcadeCpu = mode === 'ARCADE_CPU';
-  const isBonus1P = mode === 'BONUS_1P';
+  const isOnline = Boolean(onlineSession);
+  const isOnlineHost = onlineSession?.role === 'host';
+  const isOnlineGuest = onlineSession?.role === 'guest';
+
+  const isTwoPlayer = isOnline || mode === 'PVP' || mode === 'BONUS_2P';
+  const isArcadeCpu = !isOnline && mode === 'ARCADE_CPU';
+  const isBonus1P = !isOnline && mode === 'BONUS_1P';
   const is16Bit = graphicMode === '16bit';
 
   // Cursors: P1 starts on slot 0 (Will), P2 starts on slot 3 (Paulo) in 2P modes
@@ -359,17 +374,123 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     return () => window.clearTimeout(timer);
   }, [isBonus1P, onConfirm, p1FighterId, p1Locked]);
 
-  // PVP & BONUS_2P: launch match once both P1 and P2 confirm
+  // PVP & BONUS_2P (Offline OR Online Host): launch match once both P1 and P2 confirm
   useEffect(() => {
     if (!isTwoPlayer || !p1Locked || !p2Locked || !p1FighterId || !p2FighterId) {
       return;
     }
+    if (isOnlineGuest) {
+      // Guest waits for Host's authoritative start_match packet!
+      return;
+    }
     launchingRef.current = true;
     const timer = window.setTimeout(() => {
+      if (isOnlineHost && onlineSession) {
+        const subMode: OnlineSubMode =
+          mode === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
+        onlineSession.net.send({
+          type: 'start_match',
+          mode: subMode,
+          p1FighterId,
+          p2FighterId,
+        });
+      }
       onConfirm(p1FighterId, p2FighterId);
-    }, 680);
+    }, 640);
     return () => window.clearTimeout(timer);
-  }, [isTwoPlayer, onConfirm, p1FighterId, p1Locked, p2FighterId, p2Locked]);
+  }, [
+    isOnlineGuest,
+    isOnlineHost,
+    isTwoPlayer,
+    mode,
+    onConfirm,
+    onlineSession,
+    p1FighterId,
+    p1Locked,
+    p2FighterId,
+    p2Locked,
+  ]);
+
+  // ONLINE: Emit local cursor / confirmation / secret-unlock state to opponent
+  useEffect(() => {
+    if (!onlineSession) return;
+    if (isOnlineHost) {
+      onlineSession.net.send({
+        type: 'select_state',
+        role: 'p1',
+        cursor: p1Slot,
+        confirmed: p1Locked,
+        fighterId: p1FighterId,
+        secretUnlocked,
+      });
+    } else if (isOnlineGuest) {
+      onlineSession.net.send({
+        type: 'select_state',
+        role: 'p2',
+        cursor: p2Slot < 0 ? 3 : p2Slot,
+        confirmed: p2Locked,
+        fighterId: p2FighterId,
+        secretUnlocked,
+      });
+    }
+  }, [
+    isOnlineGuest,
+    isOnlineHost,
+    onlineSession,
+    p1FighterId,
+    p1Locked,
+    p1Slot,
+    p2FighterId,
+    p2Locked,
+    p2Slot,
+    secretUnlocked,
+  ]);
+
+  // ONLINE: Listen for opponent select_state updates & Host start_match
+  useEffect(() => {
+    if (!onlineSession) return;
+    const off = onlineSession.net.onPacket((pkt) => {
+      if (pkt.type === 'select_state') {
+        if (pkt.secretUnlocked) {
+          unlockSecretRow();
+        }
+        if (pkt.role === 'p1' && isOnlineGuest) {
+          setP1Slot((prev) => {
+            if (prev !== pkt.cursor) sound.menuMove();
+            return pkt.cursor;
+          });
+          setP1Locked((prev) => {
+            if (!prev && pkt.confirmed) {
+              sound.selectConfirm();
+              setP1FlashKey((k) => k + 1);
+            } else if (prev && !pkt.confirmed) {
+              sound.menuBack();
+            }
+            return pkt.confirmed;
+          });
+        } else if (pkt.role === 'p2' && isOnlineHost) {
+          setP2Slot((prev) => {
+            if (prev !== pkt.cursor) sound.menuMove();
+            return pkt.cursor;
+          });
+          setP2Locked((prev) => {
+            if (!prev && pkt.confirmed) {
+              sound.selectConfirm();
+              setP2FlashKey((k) => k + 1);
+            } else if (prev && !pkt.confirmed) {
+              sound.menuBack();
+            }
+            return pkt.confirmed;
+          });
+        }
+      } else if (pkt.type === 'start_match' && isOnlineGuest) {
+        if (launchingRef.current) return;
+        launchingRef.current = true;
+        onConfirm(pkt.p1FighterId, pkt.p2FighterId);
+      }
+    });
+    return off;
+  }, [isOnlineGuest, isOnlineHost, onConfirm, onlineSession, unlockSecretRow]);
 
   // Shared clamped grid movement + 5x consecutive DOWN on Row 2 unlocks Secret Row!
   const movePlayerClamped = useCallback(
@@ -425,6 +546,53 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         return;
       }
 
+      // ONLINE MODE: Local device controls ONLY its assigned side (Host=1P, Guest=2P) using WASD OR Arrows!
+      if (isOnline) {
+        const myPlayer: 1 | 2 = isOnlineGuest ? 2 : 1;
+        const myLocked = isOnlineGuest ? p2Locked : p1Locked;
+
+        if (e.code === 'KeyH' || e.code === 'Numpad2') {
+          if (isOnlineGuest) {
+            if (p2Locked && !p1Locked) cancelP2();
+            else if (!p2Locked) {
+              sound.menuBack();
+              onBack();
+            }
+          } else {
+            cancelOrBackP1();
+          }
+          return;
+        }
+
+        if (!myLocked && !launchingRef.current) {
+          if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+            movePlayerClamped(myPlayer, -1, 0);
+          } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+            movePlayerClamped(myPlayer, 1, 0);
+          } else if (e.code === 'KeyW' || e.code === 'ArrowUp') {
+            movePlayerClamped(myPlayer, 0, -1);
+          } else if (e.code === 'KeyS' || e.code === 'ArrowDown') {
+            movePlayerClamped(myPlayer, 0, 1);
+          } else if (
+            e.code === 'KeyG' ||
+            e.code === 'Enter' ||
+            e.code === 'Space' ||
+            e.code === 'Numpad1' ||
+            e.code === 'Numpad3'
+          ) {
+            if (myPlayer === 1) {
+              p1DownStreakRef.current = 0;
+              confirmP1();
+            } else {
+              p2DownStreakRef.current = 0;
+              confirmP2();
+            }
+          }
+        }
+        return;
+      }
+
+      // OFFLINE MODES (100% preserved)
       if (e.code === 'KeyH') {
         cancelOrBackP1();
         return;
@@ -459,7 +627,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         }
       }
 
-      // P2 navigation & confirm (2P modes)
+      // P2 navigation & confirm (offline 2P modes)
       if (isTwoPlayer && !launchingRef.current) {
         if (e.code === 'Numpad2') {
           cancelP2();
@@ -489,6 +657,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     cancelP2,
     confirmP1,
     confirmP2,
+    isOnline,
+    isOnlineGuest,
     isTwoPlayer,
     movePlayerClamped,
     onBack,
@@ -510,16 +680,26 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       sound.unlock();
 
       if (action === 'kick' || action === 'select') {
-        cancelOrBackP1();
+        if (isOnlineGuest) {
+          if (p2Locked && !p1Locked) cancelP2();
+          else if (!p2Locked) {
+            sound.menuBack();
+            onBack();
+          }
+        } else {
+          cancelOrBackP1();
+        }
         return;
       }
 
-      const editingP2 = isTwoPlayer && p1Locked && !p2Locked;
-      const activePlayer: 1 | 2 | null = !p1Locked
-        ? 1
-        : editingP2
-          ? 2
-          : null;
+      let activePlayer: 1 | 2 | null = null;
+      if (isOnline) {
+        if (isOnlineHost && !p1Locked) activePlayer = 1;
+        else if (isOnlineGuest && !p2Locked) activePlayer = 2;
+      } else {
+        const editingP2 = isTwoPlayer && p1Locked && !p2Locked;
+        activePlayer = !p1Locked ? 1 : editingP2 ? 2 : null;
+      }
 
       if (!activePlayer) return;
 
@@ -555,10 +735,15 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     };
   }, [
     cancelOrBackP1,
+    cancelP2,
     confirmP1,
     confirmP2,
+    isOnline,
+    isOnlineGuest,
+    isOnlineHost,
     isTwoPlayer,
     movePlayerClamped,
+    onBack,
     p1Locked,
     p2Locked,
     virtualInputRef,
@@ -572,12 +757,15 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     p2DownStreakRef.current = 0;
     const fighter = visibleSlots[slotIdx];
 
-    const editingP2 = isTwoPlayer && p1Locked && !p2Locked;
+    const editingP2 = isOnline
+      ? isOnlineGuest && !p2Locked
+      : isTwoPlayer && p1Locked && !p2Locked;
+    const editingP1 = isOnline ? isOnlineHost && !p1Locked : !p1Locked && !editingP2;
 
     if (!fighter) {
       if (editingP2) {
         setP2Slot(slotIdx);
-      } else if (!p1Locked) {
+      } else if (editingP1) {
         setP1Slot(slotIdx);
       }
       triggerDenied(slotIdx);
@@ -596,7 +784,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       return;
     }
 
-    if (!p1Locked) {
+    if (editingP1) {
       if (p1Slot === slotIdx) {
         sound.selectConfirm();
         setP1Locked(true);
@@ -618,8 +806,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     }
   };
 
-  const modeLabel =
-    mode === 'ARCADE_CPU'
+  const modeLabel = isOnline
+    ? mode === 'BONUS_2P'
+      ? 'ONLINE · CO-OP KWID'
+      : 'ONLINE · LUTA PVP'
+    : mode === 'ARCADE_CPU'
       ? 'MODO ARCADE · 1P VS CPU'
       : mode === 'PVP'
         ? 'PVP LOCAL · 1P VS 2P'
@@ -637,7 +828,19 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           : '2P / CPU'
       : p2Locked
         ? '2P PRONTO!'
-        : '2P SELECT';
+        : isOnlineGuest
+          ? 'VOCE (2P)'
+          : '2P SELECT';
+
+  const pingVal = onlineSession?.pingMs ?? null;
+  const pingColor =
+    pingVal === null
+      ? 'text-slate-300 border-slate-500'
+      : pingVal < 45
+        ? 'text-emerald-300 border-emerald-400'
+        : pingVal < 100
+          ? 'text-yellow-300 border-yellow-400'
+          : 'text-red-400 border-red-500';
 
   const topMarqueeText =
     'SELECT PLAYER  •  OFFICE FIGHTER II  •  ESCOLHA SEU LUTADOR  •  SELECT PLAYER  •  OFFICE FIGHTER II  •  ESCOLHA SEU LUTADOR  •  ';
@@ -687,11 +890,32 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           <span>VOLTAR</span>
         </button>
 
-        <div className="font-arcade text-[10px] tracking-wider text-slate-300 arcade-text-shadow-sm">
-          MODO:{' '}
-          <span className={is16Bit ? 'text-yellow-300' : 'text-sky-300'}>
-            {is16Bit ? '16-BIT' : '32-BIT'}
-          </span>
+        <div className="flex items-center gap-3">
+          {isOnline ? (
+            <>
+              <span
+                className={`font-arcade text-[10px] arcade-text-shadow-sm ${
+                  isOnlineHost ? 'text-sky-300' : 'text-red-400'
+                }`}
+              >
+                {isOnlineHost ? 'ONLINE · VOCE E 1P (HOST)' : 'ONLINE · VOCE E 2P (CONVIDADO)'}
+              </span>
+              {pingVal !== null && (
+                <span
+                  className={`px-2 py-1 bg-[#050814] border-2 font-arcade text-[9px] tabular-nums ${pingColor}`}
+                >
+                  PING: {pingVal}ms
+                </span>
+              )}
+            </>
+          ) : (
+            <div className="font-arcade text-[10px] tracking-wider text-slate-300 arcade-text-shadow-sm">
+              MODO:{' '}
+              <span className={is16Bit ? 'text-yellow-300' : 'text-sky-300'}>
+                {is16Bit ? '16-BIT' : '32-BIT'}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -868,7 +1092,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 </div>
 
                 <div className="mt-2.5 flex items-center gap-2">
-                  {!p1Locked ? (
+                  {isOnlineGuest ? (
+                    <span className="font-arcade text-[9px] text-sky-300 arcade-text-shadow-sm">
+                      {p1Locked ? '1P (HOST) PRONTO!' : '1P (HOST) ESCOLHENDO...'}
+                    </span>
+                  ) : !p1Locked ? (
                     <button
                       type="button"
                       onClick={confirmP1}
@@ -1093,13 +1321,17 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
                 {isTwoPlayer && (
                   <div className="mt-2.5 flex items-center justify-end gap-2">
-                    {!p2Locked ? (
+                    {isOnlineHost ? (
+                      <span className="font-arcade text-[9px] text-red-300 arcade-text-shadow-sm">
+                        {p2Locked ? '2P PRONTO!' : '2P ESCOLHENDO...'}
+                      </span>
+                    ) : !p2Locked ? (
                       <button
                         type="button"
                         onClick={confirmP2}
                         className="px-4 py-2 pixel-arcade-btn bg-[#FF2222] hover:bg-[#ff4d4d] text-white font-arcade text-[10px] border-white cursor-pointer whitespace-nowrap"
                       >
-                        CONFIRMAR 2P (NUM 1)
+                        {isOnlineGuest ? 'CONFIRMAR 2P' : 'CONFIRMAR 2P (NUM 1)'}
                       </button>
                     ) : (
                       !p1Locked && (
@@ -1108,7 +1340,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                           onClick={cancelP2}
                           className="px-3.5 py-1.5 pixel-arcade-btn bg-[#090d1c] hover:bg-slate-800 text-red-200 font-arcade text-[9px] border-red-400 cursor-pointer whitespace-nowrap"
                         >
-                          TROCAR 2P (NUM 2)
+                          {isOnlineGuest ? 'TROCAR 2P' : 'TROCAR 2P (NUM 2)'}
                         </button>
                       )
                     )}
@@ -1394,9 +1626,13 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               secretUnlocked ? 'mt-2.5' : 'mt-0.5'
             } px-3.5 py-1.5 bg-[#070b18] border-2 border-slate-500 font-arcade text-[8px] text-slate-100 tracking-wide text-center shadow-[3px_3px_0_#000]`}
           >
-            {isTwoPlayer
-              ? '1P: WASD+G (H VOLTAR) · 2P: SETAS+NUM1 (NUM2 CANCELAR)'
-              : 'WASD/SETAS MOVER · G/ENTER CONFIRMAR · H/ESC VOLTAR'}
+            {isOnline
+              ? isOnlineHost
+                ? 'VOCE E 1P (AZUL) · WASD/SETAS OU D-PAD · CONFIRME PARA LUTAR'
+                : 'VOCE E 2P (VERMELHO) · WASD/SETAS OU D-PAD · CONFIRME PARA LUTAR'
+              : isTwoPlayer
+                ? '1P: WASD+G (H VOLTAR) · 2P: SETAS+NUM1 (NUM2 CANCELAR)'
+                : 'WASD/SETAS MOVER · G/ENTER CONFIRMAR · H/ESC VOLTAR'}
           </div>
         </div>
       </div>

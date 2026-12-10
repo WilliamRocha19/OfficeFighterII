@@ -1,5 +1,6 @@
 import { FighterAI } from './ai';
 import { InputManager, PlayerInputState } from './input';
+import { NetworkManager } from './networkManager';
 import { getFighterConfig } from './roster';
 import { sound } from './sound';
 import {
@@ -17,6 +18,11 @@ import {
   MatchHudState,
   MatchResult,
   MoveSpec,
+  NetFighterState,
+  NetGameStatePacket,
+  NetVfxState,
+  OnlineRole,
+  SfxEventName,
   STAGE_LEFT,
   STAGE_RIGHT,
 } from './types';
@@ -85,6 +91,7 @@ interface KwidTarget {
 }
 
 interface PptSlideEntity {
+  id: number;
   kind: 'PPT';
   ownerSlot: 1 | 2;
   x: number;
@@ -102,6 +109,7 @@ interface PptSlideEntity {
 }
 
 interface PigeonEntity {
+  id: number;
   kind: 'PIGEON';
   ownerSlot: 1 | 2;
   x: number;
@@ -122,6 +130,7 @@ interface PigeonEntity {
 }
 
 interface FirePillarEntity {
+  id: number;
   kind: 'FIRE_PILLAR';
   ownerSlot: 1 | 2;
   x: number;
@@ -138,6 +147,7 @@ interface FirePillarEntity {
 }
 
 interface HitSparkEntity {
+  id: number;
   kind: 'HIT_SPARK';
   x: number;
   y: number;
@@ -146,6 +156,11 @@ interface HitSparkEntity {
   scale: number;
   rotation: number;
   isGuard?: boolean;
+}
+
+interface GuestInterpolatedVfx extends NetVfxState {
+  renderX: number;
+  renderY: number;
 }
 
 type VfxEntity =
@@ -196,6 +211,10 @@ export interface EngineInitOptions {
   input: InputManager;
   onHudUpdate: (hud: MatchHudState) => void;
   onMatchFinish: (result: MatchResult) => void;
+  online?: {
+    role: OnlineRole;
+    net: NetworkManager;
+  } | null;
 }
 
 export class OfficeFighterEngine {
@@ -248,6 +267,19 @@ export class OfficeFighterEngine {
   private matchFinishedEmitted = false;
   private perfectFlag = false;
 
+  // Online Host-Authoritative / Guest Interpolation state
+  private online: { role: OnlineRole; net: NetworkManager } | null = null;
+  private unsubscribeNet: (() => void) | null = null;
+  private guestHeartbeatId: number | null = null;
+  private netSendAccum = 0;
+  private pendingSfxQueue: SfxEventName[] = [];
+  private nextVfxId = 1;
+  private remoteP1Target: { x: number; y: number } | null = null;
+  private remoteP2Target: { x: number; y: number } | null = null;
+  private remoteP1Frame: number | null = null;
+  private remoteP2Frame: number | null = null;
+  private remoteVfx: GuestInterpolatedVfx[] = [];
+
   constructor(opts: EngineInitOptions) {
     this.canvas = opts.canvas;
     const mainCtx = opts.canvas.getContext('2d');
@@ -275,9 +307,49 @@ export class OfficeFighterEngine {
     this.input = opts.input;
     this.onHudUpdate = opts.onHudUpdate;
     this.onMatchFinish = opts.onMatchFinish;
+    this.online = opts.online ?? null;
 
     this.initAmbientMotes();
     this.setupMatch(opts.p1Fighter, opts.p2Fighter);
+
+    // Wire WebRTC P2P listeners for Online Host & Guest
+    if (this.online) {
+      const { role, net } = this.online;
+      this.unsubscribeNet = net.onPacket((pkt) => {
+        if (this.destroyed) return;
+        if (role === 'host' && pkt.type === 'p2_input') {
+          this.input.applyRemoteP2Input(pkt);
+        } else if (role === 'guest') {
+          if (pkt.type === 'game_state') {
+            this.applyRemoteGameState(pkt);
+          } else if (pkt.type === 'match_result') {
+            if (!this.matchFinishedEmitted) {
+              this.matchFinishedEmitted = true;
+              this.roundPhase = 'MATCH_OVER';
+              this.onMatchFinish(pkt.result);
+            }
+          }
+        }
+      });
+
+      // Guest sends 50ms heartbeat of P2 button states in addition to instant change packets
+      if (role === 'guest') {
+        this.guestHeartbeatId = window.setInterval(() => {
+          if (!this.destroyed && net.isConnected()) {
+            net.send(this.input.getGuestInputPacket());
+          }
+        }, 50);
+      }
+    }
+  }
+
+  private playSfx(name: SfxEventName): void {
+    // Guest plays SFX exclusively from Host's authoritative sfxQueue
+    if (this.online?.role === 'guest') return;
+    sound.playByName(name);
+    if (this.online?.role === 'host') {
+      this.pendingSfxQueue.push(name);
+    }
   }
 
   public setGraphicMode(mode: GraphicMode): void {
@@ -424,8 +496,11 @@ export class OfficeFighterEngine {
       this.announcementSub = 'A BATALHA DA MESA ÚNICA';
     }
 
-    sound.roundAnnounce();
+    this.playSfx('round');
     this.emitHud(true);
+    if (this.online?.role === 'host') {
+      this.sendHostSnapshot();
+    }
   }
 
   private resetFighterForRound(
@@ -469,9 +544,21 @@ export class OfficeFighterEngine {
       this.lastTimestamp = now;
       const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
-      if (!this.paused && !this.showCommandList) {
+      if (this.online?.role === 'guest') {
+        // Guest runs smooth 60 FPS visual interpolation toward Host snapshots
+        this.updateGuestInterpolation(dt);
+      } else if (this.online?.role === 'host') {
+        // Host always advances authoritative simulation even if local overlay is open
+        this.update(dt);
+        this.netSendAccum += dt;
+        if (this.netSendAccum >= 1 / 38) {
+          this.netSendAccum = 0;
+          this.sendHostSnapshot();
+        }
+      } else if (!this.paused && !this.showCommandList) {
         this.update(dt);
       }
+
       this.render();
       this.input.consumeFrameEdges();
 
@@ -482,6 +569,14 @@ export class OfficeFighterEngine {
 
   public destroy(): void {
     this.destroyed = true;
+    if (this.unsubscribeNet) {
+      this.unsubscribeNet();
+      this.unsubscribeNet = null;
+    }
+    if (this.guestHeartbeatId !== null) {
+      window.clearInterval(this.guestHeartbeatId);
+      this.guestHeartbeatId = null;
+    }
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -491,14 +586,22 @@ export class OfficeFighterEngine {
   public setPaused(paused: boolean): void {
     this.paused = paused;
     if (paused) this.showCommandList = false;
-    this.input.clearAll();
+    if (this.online) {
+      this.input.setLocalInputBlocked(this.paused || this.showCommandList);
+    } else {
+      this.input.clearAll();
+    }
     this.emitHud(true);
   }
 
   public setShowCommandList(show: boolean): void {
     this.showCommandList = show;
     if (show) this.paused = false;
-    this.input.clearAll();
+    if (this.online) {
+      this.input.setLocalInputBlocked(this.paused || this.showCommandList);
+    } else {
+      this.input.clearAll();
+    }
     this.emitHud(true);
   }
 
@@ -513,7 +616,275 @@ export class OfficeFighterEngine {
   public restartMatch(): void {
     this.paused = false;
     this.showCommandList = false;
+    this.input.setLocalInputBlocked(false);
     this.setupMatch(this.p1.config.id, this.p2 ? this.p2.config.id : null);
+  }
+
+  // =========================================================================
+  // ONLINE HOST SNAPSHOT SERIALIZATION (~38 Hz) & GUEST INTERPOLATION (60 FPS)
+  // =========================================================================
+
+  private serializeFighter(f: RuntimeFighter): NetFighterState {
+    return {
+      x: Math.round(f.x * 10) / 10,
+      y: Math.round(f.y * 10) / 10,
+      facing: f.facing,
+      grounded: f.grounded,
+      animState: f.action,
+      animFrame: this.getSpriteCellIndex(f),
+      hp: Math.ceil(f.hp),
+      displayHp: Math.round(f.displayHp * 10) / 10,
+      maxHp: f.config.maxHp,
+      special: Math.round(f.meter),
+      roundsWon: f.roundsWon,
+      score: f.score,
+      combo: f.comboCount,
+      hitFlash: Math.round(f.hitFlashTimer * 100) / 100,
+      scaleX: Math.round(f.scaleX * 100) / 100,
+      scaleY: Math.round(f.scaleY * 100) / 100,
+    };
+  }
+
+  private serializeVfx(): NetVfxState[] {
+    const out: NetVfxState[] = [];
+    for (const v of this.vfxList) {
+      if (v.kind === 'PPT') {
+        out.push({
+          id: v.id,
+          t: v.vfxIndex,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: 1,
+          layer: v.layer,
+          w: v.width,
+          h: v.height,
+          rot: Math.round(v.rotation * 100) / 100,
+        });
+      } else if (v.kind === 'PIGEON') {
+        const flap = 1 + Math.sin(v.life * 32 + v.phase * 8) * 0.14;
+        out.push({
+          id: v.id,
+          t: 0,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: Math.round(v.scale * 100) / 100,
+          rot: Math.round(flap * 100) / 100,
+        });
+      } else if (v.kind === 'FIRE_PILLAR') {
+        if (v.delay > 0) continue;
+        const riseT = Math.min(1, v.age / 0.14);
+        const fadeT =
+          v.age > v.duration - 0.22
+            ? Math.max(0, (v.duration - v.age) / 0.22)
+            : 1;
+        const pulse = 1 + Math.sin(v.age * 36) * 0.08;
+        out.push({
+          id: v.id,
+          t: 3,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: 1,
+          scale: 1,
+          w: Math.round(v.width * (0.92 + Math.sin(v.age * 28) * 0.1)),
+          h: Math.round(v.maxHeight * riseT * pulse),
+          alpha: Math.round(fadeT * 100) / 100,
+        });
+      } else if (v.kind === 'HIT_SPARK') {
+        const progress = Math.min(1, v.age / Math.max(0.01, v.duration));
+        out.push({
+          id: v.id,
+          t: 4,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: 1,
+          scale: Math.round(v.scale * (0.7 + progress * 0.65) * 100) / 100,
+          rot: Math.round(v.rotation * 100) / 100,
+          alpha: Math.round(Math.max(0, 1 - progress) * 100) / 100,
+          isGuard: v.isGuard,
+        });
+      }
+    }
+    return out;
+  }
+
+  private sendHostSnapshot(): void {
+    if (!this.online || this.online.role !== 'host') return;
+    if (!this.online.net.isConnected()) return;
+
+    const p1Wins = this.p1.roundsWon;
+    const p2Wins = this.p2?.roundsWon ?? 0;
+    const winner: 1 | 2 | 'DRAW' | null =
+      this.roundPhase === 'MATCH_OVER'
+        ? p1Wins > p2Wins
+          ? 1
+          : p2Wins > p1Wins
+            ? 2
+            : 'DRAW'
+        : null;
+
+    const sfxQueue =
+      this.pendingSfxQueue.length > 0 ? [...this.pendingSfxQueue] : [];
+    this.pendingSfxQueue.length = 0;
+
+    const packet: NetGameStatePacket = {
+      type: 'game_state',
+      p1: this.serializeFighter(this.p1),
+      p2: this.p2 ? this.serializeFighter(this.p2) : null,
+      kwid: {
+        active: this.kwid.active,
+        hp: Math.ceil(this.kwid.hp),
+        displayHp: Math.round(this.kwid.displayHp * 10) / 10,
+        maxHp: this.kwid.maxHp,
+        damageStage: this.kwid.stage,
+        shakeTimer: Math.round(this.kwid.shakeTimer * 100) / 100,
+        hitFlash: Math.round(this.kwid.hitFlashTimer * 100) / 100,
+      },
+      vfx: this.serializeVfx(),
+      phase: this.roundPhase,
+      round: this.roundNumber,
+      timer: Math.ceil(this.timer),
+      announcement: this.announcement,
+      announcementSub: this.announcementSub,
+      superFlashBanner: this.superFlashBanner,
+      superFlash: Math.round(this.screenFlashAlpha * 100) / 100,
+      superFreeze: this.superFreezeTimer > 0,
+      superCasterSlot: this.superCasterSlot,
+      screenShake:
+        this.shakeTimer > 0 ? Math.round(this.shakeIntensity * 10) / 10 : 0,
+      screenFlashColor: this.screenFlashColor,
+      winner,
+      sfxQueue,
+    };
+
+    this.online.net.send(packet);
+  }
+
+  private applyRemoteFighter(
+    f: RuntimeFighter,
+    netF: NetFighterState,
+    slot: 1 | 2
+  ): void {
+    const prevTarget = slot === 1 ? this.remoteP1Target : this.remoteP2Target;
+    // Snap immediately on first packet or large round-reset teleport
+    if (!prevTarget || Math.hypot(netF.x - f.x, netF.y - f.y) > 260) {
+      f.x = netF.x;
+      f.y = netF.y;
+    }
+    if (slot === 1) {
+      this.remoteP1Target = { x: netF.x, y: netF.y };
+      this.remoteP1Frame = netF.animFrame;
+    } else {
+      this.remoteP2Target = { x: netF.x, y: netF.y };
+      this.remoteP2Frame = netF.animFrame;
+    }
+
+    f.facing = netF.facing;
+    f.grounded = netF.grounded;
+    f.action = netF.animState;
+    f.hp = netF.hp;
+    f.displayHp = netF.displayHp;
+    f.meter = netF.special;
+    f.roundsWon = netF.roundsWon;
+    f.score = netF.score;
+    f.comboCount = netF.combo;
+    f.hitFlashTimer = netF.hitFlash;
+    f.scaleX = netF.scaleX;
+    f.scaleY = netF.scaleY;
+  }
+
+  private applyRemoteGameState(pkt: NetGameStatePacket): void {
+    this.applyRemoteFighter(this.p1, pkt.p1, 1);
+    if (this.p2 && pkt.p2) {
+      this.applyRemoteFighter(this.p2, pkt.p2, 2);
+    }
+
+    // Kwid state
+    this.kwid.active = pkt.kwid.active;
+    this.kwid.hp = pkt.kwid.hp;
+    this.kwid.displayHp = pkt.kwid.displayHp;
+    this.kwid.maxHp = pkt.kwid.maxHp;
+    this.kwid.stage = pkt.kwid.damageStage;
+    this.kwid.shakeTimer = pkt.kwid.shakeTimer;
+    this.kwid.shakeIntensity = pkt.kwid.shakeTimer > 0 ? 7 : 0;
+    this.kwid.hitFlashTimer = pkt.kwid.hitFlash;
+
+    // Match metadata & visual juice
+    this.roundPhase = pkt.phase;
+    this.roundNumber = pkt.round;
+    this.timer = pkt.timer;
+    this.announcement = pkt.announcement;
+    this.announcementSub = pkt.announcementSub;
+    this.superFlashBanner = pkt.superFlashBanner;
+    this.superFreezeTimer = pkt.superFreeze ? 0.22 : 0;
+    this.superCasterSlot = pkt.superCasterSlot;
+    this.screenFlashAlpha = pkt.superFlash;
+    this.screenFlashColor = pkt.screenFlashColor || '#ffffff';
+    if (pkt.screenShake > 0) {
+      this.shakeTimer = 0.14;
+      this.shakeIntensity = pkt.screenShake;
+    }
+
+    // Reconcile VFX list preserving renderX/renderY for smooth 60 FPS lerp
+    const prevById = new Map<number, GuestInterpolatedVfx>();
+    for (const old of this.remoteVfx) {
+      prevById.set(old.id, old);
+    }
+    this.remoteVfx = pkt.vfx.map((item) => {
+      const prev = prevById.get(item.id);
+      if (prev && Math.hypot(item.x - prev.renderX, item.y - prev.renderY) < 280) {
+        return {
+          ...item,
+          renderX: prev.renderX,
+          renderY: prev.renderY,
+        };
+      }
+      return {
+        ...item,
+        renderX: item.x,
+        renderY: item.y,
+      };
+    });
+
+    // Play synchronized Web Audio retro SFX on Guest!
+    if (pkt.sfxQueue && pkt.sfxQueue.length > 0) {
+      for (const sfx of pkt.sfxQueue) {
+        sound.playByName(sfx);
+      }
+    }
+
+    this.emitHud(false);
+  }
+
+  private updateGuestInterpolation(dt: number): void {
+    // Frame-rate independent smooth lerp (~0.45 at 60fps)
+    const lerpFactor = 1 - Math.pow(1 - 0.45, dt * 60);
+
+    if (this.remoteP1Target) {
+      this.p1.x += (this.remoteP1Target.x - this.p1.x) * lerpFactor;
+      this.p1.y += (this.remoteP1Target.y - this.p1.y) * lerpFactor;
+    }
+    if (this.p2 && this.remoteP2Target) {
+      this.p2.x += (this.remoteP2Target.x - this.p2.x) * lerpFactor;
+      this.p2.y += (this.remoteP2Target.y - this.p2.y) * lerpFactor;
+    }
+
+    for (const v of this.remoteVfx) {
+      v.renderX += (v.x - v.renderX) * lerpFactor;
+      v.renderY += (v.y - v.renderY) * lerpFactor;
+    }
+
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    }
+    if (this.screenFlashAlpha > 0) {
+      this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - dt * 2.5);
+    }
+
+    this.updateAmbientMotes(dt);
+    this.updateKwid(dt);
+    this.updateParticles(dt);
   }
 
   // =========================================================================
@@ -568,7 +939,7 @@ export class OfficeFighterEngine {
       if (this.phaseTimer <= 0.55 && this.announcement !== 'FIGHT!') {
         this.announcement = this.kwid.active ? 'DETONE!' : 'FIGHT!';
         this.announcementSub = null;
-        sound.fightAnnounce();
+        this.playSfx('fight');
         this.emitHud(true);
       }
       if (this.phaseTimer <= 0) {
@@ -844,7 +1215,7 @@ export class OfficeFighterEngine {
       f.actionTimer = 0;
       f.scaleX = 0.86;
       f.scaleY = 1.15;
-      sound.jump();
+      this.playSfx('jump');
       this.applyPhysics(f, dt, 0);
       return;
     }
@@ -900,7 +1271,7 @@ export class OfficeFighterEngine {
         f.grounded = true;
         f.scaleX = 1.14;
         f.scaleY = 0.88;
-        sound.land();
+        this.playSfx('land');
         if (f.action === 'JUMP') {
           f.action = 'IDLE';
           f.vx = 0;
@@ -938,7 +1309,7 @@ export class OfficeFighterEngine {
     if (f.grounded) {
       f.vx = f.facing * (action === 'HEAVY' ? 120 : 45);
     }
-    sound.whiff();
+    this.playSfx('whiff');
   }
 
   // =========================================================================
@@ -961,7 +1332,7 @@ export class OfficeFighterEngine {
       f.broomDir = f.facing;
       f.scaleX = 1.12;
       f.scaleY = 0.92;
-      sound.broomSweep();
+      this.playSfx('broom');
       this.triggerShake(0.25, 6);
     } else {
       // PAULO — Especial 1: "PPT"
@@ -977,6 +1348,7 @@ export class OfficeFighterEngine {
         const staggerOffset = i * 165 * -f.facing;
         const slideIndex: 1 | 2 = i % 2 === 0 ? 1 : 2;
         this.vfxList.push({
+          id: this.nextVfxId++,
           kind: 'PPT',
           ownerSlot: f.slot,
           x: startX + staggerOffset,
@@ -993,9 +1365,9 @@ export class OfficeFighterEngine {
           rotation: (i % 2 === 0 ? -0.04 : 0.04) * f.facing,
         });
       }
-      sound.pptSlide();
-      setTimeout(() => !this.destroyed && sound.pptSlide(), 110);
-      setTimeout(() => !this.destroyed && sound.pptSlide(), 220);
+      this.playSfx('ppt');
+      setTimeout(() => !this.destroyed && this.playSfx('ppt'), 110);
+      setTimeout(() => !this.destroyed && this.playSfx('ppt'), 220);
       this.triggerShake(0.2, 5);
     }
     this.emitHud(true);
@@ -1015,7 +1387,7 @@ export class OfficeFighterEngine {
     this.screenFlashAlpha = 0.65;
     this.screenFlashColor = f.config.id === 'will' ? '#38bdf8' : '#f97316';
     this.superFlashBanner = `SUPER! ${f.config.special2.name}!`;
-    sound.superFlash();
+    this.playSfx('super');
     this.triggerShake(0.35, 10);
 
     const targetPos = this.getPrimaryTargetPosition(f);
@@ -1024,7 +1396,7 @@ export class OfficeFighterEngine {
       // WILL ROCHA — Super: "POMPO CLOUD"
       // Pose slot 9 (arms raised), summons 7 furious pigeons (vfx[0]) diving around target for 6 hits!
       f.actionDuration = 1.05;
-      sound.pigeonFlock();
+      this.playSfx('pigeon');
 
       const totalPigeons = 7;
       for (let i = 0; i < totalPigeons; i++) {
@@ -1034,6 +1406,7 @@ export class OfficeFighterEngine {
         const startY = 80 + (i % 4) * 70;
 
         this.vfxList.push({
+          id: this.nextVfxId++,
           kind: 'PIGEON',
           ownerSlot: f.slot,
           x: startX,
@@ -1058,7 +1431,7 @@ export class OfficeFighterEngine {
       // PAULO — Super: "CHURRAS"
       // Pose slot 9 (BBQ apron + tongs), erupts 3 giant flame pillars (vfx[3]) directly beneath target's feet!
       f.actionDuration = 1.05;
-      sound.churrasFire();
+      this.playSfx('churras');
 
       const offsets = [0, -95, 95];
       offsets.forEach((off, idx) => {
@@ -1067,6 +1440,7 @@ export class OfficeFighterEngine {
           Math.min(STAGE_RIGHT - 30, targetPos.x + off)
         );
         this.vfxList.push({
+          id: this.nextVfxId++,
           kind: 'FIRE_PILLAR',
           ownerSlot: f.slot,
           x: pillarX,
@@ -1318,9 +1692,10 @@ export class OfficeFighterEngine {
       }
 
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.04);
-      sound.block();
+      this.playSfx('block');
 
       this.vfxList.push({
+        id: this.nextVfxId++,
         kind: 'HIT_SPARK',
         x: sparkX,
         y: sparkY,
@@ -1380,15 +1755,16 @@ export class OfficeFighterEngine {
 
     // SFX by hit type
     if (hitInfo.hitType === 'heavy' || hitInfo.hitType === 'fire') {
-      sound.heavyHit();
+      this.playSfx('heavy');
     } else if (hitInfo.hitType === 'kick') {
-      sound.kickHit();
+      this.playSfx('kick');
     } else {
-      sound.punchHit();
+      this.playSfx('punch');
     }
 
     // Hit Spark sprite (vfx[4])
     this.vfxList.push({
+      id: this.nextVfxId++,
       kind: 'HIT_SPARK',
       x: sparkX,
       y: sparkY,
@@ -1462,17 +1838,18 @@ export class OfficeFighterEngine {
     this.triggerShake(hitInfo.isHeavy ? 0.2 : 0.1, hitInfo.isHeavy ? 8 : 4);
 
     if (this.kwid.hp <= 0) {
-      sound.kwidExplode();
+      this.playSfx('kwidExplode');
       this.screenFlashAlpha = 0.78;
       this.screenFlashColor = '#fed7aa';
       this.triggerShake(0.55, 16);
       this.spawnKwidDebris(this.kwid.x, this.kwid.y - 90, 34);
     } else {
-      sound.kwidHit(hitInfo.isHeavy || hitInfo.isSpecial);
+      this.playSfx(hitInfo.isHeavy || hitInfo.isSpecial ? 'kwidHeavy' : 'kwidHit');
       this.spawnKwidDebris(sparkX, sparkY, hitInfo.isHeavy ? 14 : 8);
     }
 
     this.vfxList.push({
+      id: this.nextVfxId++,
       kind: 'HIT_SPARK',
       x: sparkX,
       y: sparkY,
@@ -1743,14 +2120,14 @@ export class OfficeFighterEngine {
         this.announcementSub = 'CARRO DA DIRETORIA DETONADO!';
         this.p1.action = 'VICTORY';
         if (this.p2) this.p2.action = 'VICTORY';
-        sound.victoryFanfare();
+        this.playSfx('victory');
         this.emitHud(true);
       } else if (this.timer <= 0) {
         this.roundPhase = 'ROUND_END';
         this.phaseTimer = 1.8;
         this.announcement = 'TIME OVER!';
         this.announcementSub = 'FIM DA FASE BÔNUS';
-        sound.koFanfare();
+        this.playSfx('ko');
         this.emitHud(true);
       }
       return;
@@ -1771,7 +2148,7 @@ export class OfficeFighterEngine {
     if (p1Dead && p2Dead) {
       this.announcement = 'DOUBLE K.O.!';
       this.announcementSub = 'EMPATE NA MESA ÚNICA';
-      sound.koFanfare();
+      this.playSfx('ko');
     } else if (p2Dead || (timeUp && this.p1.hp > this.p2.hp)) {
       this.p1.roundsWon += 1;
       this.p1.action = 'VICTORY';
@@ -1780,8 +2157,8 @@ export class OfficeFighterEngine {
       this.perfectFlag = isPerfect;
       this.announcement = timeUp ? 'TIME OVER!' : isPerfect ? 'PERFECT!' : 'K.O.!';
       this.announcementSub = `${this.p1.config.name} VENCE O ROUND!`;
-      if (timeUp) sound.victoryFanfare();
-      else sound.koFanfare();
+      if (timeUp) this.playSfx('victory');
+      else this.playSfx('ko');
     } else if (p1Dead || (timeUp && this.p2.hp > this.p1.hp)) {
       this.p2.roundsWon += 1;
       this.p2.action = 'VICTORY';
@@ -1790,12 +2167,12 @@ export class OfficeFighterEngine {
       this.perfectFlag = isPerfect;
       this.announcement = timeUp ? 'TIME OVER!' : isPerfect ? 'PERFECT!' : 'K.O.!';
       this.announcementSub = `${this.p2.config.name} VENCE O ROUND!`;
-      if (timeUp) sound.victoryFanfare();
-      else sound.koFanfare();
+      if (timeUp) this.playSfx('victory');
+      else this.playSfx('ko');
     } else {
       this.announcement = 'TIME OVER!';
       this.announcementSub = 'EMPATE!';
-      sound.koFanfare();
+      this.playSfx('ko');
     }
 
     this.emitHud(true);
@@ -1805,6 +2182,14 @@ export class OfficeFighterEngine {
     if (this.matchFinishedEmitted) return;
     this.matchFinishedEmitted = true;
     this.roundPhase = 'MATCH_OVER';
+
+    const emitResult = (res: MatchResult) => {
+      if (this.online?.role === 'host') {
+        this.sendHostSnapshot();
+        this.online.net.send({ type: 'match_result', result: res });
+      }
+      this.onMatchFinish(res);
+    };
 
     if (this.kwid.active) {
       const destroyed = this.kwid.hp <= 0;
@@ -1824,7 +2209,7 @@ export class OfficeFighterEngine {
               : 'DRAW'
           : 1;
 
-      this.onMatchFinish({
+      emitResult({
         mode: this.mode,
         winnerSlot,
         winnerFighterId:
@@ -1854,9 +2239,9 @@ export class OfficeFighterEngine {
     const winner =
       winnerSlot === 1 ? this.p1 : winnerSlot === 2 ? this.p2 : null;
 
-    sound.victoryFanfare();
+    this.playSfx('victory');
 
-    this.onMatchFinish({
+    emitResult({
       mode: this.mode,
       winnerSlot,
       winnerFighterId: winner?.config.id ?? this.p1.config.id,
@@ -2169,6 +2554,10 @@ export class OfficeFighterEngine {
   }
 
   private getSpriteCellIndex(f: RuntimeFighter): number {
+    if (this.online?.role === 'guest') {
+      const remoteIdx = f.slot === 1 ? this.remoteP1Frame : this.remoteP2Frame;
+      if (remoteIdx !== null) return remoteIdx;
+    }
     switch (f.action) {
       case 'IDLE':
         return 0;
@@ -2306,6 +2695,78 @@ export class OfficeFighterEngine {
   private renderVfxLayer(layer: 'back' | 'front'): void {
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
+
+    // Guest renders smoothly interpolated remote VFX snapshots received from Host
+    if (this.online?.role === 'guest') {
+      for (const v of this.remoteVfx) {
+        if (v.t === 1 || v.t === 2) {
+          if ((v.layer ?? 'front') !== layer) continue;
+          const cell = this.assets.vfx[v.t];
+          if (!cell) continue;
+          const w = v.w ?? 158;
+          const h = v.h ?? 112;
+          ctx.save();
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, 1);
+          ctx.rotate(v.rot ?? 0);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+          ctx.restore();
+          continue;
+        }
+        if (layer !== 'front') continue;
+        if (v.t === 0) {
+          const cell = this.assets.vfx[0];
+          if (!cell) continue;
+          const w = Math.round(92 * v.scale);
+          const h = Math.round((cell.height / cell.width) * w);
+          const flap = v.rot && v.rot > 0.5 ? v.rot : 1;
+          ctx.save();
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, flap);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 3) {
+          const cell = this.assets.vfx[3];
+          if (!cell) continue;
+          const drawW = v.w ?? 145;
+          const drawH = v.h ?? 330;
+          ctx.save();
+          ctx.globalAlpha = v.alpha ?? 1;
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.35)';
+          ctx.beginPath();
+          ctx.ellipse(0, -6, drawW * 0.55, 18, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.drawImage(cell.canvas, Math.round(-drawW / 2), -drawH, drawW, drawH);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 4) {
+          const cell = this.assets.vfx[4];
+          if (!cell) continue;
+          const size = Math.round(98 * v.scale);
+          ctx.save();
+          ctx.globalAlpha = v.alpha ?? 1;
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.rotate(v.rot ?? 0);
+          if (v.isGuard) {
+            ctx.filter = 'hue-rotate(165deg) saturate(1.8) brightness(1.2)';
+          }
+          ctx.drawImage(
+            cell.canvas,
+            Math.round(-size / 2),
+            Math.round(-size / 2),
+            size,
+            size
+          );
+          ctx.filter = 'none';
+          ctx.restore();
+        }
+      }
+      return;
+    }
 
     for (const v of this.vfxList) {
       if (v.kind === 'PPT') {
