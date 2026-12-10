@@ -157,6 +157,69 @@ export default function App() {
     };
   }, [net]);
 
+  // Global iOS Safari anti-zoom shield (gesture*, multi-touch pinch, double-tap, dblclick)
+  useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        target.isContentEditable
+      );
+    };
+
+    const preventGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length > 1) {
+        e.preventDefault();
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length > 1) {
+        e.preventDefault();
+      }
+    };
+
+    let lastTouchEnd = 0;
+    const handleTouchEnd = (e: TouchEvent) => {
+      const now = Date.now();
+      if (now - lastTouchEnd <= 350 && !isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+      lastTouchEnd = now;
+    };
+
+    const handleDblClick = (e: MouseEvent) => {
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    const nonPassive: AddEventListenerOptions = { passive: false };
+    document.addEventListener('gesturestart', preventGesture, nonPassive);
+    document.addEventListener('gesturechange', preventGesture, nonPassive);
+    document.addEventListener('gestureend', preventGesture, nonPassive);
+    document.addEventListener('touchstart', handleTouchStart, nonPassive);
+    document.addEventListener('touchmove', handleTouchMove, nonPassive);
+    document.addEventListener('touchend', handleTouchEnd, nonPassive);
+    document.addEventListener('dblclick', handleDblClick, nonPassive);
+
+    return () => {
+      document.removeEventListener('gesturestart', preventGesture);
+      document.removeEventListener('gesturechange', preventGesture);
+      document.removeEventListener('gestureend', preventGesture);
+      document.removeEventListener('touchstart', handleTouchStart);
+      document.removeEventListener('touchmove', handleTouchMove);
+      document.removeEventListener('touchend', handleTouchEnd);
+      document.removeEventListener('dblclick', handleDblClick);
+    };
+  }, []);
+
   // Subscribe to Ping updates, Disconnect events, and Post-Match Sync packets
   useEffect(() => {
     const offPing = net.onPing((ms) => {
@@ -871,7 +934,8 @@ export default function App() {
                   ref={canvasRef}
                   width={CANVAS_WIDTH}
                   height={CANVAS_HEIGHT}
-                  className="w-full h-full block pixelated"
+                  style={{ touchAction: 'none' }}
+                  className="w-full h-full block pixelated touch-none"
                 />
 
                 {hudState && (

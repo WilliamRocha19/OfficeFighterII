@@ -95,41 +95,70 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     'select' | 'analog' | 'pause' | null
   >(null);
 
+  const deckRef = useRef<HTMLDivElement | null>(null);
   const leftPadRef = useRef<HTMLDivElement | null>(null);
+  const selectBtnRef = useRef<HTMLButtonElement | null>(null);
+  const analogBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pauseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const faceBtnRefs = useRef<Record<FaceActionKey, HTMLButtonElement | null>>({
+    punch: null,
+    kick: null,
+    heavy: null,
+    special: null,
+  });
+
   const leftPointerIdRef = useRef<number | null>(null);
+  const leftTouchIdRef = useRef<number | null>(null);
   const dirsRef = useRef<DirectionState>(EMPTY_DIRS);
 
-  // Track independent multi-touch pointers per face button so left + right (and multi-button) never block
+  // Track independent multi-touch pointers & touch identifiers per face button
   const facePointersRef = useRef<Record<FaceActionKey, Set<number>>>({
     punch: new Set(),
     kick: new Set(),
     heavy: new Set(),
     special: new Set(),
   });
+  const faceTouchIdsRef = useRef<Record<FaceActionKey, Set<number>>>({
+    punch: new Set(),
+    kick: new Set(),
+    heavy: new Set(),
+    special: new Set(),
+  });
 
-  const applyDirs = useCallback(
-    (next: DirectionState) => {
-      const prev = dirsRef.current;
-      (['up', 'down', 'left', 'right'] as const).forEach((k) => {
-        if (prev[k] !== next[k]) {
-          onActionChange(k, next[k]);
-        }
-      });
-      dirsRef.current = next;
-      setDirs(next);
-    },
-    [onActionChange]
-  );
+  // Refs to latest callbacks/state so native touch listeners stay attached stably without dropping active holds
+  const analogModeRef = useRef<boolean>(analogMode);
+  analogModeRef.current = analogMode;
+  const onActionChangeRef = useRef(onActionChange);
+  onActionChangeRef.current = onActionChange;
+  const onSelectPressRef = useRef(onSelectPress);
+  onSelectPressRef.current = onSelectPress;
+  const onPausePressRef = useRef(onPausePress);
+  onPausePressRef.current = onPausePress;
+
+  const applyDirs = useCallback((next: DirectionState) => {
+    const prev = dirsRef.current;
+    (['up', 'down', 'left', 'right'] as const).forEach((k) => {
+      if (prev[k] !== next[k]) {
+        onActionChangeRef.current(k, next[k]);
+      }
+    });
+    dirsRef.current = next;
+    setDirs(next);
+  }, []);
 
   const releaseAllVirtualInputs = useCallback(() => {
     leftPointerIdRef.current = null;
+    leftTouchIdRef.current = null;
     applyDirs(EMPTY_DIRS);
     setStickOffset({ x: 0, y: 0 });
 
     (['punch', 'kick', 'heavy', 'special'] as const).forEach((act) => {
-      if (facePointersRef.current[act].size > 0) {
-        facePointersRef.current[act].clear();
-        onActionChange(act, false);
+      const hadPointer = facePointersRef.current[act].size > 0;
+      const hadTouch = faceTouchIdsRef.current[act].size > 0;
+      facePointersRef.current[act].clear();
+      faceTouchIdsRef.current[act].clear();
+      if (hadPointer || hadTouch) {
+        onActionChangeRef.current(act, false);
       }
     });
     setActiveFace({
@@ -139,7 +168,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
       special: false,
     });
     setCenterPressed(null);
-  }, [applyDirs, onActionChange]);
+  }, [applyDirs]);
 
   // Clean up on unmount or window blur
   useEffect(() => {
@@ -150,7 +179,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     };
   }, [releaseAllVirtualInputs]);
 
-  // Convert pointer position inside left movement zone to D-Pad or Analog 360° directions (with diagonals!)
+  // Convert coordinates inside left movement zone to D-Pad or Analog 360° directions (with diagonals!)
   const updateLeftFromPoint = useCallback(
     (clientX: number, clientY: number) => {
       const el = leftPadRef.current;
@@ -164,7 +193,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
       const dy = clientY - cy;
       const dist = Math.hypot(dx, dy);
 
-      if (analogMode) {
+      if (analogModeRef.current) {
         const clampedDist = Math.min(dist, maxR);
         const angle = Math.atan2(dy, dx);
         const ox = dist > 0 ? Math.cos(angle) * clampedDist : 0;
@@ -202,10 +231,177 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         });
       }
     },
-    [analogMode, applyDirs]
+    [applyDirs]
   );
 
+  const toggleAnalogMode = useCallback(() => {
+    leftPointerIdRef.current = null;
+    leftTouchIdRef.current = null;
+    applyDirs(EMPTY_DIRS);
+    setStickOffset({ x: 0, y: 0 });
+    setAnalogMode((prev) => {
+      const next = !prev;
+      analogModeRef.current = next;
+      saveAnalogMode(next);
+      return next;
+    });
+  }, [applyDirs]);
+
+  // Native { passive: false } Touch Listeners for instant 2-thumb multi-touch with ZERO iOS Safari zoom!
+  useEffect(() => {
+    const nonPassive: AddEventListenerOptions = { passive: false };
+    const cleanups: Array<() => void> = [];
+
+    const bind = (
+      el: HTMLElement | null,
+      type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
+      fn: (e: TouchEvent) => void
+    ) => {
+      if (!el) return;
+      el.addEventListener(type, fn, nonPassive);
+      cleanups.push(() => el.removeEventListener(type, fn));
+    };
+
+    // 1. Outer deck background shield (blocks double-tap & pinch on black deck empty areas)
+    const preventDeckTouch = (e: TouchEvent) => {
+      e.preventDefault();
+    };
+    bind(deckRef.current, 'touchstart', preventDeckTouch);
+    bind(deckRef.current, 'touchmove', preventDeckTouch);
+    bind(deckRef.current, 'touchend', preventDeckTouch);
+    bind(deckRef.current, 'touchcancel', preventDeckTouch);
+
+    // 2. Left Pad (D-Pad / Analog Stick)
+    const onLeftTouchStart = (e: TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (leftTouchIdRef.current !== null) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      leftTouchIdRef.current = t.identifier;
+      updateLeftFromPoint(t.clientX, t.clientY);
+    };
+    const onLeftTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (leftTouchIdRef.current === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === leftTouchIdRef.current) {
+          updateLeftFromPoint(t.clientX, t.clientY);
+          break;
+        }
+      }
+    };
+    const onLeftTouchEnd = (e: TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (leftTouchIdRef.current === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === leftTouchIdRef.current) {
+          leftTouchIdRef.current = null;
+          applyDirs(EMPTY_DIRS);
+          setStickOffset({ x: 0, y: 0 });
+          break;
+        }
+      }
+    };
+    bind(leftPadRef.current, 'touchstart', onLeftTouchStart);
+    bind(leftPadRef.current, 'touchmove', onLeftTouchMove);
+    bind(leftPadRef.current, 'touchend', onLeftTouchEnd);
+    bind(leftPadRef.current, 'touchcancel', onLeftTouchEnd);
+
+    // 3. Face Buttons (□ SOCO, △ PESADO, ○ ESP, ✕ CHUTE) — independent multi-touch per button
+    (['punch', 'kick', 'heavy', 'special'] as const).forEach((action) => {
+      const btn = faceBtnRefs.current[action];
+      if (!btn) return;
+      const onFaceTouchStart = (e: TouchEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const set = faceTouchIdsRef.current[action];
+        const wasInactive =
+          set.size === 0 && facePointersRef.current[action].size === 0;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          set.add(e.changedTouches[i].identifier);
+        }
+        if (wasInactive && set.size > 0) {
+          onActionChangeRef.current(action, true);
+          setActiveFace((prev) => ({ ...prev, [action]: true }));
+        }
+      };
+      const onFaceTouchMove = (e: TouchEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      const onFaceTouchEnd = (e: TouchEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const set = faceTouchIdsRef.current[action];
+        let removed = false;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (set.delete(e.changedTouches[i].identifier)) {
+            removed = true;
+          }
+        }
+        if (
+          removed &&
+          set.size === 0 &&
+          facePointersRef.current[action].size === 0
+        ) {
+          onActionChangeRef.current(action, false);
+          setActiveFace((prev) => ({ ...prev, [action]: false }));
+        }
+      };
+      bind(btn, 'touchstart', onFaceTouchStart);
+      bind(btn, 'touchmove', onFaceTouchMove);
+      bind(btn, 'touchend', onFaceTouchEnd);
+      bind(btn, 'touchcancel', onFaceTouchEnd);
+    });
+
+    // 4. Center Buttons (SELECT, ANALOG, PAUSE)
+    const bindCenterBtn = (
+      el: HTMLButtonElement | null,
+      id: 'select' | 'analog' | 'pause',
+      trigger: () => void
+    ) => {
+      if (!el) return;
+      const onStart = (e: TouchEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setCenterPressed(id);
+        trigger();
+      };
+      const onMove = (e: TouchEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      const onEnd = (e: TouchEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setCenterPressed((cur) => (cur === id ? null : cur));
+      };
+      bind(el, 'touchstart', onStart);
+      bind(el, 'touchmove', onMove);
+      bind(el, 'touchend', onEnd);
+      bind(el, 'touchcancel', onEnd);
+    };
+
+    bindCenterBtn(selectBtnRef.current, 'select', () =>
+      onSelectPressRef.current()
+    );
+    bindCenterBtn(analogBtnRef.current, 'analog', toggleAnalogMode);
+    bindCenterBtn(pauseBtnRef.current, 'pause', () =>
+      onPausePressRef.current()
+    );
+
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }, [applyDirs, layout, toggleAnalogMode, updateLeftFromPoint]);
+
+  // Desktop Mouse / Stylus pointer handlers (touch is handled 100% by native non-passive touch listeners above)
   const handleLeftPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
     e.preventDefault();
     e.stopPropagation();
     if (leftPointerIdRef.current !== null) return;
@@ -219,12 +415,14 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
   };
 
   const handleLeftPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
     if (leftPointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     updateLeftFromPoint(e.clientX, e.clientY);
   };
 
   const handleLeftPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
     if (leftPointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     leftPointerIdRef.current = null;
@@ -234,6 +432,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
 
   const handleFaceDown =
     (action: FaceActionKey) => (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType === 'touch') return;
       e.preventDefault();
       e.stopPropagation();
       try {
@@ -242,23 +441,25 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         // ignore
       }
       const set = facePointersRef.current[action];
-      const wasEmpty = set.size === 0;
+      const wasInactive =
+        set.size === 0 && faceTouchIdsRef.current[action].size === 0;
       set.add(e.pointerId);
-      if (wasEmpty) {
-        onActionChange(action, true);
+      if (wasInactive) {
+        onActionChangeRef.current(action, true);
         setActiveFace((prev) => ({ ...prev, [action]: true }));
       }
     };
 
   const handleFaceUp =
     (action: FaceActionKey) => (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType === 'touch') return;
       e.preventDefault();
       e.stopPropagation();
       const set = facePointersRef.current[action];
       if (!set.has(e.pointerId)) return;
       set.delete(e.pointerId);
-      if (set.size === 0) {
-        onActionChange(action, false);
+      if (set.size === 0 && faceTouchIdsRef.current[action].size === 0) {
+        onActionChangeRef.current(action, false);
         setActiveFace((prev) => ({ ...prev, [action]: false }));
       }
     };
@@ -279,6 +480,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     userSelect: 'none',
     WebkitUserSelect: 'none',
     WebkitTouchCallout: 'none',
+    WebkitTapHighlightColor: 'transparent',
   };
 
   const renderFaceSymbol = (
@@ -288,7 +490,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     switch (symbol) {
       case 'square':
         return (
-          <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="w-5 h-5 pointer-events-none" aria-hidden="true">
             <rect
               x="5"
               y="5"
@@ -302,7 +504,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         );
       case 'cross':
         return (
-          <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="w-5 h-5 pointer-events-none" aria-hidden="true">
             <line
               x1="5.5"
               y1="5.5"
@@ -325,7 +527,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         );
       case 'triangle':
         return (
-          <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="w-5 h-5 pointer-events-none" aria-hidden="true">
             <polygon
               points="12,4.5 19.5,18.5 4.5,18.5"
               fill="none"
@@ -337,7 +539,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         );
       case 'circle':
         return (
-          <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="w-5 h-5 pointer-events-none" aria-hidden="true">
             <circle
               cx="12"
               cy="12"
@@ -360,7 +562,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
       onPointerCancel={handleLeftPointerUp}
       onContextMenu={(e) => e.preventDefault()}
       style={baseTouchGuardStyle}
-      className={`pointer-events-auto relative ${padSizeClass} flex items-center justify-center shrink-0 transition-opacity duration-100 ${
+      className={`pointer-events-auto touch-none relative ${padSizeClass} flex items-center justify-center shrink-0 transition-opacity duration-100 ${
         !isPortrait
           ? dirs.up || dirs.down || dirs.left || dirs.right
             ? 'opacity-95'
@@ -370,7 +572,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     >
       {analogMode ? (
         /* DuckStation Virtual Analog Stick */
-        <div className="relative w-full h-full rounded-full border-[2px] border-white/80 bg-black/45 flex items-center justify-center">
+        <div className="pointer-events-none relative w-full h-full rounded-full border-[2px] border-white/80 bg-black/45 flex items-center justify-center">
           <div className="w-3.5 h-3.5 rounded-full border border-white/35" />
           <div
             className={`absolute rounded-full border-[2px] border-white/90 bg-zinc-800/90 shadow-[inset_0_0_12px_rgba(255,255,255,0.2)] ${
@@ -389,7 +591,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         /* DuckStation 4-Way PlayStation Pentagon D-Pad */
         <svg
           viewBox="0 0 160 160"
-          className="w-full h-full overflow-visible"
+          className="pointer-events-none w-full h-full overflow-visible"
           aria-label="Direcional D-Pad"
         >
           {/* UP arrow pentagon pointing to center */}
@@ -452,7 +654,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     <div
       onContextMenu={(e) => e.preventDefault()}
       style={baseTouchGuardStyle}
-      className={`pointer-events-auto flex items-center justify-center ${
+      className={`pointer-events-auto touch-none flex items-center justify-center ${
         isPortrait ? 'gap-5' : 'gap-3.5'
       } transition-opacity duration-100 ${
         !isPortrait
@@ -464,21 +666,33 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     >
       {/* SELECT (Horizontal rectangle) -> Tela de Especiais (Shift) */}
       <button
+        ref={selectBtnRef}
         type="button"
         aria-label="Select - Lista de Especiais"
+        style={baseTouchGuardStyle}
         onPointerDown={(e) => {
+          if (e.pointerType === 'touch') return;
           e.preventDefault();
           e.stopPropagation();
           setCenterPressed('select');
-          onSelectPress();
+          onSelectPressRef.current();
         }}
-        onPointerUp={() => setCenterPressed(null)}
-        onPointerCancel={() => setCenterPressed(null)}
-        onPointerLeave={() => setCenterPressed(null)}
-        className="flex flex-col items-center gap-1.5 cursor-pointer px-2 py-2"
+        onPointerUp={(e) => {
+          if (e.pointerType === 'touch') return;
+          setCenterPressed(null);
+        }}
+        onPointerCancel={(e) => {
+          if (e.pointerType === 'touch') return;
+          setCenterPressed(null);
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'touch') return;
+          setCenterPressed(null);
+        }}
+        className="touch-none flex flex-col items-center gap-1.5 cursor-pointer px-2 py-2"
       >
         <span
-          className={`${
+          className={`pointer-events-none ${
             isPortrait ? 'w-[44px] h-[20px]' : 'w-[34px] h-[16px]'
           } border-[2px] transition-colors`}
           style={{
@@ -491,7 +705,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
           }}
         />
         <span
-          className={`font-arcade ${
+          className={`pointer-events-none font-arcade ${
             isPortrait ? 'text-[8px]' : 'text-[7px]'
           } tracking-wider text-white/85`}
         >
@@ -501,28 +715,33 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
 
       {/* ANALOG TOGGLE (Small circle with center dot) -> Switches D-Pad <-> Analog */}
       <button
+        ref={analogBtnRef}
         type="button"
         aria-label="Alternar D-Pad e Analógico"
+        style={baseTouchGuardStyle}
         onPointerDown={(e) => {
+          if (e.pointerType === 'touch') return;
           e.preventDefault();
           e.stopPropagation();
           setCenterPressed('analog');
-          leftPointerIdRef.current = null;
-          applyDirs(EMPTY_DIRS);
-          setStickOffset({ x: 0, y: 0 });
-          setAnalogMode((prev) => {
-            const next = !prev;
-            saveAnalogMode(next);
-            return next;
-          });
+          toggleAnalogMode();
         }}
-        onPointerUp={() => setCenterPressed(null)}
-        onPointerCancel={() => setCenterPressed(null)}
-        onPointerLeave={() => setCenterPressed(null)}
-        className="flex flex-col items-center gap-1.5 cursor-pointer px-2 py-2"
+        onPointerUp={(e) => {
+          if (e.pointerType === 'touch') return;
+          setCenterPressed(null);
+        }}
+        onPointerCancel={(e) => {
+          if (e.pointerType === 'touch') return;
+          setCenterPressed(null);
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'touch') return;
+          setCenterPressed(null);
+        }}
+        className="touch-none flex flex-col items-center gap-1.5 cursor-pointer px-2 py-2"
       >
         <span
-          className={`${
+          className={`pointer-events-none ${
             isPortrait ? 'w-[30px] h-[30px]' : 'w-[24px] h-[24px]'
           } rounded-full border-[2px] flex items-center justify-center transition-colors`}
           style={{
@@ -545,7 +764,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
           />
         </span>
         <span
-          className={`font-arcade ${
+          className={`pointer-events-none font-arcade ${
             isPortrait ? 'text-[8px]' : 'text-[7px]'
           } tracking-wider text-white/85`}
         >
@@ -555,22 +774,34 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
 
       {/* START / PAUSE (Right-pointing triangle) -> Pause / Confirm (Enter) */}
       <button
+        ref={pauseBtnRef}
         type="button"
         aria-label="Pause"
+        style={baseTouchGuardStyle}
         onPointerDown={(e) => {
+          if (e.pointerType === 'touch') return;
           e.preventDefault();
           e.stopPropagation();
           setCenterPressed('pause');
-          onPausePress();
+          onPausePressRef.current();
         }}
-        onPointerUp={() => setCenterPressed(null)}
-        onPointerCancel={() => setCenterPressed(null)}
-        onPointerLeave={() => setCenterPressed(null)}
-        className="flex flex-col items-center gap-1.5 cursor-pointer px-2 py-2"
+        onPointerUp={(e) => {
+          if (e.pointerType === 'touch') return;
+          setCenterPressed(null);
+        }}
+        onPointerCancel={(e) => {
+          if (e.pointerType === 'touch') return;
+          setCenterPressed(null);
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'touch') return;
+          setCenterPressed(null);
+        }}
+        className="touch-none flex flex-col items-center gap-1.5 cursor-pointer px-2 py-2"
       >
         <svg
           viewBox="0 0 34 18"
-          className={isPortrait ? 'w-[44px] h-[20px]' : 'w-[34px] h-[16px]'}
+          className={`pointer-events-none ${isPortrait ? 'w-[44px] h-[20px]' : 'w-[34px] h-[16px]'}`}
           aria-hidden="true"
         >
           <polygon
@@ -588,7 +819,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
           />
         </svg>
         <span
-          className={`font-arcade ${
+          className={`pointer-events-none font-arcade ${
             isPortrait ? 'text-[8px]' : 'text-[7px]'
           } tracking-wider text-white/85`}
         >
@@ -602,13 +833,16 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     <div
       onContextMenu={(e) => e.preventDefault()}
       style={baseTouchGuardStyle}
-      className={`pointer-events-auto relative ${diamondSizeClass} shrink-0`}
+      className={`pointer-events-auto touch-none relative ${diamondSizeClass} shrink-0`}
     >
       {FACE_BUTTONS.map((btn) => {
         const pressed = activeFace[btn.action];
         return (
           <button
             key={btn.action}
+            ref={(el) => {
+              faceBtnRefs.current[btn.action] = el;
+            }}
             type="button"
             aria-label={btn.label}
             onPointerDown={handleFaceDown(btn.action)}
@@ -622,13 +856,13 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
                 ? 'rgba(255,255,255,0.36)'
                 : 'rgba(0,0,0,0.5)',
             }}
-            className={`absolute ${btn.positionClass} ${faceBtnSizeClass} rounded-full border-[2px] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-opacity duration-75 ${
+            className={`touch-none absolute ${btn.positionClass} ${faceBtnSizeClass} rounded-full border-[2px] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-opacity duration-75 ${
               !isPortrait ? (pressed ? 'opacity-95' : 'opacity-55') : 'opacity-100'
             }`}
           >
             {renderFaceSymbol(btn.symbol)}
             <span
-              className={`font-arcade ${
+              className={`pointer-events-none font-arcade ${
                 isPortrait ? 'text-[7px]' : 'text-[6px]'
               } leading-none tracking-tight text-white/90`}
             >
@@ -644,18 +878,19 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     // Portrait Mode: Solid black lower deck housing large spacious DuckStation controller below 16:9 canvas
     return (
       <div
+        ref={deckRef}
         onContextMenu={(e) => e.preventDefault()}
         style={{
           ...baseTouchGuardStyle,
           paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
         }}
-        className="w-full flex-1 bg-black flex flex-col items-center justify-between px-3.5 pt-4 overflow-hidden"
+        className="touch-none w-full flex-1 bg-black flex flex-col items-center justify-between px-3.5 pt-4 overflow-hidden"
       >
-        <div className="w-full max-w-[480px] flex-1 flex items-center justify-between gap-2">
+        <div className="w-full max-w-[480px] flex-1 flex items-center justify-between gap-2 touch-none">
           {leftSection}
           {rightSection}
         </div>
-        <div className="pt-2 pb-1">{centerSection}</div>
+        <div className="pt-2 pb-1 touch-none">{centerSection}</div>
       </div>
     );
   }
@@ -663,6 +898,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
   // Landscape Mode: Translucent overlay on left, right, and bottom-center with safe margins
   return (
     <div
+      ref={deckRef}
       onContextMenu={(e) => e.preventDefault()}
       style={{
         ...baseTouchGuardStyle,
@@ -670,11 +906,11 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         paddingRight: 'max(24px, calc(env(safe-area-inset-right) + 16px))',
         paddingBottom: 'max(22px, calc(env(safe-area-inset-bottom) + 14px))',
       }}
-      className="pointer-events-none fixed inset-0 z-30 flex items-end justify-between"
+      className="pointer-events-none touch-none fixed inset-0 z-30 flex items-end justify-between"
     >
-      <div className="mb-1.5">{leftSection}</div>
-      <div className="mb-1.5">{centerSection}</div>
-      <div className="mb-1.5">{rightSection}</div>
+      <div className="mb-1.5 touch-none">{leftSection}</div>
+      <div className="mb-1.5 touch-none">{centerSection}</div>
+      <div className="mb-1.5 touch-none">{rightSection}</div>
     </div>
   );
 };

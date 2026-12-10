@@ -567,7 +567,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
                 spellCheck={false}
                 disabled={status === 'connecting'}
                 aria-label="Código da Sala"
-                className="w-[340px] h-[82px] bg-[#050814] border-4 border-amber-400 text-center font-arcade text-[42px] text-white tracking-[0.3em] pl-[0.3em] uppercase shadow-[6px_6px_0_#000] outline-none focus:border-sky-300 placeholder:text-slate-700"
+                style={{ fontSize: '54px', touchAction: 'manipulation' }}
+                className="w-[360px] h-[88px] bg-[#050814] border-4 border-amber-400 text-center font-arcade text-white tracking-[0.26em] pl-[0.26em] uppercase shadow-[6px_6px_0_#000] outline-none focus:border-sky-300 placeholder:text-slate-700 select-text"
               />
 
               <button

@@ -7,6 +7,7 @@ import {
   GraphicMode,
   VirtualUiInputHandler,
 } from '../game/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TitleScreenProps {
   assets: GameAssets;
@@ -269,8 +270,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* TOP ARCADE CABINET BAR — Large Touch-Friendly 32-BIT Buttons */}
       <div className="relative z-30 flex items-center justify-between px-5 pt-3">
-        <div className="px-3 h-[42px] flex items-center bg-[#090d1c] border-[3px] border-slate-500 shadow-[3px_3px_0_#000] font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm tracking-wider">
-          CREDIT 09
+        <div className="flex items-center gap-2.5">
+          <div className="px-3 h-[42px] flex items-center bg-[#090d1c] border-[3px] border-slate-500 shadow-[3px_3px_0_#000] font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm tracking-wider">
+            CREDIT 09
+          </div>
+          <PWAInstallButton />
         </div>
 
         <button
