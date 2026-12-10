@@ -294,6 +294,8 @@ export async function loadAndProcessAssets(
     vfxImg,
     kwidImg,
     arenaEscritorio,
+    arenaToriiDia,
+    arenaToriiNoite,
     arenaKwid,
   ] = await Promise.all([
     loadImage(ASSET_URLS.willSheet),
@@ -303,6 +305,8 @@ export async function loadAndProcessAssets(
     loadImage(ASSET_URLS.vfxSheet),
     loadImage(ASSET_URLS.kwidSheet),
     loadImage(ASSET_URLS.arenaEscritorio),
+    loadImage(ASSET_URLS.arenaToriiDia),
+    loadImage(ASSET_URLS.arenaToriiNoite),
     loadImage(ASSET_URLS.arenaKwid),
   ]);
 
@@ -413,10 +417,14 @@ export async function loadAndProcessAssets(
 
   const arenaUrls16 = {
     escritorio: pixelateCanvas(arenaEscritorio, 384, true, false),
+    torii_dia: pixelateCanvas(arenaToriiDia, 384, true, false),
+    torii_noite: pixelateCanvas(arenaToriiNoite, 384, true, false),
     kwid: pixelateCanvas(arenaKwid, 384, true, false),
   };
   const arenaUrls32 = {
     escritorio: pixelateCanvas(arenaEscritorio, 512, false, false),
+    torii_dia: pixelateCanvas(arenaToriiDia, 512, false, false),
+    torii_noite: pixelateCanvas(arenaToriiNoite, 512, false, false),
     kwid: pixelateCanvas(arenaKwid, 512, false, false),
   };
 
@@ -431,6 +439,8 @@ export async function loadAndProcessAssets(
     kwidUrls32,
     arenas: {
       escritorio: arenaEscritorio,
+      torii_dia: arenaToriiDia,
+      torii_noite: arenaToriiNoite,
       kwid: arenaKwid,
     },
     arenaUrls16,

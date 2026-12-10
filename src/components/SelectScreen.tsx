@@ -388,12 +388,22 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       if (isOnlineHost && onlineSession) {
         const subMode: OnlineSubMode =
           mode === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
-        onlineSession.net.send({
-          type: 'start_match',
-          mode: subMode,
-          p1FighterId,
-          p2FighterId,
-        });
+        if (subMode === 'BONUS_2P') {
+          onlineSession.net.send({
+            type: 'start_match',
+            mode: 'BONUS_2P',
+            p1FighterId,
+            p2FighterId,
+            stageId: 'escritorio',
+          });
+        } else {
+          onlineSession.net.send({
+            type: 'go_stage_select',
+            mode: 'PVP',
+            p1FighterId,
+            p2FighterId,
+          });
+        }
       }
       onConfirm(p1FighterId, p2FighterId);
     }, 640);
@@ -483,7 +493,10 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             return pkt.confirmed;
           });
         }
-      } else if (pkt.type === 'start_match' && isOnlineGuest) {
+      } else if (
+        (pkt.type === 'start_match' || pkt.type === 'go_stage_select') &&
+        isOnlineGuest
+      ) {
         if (launchingRef.current) return;
         launchingRef.current = true;
         onConfirm(pkt.p1FighterId, pkt.p2FighterId);

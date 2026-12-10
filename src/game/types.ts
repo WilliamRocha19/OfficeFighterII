@@ -1,17 +1,32 @@
 export const CANVAS_WIDTH = 1280;
 export const CANVAS_HEIGHT = 720;
 export const GROUND_Y = 655;
+export const TORII_GROUND_Y = 648;
 export const KWID_GROUND_Y = 640;
 export const TARGET_IDLE_HEIGHT = 228;
 export const KWID_TARGET_WIDTH = 385;
 export const STAGE_LEFT = 95;
 export const STAGE_RIGHT = 1185;
 
+export type StageId = 'escritorio' | 'torii_dia' | 'torii_noite';
+export type StageOptionId = StageId | 'random';
+
+export interface StageConfig {
+  id: StageOptionId;
+  name: string;
+  shortName: string;
+  location: string;
+  groundY: number;
+  imageUrl?: string;
+  isRandom?: boolean;
+}
+
 export type ScreenState =
   | 'LOADING'
   | 'TITLE'
   | 'ONLINE_LOBBY'
   | 'SELECT'
+  | 'STAGE_SELECT'
   | 'PLAYING'
   | 'VICTORY';
 
@@ -68,11 +83,19 @@ export interface NetSelectStatePacket {
   secretUnlocked?: boolean;
 }
 
+export interface NetStageSelectStatePacket {
+  type: 'stage_select_state';
+  cursor: number;
+  isRouletting?: boolean;
+  previewStageId?: StageId;
+}
+
 export interface NetStartMatchPacket {
   type: 'start_match';
   mode: OnlineSubMode;
   p1FighterId: FighterId;
   p2FighterId: FighterId;
+  stageId?: StageId;
 }
 
 export interface NetFighterState {
@@ -143,6 +166,13 @@ export interface NetGameStatePacket {
 export type NetPacket =
   | { type: 'room_info'; mode: OnlineSubMode }
   | NetSelectStatePacket
+  | {
+      type: 'go_stage_select';
+      mode: OnlineSubMode;
+      p1FighterId: FighterId;
+      p2FighterId: FighterId;
+    }
+  | NetStageSelectStatePacket
   | NetStartMatchPacket
   | NetP2InputPacket
   | NetGameStatePacket
@@ -219,14 +249,20 @@ export interface GameAssets {
   kwidUrls32: string[];
   arenas: {
     escritorio: HTMLImageElement;
+    torii_dia: HTMLImageElement;
+    torii_noite: HTMLImageElement;
     kwid: HTMLImageElement;
   };
   arenaUrls16: {
     escritorio: string;
+    torii_dia: string;
+    torii_noite: string;
     kwid: string;
   };
   arenaUrls32: {
     escritorio: string;
+    torii_dia: string;
+    torii_noite: string;
     kwid: string;
   };
 }
@@ -318,6 +354,7 @@ export interface MatchHudState {
 
 export interface MatchResult {
   mode: GameMode;
+  stageId?: StageId;
   winnerSlot: 1 | 2 | 'DRAW' | null;
   winnerFighterId: FighterId | null;
   winnerAltPalette: boolean;

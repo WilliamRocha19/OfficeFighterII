@@ -287,8 +287,8 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   return (
     <div className="relative w-full h-full overflow-hidden flex flex-col justify-between p-6 select-none bg-[#050814]">
       <img
-        src={arenaUrls.escritorio}
-        alt="Escritório Mesa Única"
+        src={arenaUrls[result.stageId ?? 'escritorio']}
+        alt="Arena da Batalha"
         referrerPolicy="no-referrer"
         className="absolute inset-0 w-full h-full object-cover pixelated opacity-40"
       />

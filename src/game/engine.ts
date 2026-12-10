@@ -1,7 +1,7 @@
 import { FighterAI } from './ai';
 import { InputManager, PlayerInputState } from './input';
 import { NetworkManager } from './networkManager';
-import { getFighterConfig } from './roster';
+import { getFighterConfig, getStageConfig } from './roster';
 import { sound } from './sound';
 import {
   CANVAS_HEIGHT,
@@ -12,7 +12,6 @@ import {
   GameAssets,
   GameMode,
   GraphicMode,
-  GROUND_Y,
   KWID_GROUND_Y,
   KWID_TARGET_WIDTH,
   MatchHudState,
@@ -25,6 +24,7 @@ import {
   SfxEventName,
   STAGE_LEFT,
   STAGE_RIGHT,
+  StageId,
 } from './types';
 
 const GRAVITY = 2250;
@@ -191,8 +191,10 @@ interface AmbientMote {
   vx: number;
   vy: number;
   size: number;
-  side: 'cold' | 'warm';
+  kind: 'cold' | 'warm' | 'leaf' | 'firefly';
   alpha: number;
+  phase: number;
+  color?: string;
 }
 
 type RoundPhase =
@@ -205,6 +207,7 @@ export interface EngineInitOptions {
   canvas: HTMLCanvasElement;
   assets: GameAssets;
   mode: GameMode;
+  stageId: StageId;
   graphicMode: GraphicMode;
   p1Fighter: FighterId;
   p2Fighter: FighterId | null;
@@ -225,6 +228,7 @@ export class OfficeFighterEngine {
   private graphicMode: GraphicMode;
   private assets: GameAssets;
   private mode: GameMode;
+  private stageId: StageId;
   private input: InputManager;
   private ai = new FighterAI();
 
@@ -304,6 +308,7 @@ export class OfficeFighterEngine {
 
     this.assets = opts.assets;
     this.mode = opts.mode;
+    this.stageId = opts.stageId;
     this.input = opts.input;
     this.onHudUpdate = opts.onHudUpdate;
     this.onMatchFinish = opts.onMatchFinish;
@@ -362,6 +367,45 @@ export class OfficeFighterEngine {
 
   private initAmbientMotes(): void {
     this.ambientMotes = [];
+    if (this.stageId === 'torii_dia') {
+      // Subtle pixel leaves drifting across the Japanese Torii plaza breeze
+      const leafColors = ['#4ade80', '#22c55e', '#86efac', '#84cc16', '#fde047'];
+      for (let i = 0; i < 14; i++) {
+        this.ambientMotes.push({
+          x: Math.random() * CANVAS_WIDTH,
+          y: 70 + Math.random() * 480,
+          vx: 32 + Math.random() * 46,
+          vy: 14 + Math.random() * 24,
+          size: 5 + Math.floor(Math.random() * 3),
+          kind: 'leaf',
+          alpha: 0.55 + Math.random() * 0.28,
+          phase: Math.random() * Math.PI * 2,
+          color: leafColors[i % leafColors.length],
+        });
+      }
+      return;
+    }
+
+    if (this.stageId === 'torii_noite') {
+      // Subtle warm fireflies / night glow dots around the Torii gate and bushes
+      const fireflyColors = ['#fef08a', '#fde047', '#bef264', '#bae6fd'];
+      for (let i = 0; i < 18; i++) {
+        this.ambientMotes.push({
+          x: 70 + Math.random() * (CANVAS_WIDTH - 140),
+          y: 190 + Math.random() * 390,
+          vx: (Math.random() - 0.5) * 20,
+          vy: (Math.random() - 0.5) * 16,
+          size: 4 + (i % 2) * 2,
+          kind: 'firefly',
+          alpha: 0.4 + Math.random() * 0.45,
+          phase: Math.random() * Math.PI * 2,
+          color: fireflyColors[i % fireflyColors.length],
+        });
+      }
+      return;
+    }
+
+    // Default Office Arena: cold AC mist left + warm sun motes right
     for (let i = 0; i < 28; i++) {
       const cold = i < 16;
       this.ambientMotes.push({
@@ -370,14 +414,16 @@ export class OfficeFighterEngine {
         vx: cold ? 22 + Math.random() * 38 : -8 + Math.random() * 16,
         vy: cold ? 14 + Math.random() * 24 : -10 - Math.random() * 14,
         size: cold ? 3 + Math.random() * 4 : 3 + Math.random() * 3,
-        side: cold ? 'cold' : 'warm',
+        kind: cold ? 'cold' : 'warm',
         alpha: 0.25 + Math.random() * 0.4,
+        phase: Math.random() * Math.PI * 2,
       });
     }
   }
 
   private getGroundY(): number {
-    return this.kwid?.active ? KWID_GROUND_Y : GROUND_Y;
+    if (this.kwid?.active) return KWID_GROUND_Y;
+    return getStageConfig(this.stageId).groundY;
   }
 
   private createFighter(
@@ -387,9 +433,10 @@ export class OfficeFighterEngine {
     isAltPalette: boolean
   ): RuntimeFighter {
     const config = getFighterConfig(id);
-    const groundY = this.mode === 'BONUS_1P' || this.mode === 'BONUS_2P'
-      ? KWID_GROUND_Y
-      : GROUND_Y;
+    const groundY =
+      this.mode === 'BONUS_1P' || this.mode === 'BONUS_2P'
+        ? KWID_GROUND_Y
+        : getStageConfig(this.stageId).groundY;
     return {
       slot,
       config,
@@ -490,10 +537,16 @@ export class OfficeFighterEngine {
       this.announcementSub = 'DETONE O KWID DA DIRETORIA!';
     } else if (this.roundNumber >= 3) {
       this.announcement = 'FINAL ROUND';
-      this.announcementSub = 'CONTROLE DO AR-CONDICIONADO';
+      this.announcementSub =
+        this.stageId === 'escritorio'
+          ? 'CONTROLE DO AR-CONDICIONADO'
+          : getStageConfig(this.stageId).name;
     } else {
       this.announcement = `ROUND ${this.roundNumber}`;
-      this.announcementSub = 'A BATALHA DA MESA ÚNICA';
+      this.announcementSub =
+        this.stageId === 'escritorio'
+          ? 'A BATALHA DA MESA ÚNICA'
+          : `${getStageConfig(this.stageId).name} • ${getStageConfig(this.stageId).location}`;
     }
 
     this.playSfx('round');
@@ -2243,6 +2296,7 @@ export class OfficeFighterEngine {
 
     emitResult({
       mode: this.mode,
+      stageId: this.stageId,
       winnerSlot,
       winnerFighterId: winner?.config.id ?? this.p1.config.id,
       winnerAltPalette: winner?.isAltPalette ?? false,
@@ -2356,14 +2410,31 @@ export class OfficeFighterEngine {
   private updateAmbientMotes(dt: number): void {
     if (this.kwid.active) return;
     for (const m of this.ambientMotes) {
-      m.x += m.vx * dt;
-      m.y += m.vy * dt;
-      if (m.side === 'cold') {
+      m.phase += dt * 2.4;
+      if (m.kind === 'leaf') {
+        m.x += m.vx * dt;
+        m.y += (m.vy + Math.sin(m.phase) * 18) * dt;
+        if (m.x > CANVAS_WIDTH + 24 || m.y > this.getGroundY() - 10) {
+          m.x = -20 - Math.random() * 140;
+          m.y = 40 + Math.random() * 340;
+        }
+      } else if (m.kind === 'firefly') {
+        m.x += (m.vx + Math.cos(m.phase * 0.8) * 14) * dt;
+        m.y += (m.vy + Math.sin(m.phase * 1.1) * 12) * dt;
+        if (m.x < 40) m.x = CANVAS_WIDTH - 40;
+        if (m.x > CANVAS_WIDTH - 40) m.x = 40;
+        if (m.y < 140) m.y = 540;
+        if (m.y > 590) m.y = 180;
+      } else if (m.kind === 'cold') {
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
         if (m.x > 600 || m.y > 620) {
           m.x = Math.random() * 240;
           m.y = 140 + Math.random() * 180;
         }
       } else {
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
         if (m.y < 100 || m.x < 700 || m.x > CANVAS_WIDTH) {
           m.x = 880 + Math.random() * 380;
           m.y = 480 + Math.random() * 140;
@@ -2399,17 +2470,50 @@ export class OfficeFighterEngine {
     // 1. Arena Background
     const bg = this.kwid.active
       ? this.assets.arenas.kwid
-      : this.assets.arenas.escritorio;
+      : this.assets.arenas[this.stageId] ?? this.assets.arenas.escritorio;
     ctx.drawImage(bg, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-    // Subtle atmospheric particles in Office arena (cold AC mist left, warm sun motes right)
+    // Subtle stage-specific pixel-art atmospheric particles
     if (!this.kwid.active) {
       for (const m of this.ambientMotes) {
-        ctx.fillStyle =
-          m.side === 'cold'
-            ? `rgba(186, 230, 253, ${m.alpha.toFixed(2)})`
-            : `rgba(254, 240, 138, ${m.alpha.toFixed(2)})`;
-        ctx.fillRect(Math.round(m.x), Math.round(m.y), m.size, m.size);
+        if (m.kind === 'leaf') {
+          const rx = Math.round(m.x);
+          const ry = Math.round(m.y);
+          const s = Math.round(m.size);
+          const tilt = Math.sin(m.phase) >= 0 ? 1 : -1;
+          ctx.save();
+          ctx.globalAlpha = m.alpha;
+          ctx.fillStyle = m.color ?? '#4ade80';
+          ctx.fillRect(rx, ry, s, Math.max(2, Math.round(s * 0.55)));
+          ctx.fillRect(
+            rx + tilt * Math.max(2, Math.round(s * 0.5)),
+            ry + Math.max(2, Math.round(s * 0.4)),
+            Math.max(2, Math.round(s * 0.7)),
+            Math.max(2, Math.round(s * 0.5))
+          );
+          ctx.restore();
+        } else if (m.kind === 'firefly') {
+          const pulse = 0.25 + (Math.sin(m.phase * 1.6) * 0.5 + 0.5) * 0.75;
+          const rx = Math.round(m.x);
+          const ry = Math.round(m.y);
+          const s = Math.round(m.size);
+          ctx.save();
+          // Subtle outer pixel halo
+          ctx.globalAlpha = m.alpha * pulse * 0.35;
+          ctx.fillStyle = m.color ?? '#fde047';
+          ctx.fillRect(rx - 2, ry - 2, s + 4, s + 4);
+          // Crisp bright pixel core
+          ctx.globalAlpha = m.alpha * pulse;
+          ctx.fillStyle = '#fefce8';
+          ctx.fillRect(rx, ry, s, s);
+          ctx.restore();
+        } else {
+          ctx.fillStyle =
+            m.kind === 'cold'
+              ? `rgba(186, 230, 253, ${m.alpha.toFixed(2)})`
+              : `rgba(254, 240, 138, ${m.alpha.toFixed(2)})`;
+          ctx.fillRect(Math.round(m.x), Math.round(m.y), m.size, m.size);
+        }
       }
     }
 

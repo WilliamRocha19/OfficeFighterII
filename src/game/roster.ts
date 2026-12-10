@@ -1,4 +1,11 @@
-import { FighterConfig, FighterId } from './types';
+import {
+  FighterConfig,
+  FighterId,
+  GROUND_Y,
+  StageConfig,
+  StageId,
+  TORII_GROUND_Y,
+} from './types';
 
 export const ASSET_URLS = {
   willSheet: '/assets/aistudio/will_sheet_24f74324.jpg',
@@ -8,8 +15,60 @@ export const ASSET_URLS = {
   vfxSheet: '/assets/aistudio/vfx_sheet_88f12aa8.jpg',
   kwidSheet: '/assets/aistudio/kwid_sheet_64d0cd41.jpg',
   arenaEscritorio: '/assets/aistudio/arena_escritorio_aa0f07fa.jpg',
+  arenaToriiDia: '/assets/aistudio/arena_torii_dia_3f052589.jpg',
+  arenaToriiNoite: '/assets/aistudio/arena_torii_noite_e7f44b12.jpg',
   arenaKwid: '/assets/aistudio/arena_kwid_9cc3f433.jpg',
 } as const;
+
+export const PLAYABLE_STAGE_IDS: StageId[] = [
+  'escritorio',
+  'torii_dia',
+  'torii_noite',
+];
+
+export const STAGES_LIST: StageConfig[] = [
+  {
+    id: 'escritorio',
+    name: 'MESA CONGELADA',
+    shortName: 'MESA CONGELADA',
+    location: 'ESCRITORIO • ZONA ARTICA',
+    groundY: GROUND_Y,
+    imageUrl: ASSET_URLS.arenaEscritorio,
+  },
+  {
+    id: 'torii_dia',
+    name: 'PORTAL JAPONES (DIA)',
+    shortName: 'PORTAL (DIA)',
+    location: 'ITAJAI - SC • DIA',
+    groundY: TORII_GROUND_Y,
+    imageUrl: ASSET_URLS.arenaToriiDia,
+  },
+  {
+    id: 'torii_noite',
+    name: 'PORTAL JAPONES (NOITE)',
+    shortName: 'PORTAL (NOITE)',
+    location: 'ITAJAI - SC • NOITE',
+    groundY: TORII_GROUND_Y,
+    imageUrl: ASSET_URLS.arenaToriiNoite,
+  },
+  {
+    id: 'random',
+    name: 'ALEATORIO',
+    shortName: 'ALEATORIO',
+    location: 'SORTEIO DE ARENA',
+    groundY: GROUND_Y,
+    isRandom: true,
+  },
+];
+
+export function getStageConfig(id: StageId): StageConfig {
+  return STAGES_LIST.find((s) => s.id === id) ?? STAGES_LIST[0];
+}
+
+export function pickRandomStageId(): StageId {
+  const idx = Math.floor(Math.random() * PLAYABLE_STAGE_IDS.length);
+  return PLAYABLE_STAGE_IDS[idx] ?? 'escritorio';
+}
 
 export const FIGHTERS_ROSTER: FighterConfig[] = [
   {

@@ -8,6 +8,7 @@ import {
   PauseOverlay,
 } from './components/Overlays';
 import { SelectScreen } from './components/SelectScreen';
+import { StageSelectScreen } from './components/StageSelectScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { VictoryScreen } from './components/VictoryScreen';
 import { OfficeFighterEngine } from './game/engine';
@@ -27,6 +28,7 @@ import {
   OnlineRole,
   OnlineSubMode,
   ScreenState,
+  StageId,
   VirtualUiInputHandler,
 } from './game/types';
 
@@ -94,6 +96,7 @@ export default function App() {
   const [mode, setMode] = useState<GameMode>('ARCADE_CPU');
   const [p1Fighter, setP1Fighter] = useState<FighterId>('will');
   const [p2Fighter, setP2Fighter] = useState<FighterId | null>('paulo');
+  const [selectedStage, setSelectedStage] = useState<StageId>('escritorio');
   const [matchSessionId, setMatchSessionId] = useState(0);
 
   const [hudState, setHudState] = useState<MatchHudState | null>(null);
@@ -144,6 +147,8 @@ export default function App() {
   p1FighterRef.current = p1Fighter;
   const p2FighterRef = useRef(p2Fighter);
   p2FighterRef.current = p2Fighter;
+  const selectedStageRef = useRef(selectedStage);
+  selectedStageRef.current = selectedStage;
 
   // Cleanly destroy PeerJS on full app unmount
   useEffect(() => {
@@ -162,6 +167,7 @@ export default function App() {
       const curScreen = screenRef.current;
       if (
         curScreen === 'SELECT' ||
+        curScreen === 'STAGE_SELECT' ||
         curScreen === 'PLAYING' ||
         curScreen === 'VICTORY'
       ) {
@@ -179,6 +185,7 @@ export default function App() {
           modeRef.current === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
         const curP1 = p1FighterRef.current;
         const curP2 = p2FighterRef.current ?? 'paulo';
+        const curStage = selectedStageRef.current;
 
         if (pkt.action === 'rematch') {
           net.send({
@@ -186,6 +193,7 @@ export default function App() {
             mode: curMode,
             p1FighterId: curP1,
             p2FighterId: curP2,
+            stageId: curStage,
           });
           setMode(curMode);
           setMatchResult(null);
@@ -198,6 +206,7 @@ export default function App() {
             mode: 'BONUS_2P',
             p1FighterId: curP1,
             p2FighterId: curP2,
+            stageId: 'escritorio',
           });
           setMode('BONUS_2P');
           setMatchResult(null);
@@ -216,10 +225,17 @@ export default function App() {
 
       // Guest receives authoritative screen transitions from Host (Victory Rematch / Bonus / Select)
       if (role === 'guest') {
-        if (pkt.type === 'start_match' && screenRef.current !== 'SELECT') {
+        if (
+          pkt.type === 'start_match' &&
+          screenRef.current !== 'SELECT' &&
+          screenRef.current !== 'STAGE_SELECT'
+        ) {
           setMode(pkt.mode);
           setP1Fighter(pkt.p1FighterId);
           setP2Fighter(pkt.p2FighterId);
+          if (pkt.stageId) {
+            setSelectedStage(pkt.stageId);
+          }
           setMatchResult(null);
           setHudState(null);
           setMatchSessionId((id) => id + 1);
@@ -380,6 +396,7 @@ export default function App() {
       canvas: canvasRef.current,
       assets,
       mode,
+      stageId: selectedStage,
       graphicMode,
       p1Fighter,
       p2Fighter,
@@ -441,6 +458,7 @@ export default function App() {
     p1Fighter,
     p2Fighter,
     screen,
+    selectedStage,
   ]);
 
   const handleSelectMode = useCallback(
@@ -482,11 +500,24 @@ export default function App() {
       setP2Fighter(p2);
       setMatchResult(null);
       setHudState(null);
-      setMatchSessionId((id) => id + 1);
-      setScreen('PLAYING');
+      // Bonus Kwid modes skip Stage Select and go straight to arena_kwid.jpg
+      if (mode === 'BONUS_1P' || mode === 'BONUS_2P') {
+        setMatchSessionId((id) => id + 1);
+        setScreen('PLAYING');
+      } else {
+        setScreen('STAGE_SELECT');
+      }
     },
-    []
+    [mode]
   );
+
+  const handleConfirmStage = useCallback((stageId: StageId) => {
+    setSelectedStage(stageId);
+    setMatchResult(null);
+    setHudState(null);
+    setMatchSessionId((id) => id + 1);
+    setScreen('PLAYING');
+  }, []);
 
   const handleRematch = useCallback(() => {
     if (onlineRole === 'host') {
@@ -496,6 +527,7 @@ export default function App() {
         mode: subMode,
         p1FighterId: p1Fighter,
         p2FighterId: p2Fighter ?? 'paulo',
+        stageId: selectedStage,
       });
       setMatchResult(null);
       setHudState(null);
@@ -511,7 +543,7 @@ export default function App() {
     setHudState(null);
     setMatchSessionId((id) => id + 1);
     setScreen('PLAYING');
-  }, [mode, net, onlineRole, p1Fighter, p2Fighter]);
+  }, [mode, net, onlineRole, p1Fighter, p2Fighter, selectedStage]);
 
   const handlePlayBonusFromVictory = useCallback(() => {
     if (onlineRole === 'host') {
@@ -520,6 +552,7 @@ export default function App() {
         mode: 'BONUS_2P',
         p1FighterId: p1Fighter,
         p2FighterId: p2Fighter ?? 'paulo',
+        stageId: 'escritorio',
       });
       setMode('BONUS_2P');
       setMatchResult(null);
@@ -795,6 +828,31 @@ export default function App() {
                 graphicMode={graphicMode}
                 onConfirm={handleConfirmFighters}
                 onBack={onlineRole ? exitOnlineToTitle : () => setScreen('TITLE')}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                isMuted={isMuted}
+                onToggleMute={toggleMute}
+                touchControlsEnabled={touchControlsEnabled}
+                onToggleTouchControls={toggleTouchControls}
+                virtualInputRef={uiVirtualInputRef}
+                onlineSession={onlineSelectSession}
+              />
+            )}
+
+            {/* STAGE SELECT SCREEN (1P vs CPU, PVP Local & PVP Online) */}
+            {screen === 'STAGE_SELECT' && assets && (
+              <StageSelectScreen
+                mode={mode}
+                p1Fighter={p1Fighter}
+                p2Fighter={p2Fighter}
+                assets={assets}
+                graphicMode={graphicMode}
+                onConfirmStage={handleConfirmStage}
+                onBack={
+                  onlineRole === 'guest'
+                    ? exitOnlineToTitle
+                    : () => setScreen('SELECT')
+                }
                 isFullscreen={isFullscreen}
                 onToggleFullscreen={toggleFullscreen}
                 isMuted={isMuted}
