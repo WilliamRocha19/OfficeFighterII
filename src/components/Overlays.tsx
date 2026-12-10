@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FIGHTERS_ROSTER } from '../game/roster';
 import { sound } from '../game/sound';
+import { VirtualUiInputHandler } from '../game/types';
 
 interface PauseOverlayProps {
   onResume: () => void;
   onRestart: () => void;
   onChangeFighters: () => void;
   onMainMenu: () => void;
+  virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
 export const PauseOverlay: React.FC<PauseOverlayProps> = ({
@@ -14,15 +16,52 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
   onRestart,
   onChangeFighters,
   onMainMenu,
+  virtualInputRef,
 }) => {
   const options = [
-    { label: 'Continuar', action: onResume },
-    { label: 'Reiniciar', action: onRestart },
-    { label: 'Trocar Lutadores', action: onChangeFighters },
-    { label: 'Menu Principal', action: onMainMenu },
+    { label: 'CONTINUAR', action: onResume },
+    { label: 'REINICIAR', action: onRestart },
+    { label: 'TROCAR LUTADORES', action: onChangeFighters },
+    { label: 'MENU PRINCIPAL', action: onMainMenu },
   ];
 
   const [cursor, setCursor] = useState(0);
+  const virtualPrevRef = useRef<Record<string, boolean>>({});
+
+  // DuckStation virtual controller support in portrait mode
+  useEffect(() => {
+    if (!virtualInputRef) return;
+
+    virtualInputRef.current = (action, pressed) => {
+      const prev = Boolean(virtualPrevRef.current[action]);
+      virtualPrevRef.current[action] = pressed;
+      if (!pressed || prev) return;
+
+      sound.unlock();
+      if (action === 'up') {
+        sound.menuMove();
+        setCursor((c) => (c - 1 + options.length) % options.length);
+      } else if (action === 'down') {
+        sound.menuMove();
+        setCursor((c) => (c + 1) % options.length);
+      } else if (action === 'select') {
+        sound.menuBack();
+        onResume();
+      } else if (
+        action === 'punch' ||
+        action === 'kick' ||
+        action === 'special' ||
+        action === 'start'
+      ) {
+        sound.menuSelect();
+        options[cursor].action();
+      }
+    };
+
+    return () => {
+      virtualInputRef.current = null;
+    };
+  });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -54,16 +93,16 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
   });
 
   return (
-    <div className="absolute inset-0 z-40 bg-slate-950/85 flex items-center justify-center p-4">
-      <div className="w-full max-w-[380px] bg-[#0b1224] border-4 border-amber-400 shadow-[0_10px_0_#000] p-6 flex flex-col items-center">
-        <h2 className="font-arcade text-xl text-amber-300 arcade-text-shadow mb-1">
+    <div className="absolute inset-0 z-40 bg-black/82 flex items-center justify-center p-4 select-none">
+      <div className="pixel-arcade-panel w-[440px] p-6 flex flex-col items-center">
+        <h2 className="font-arcade text-2xl text-amber-300 arcade-text-shadow mb-2 tracking-wider">
           PAUSA
         </h2>
-        <p className="font-ui text-xs text-slate-300 mb-5">
-          W/S ou ↑/↓ Navegar · ENTER Confirmar · ESC Voltar
+        <p className="font-arcade text-[8px] text-slate-300 arcade-text-shadow-sm mb-5 text-center leading-relaxed">
+          W/S OU SETAS · ENTER CONFIRMAR · ESC VOLTAR
         </p>
 
-        <div className="w-full flex flex-col gap-2.5">
+        <div className="w-full flex flex-col gap-3">
           {options.map((opt, idx) => {
             const active = cursor === idx;
             return (
@@ -78,14 +117,18 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
                   sound.menuSelect();
                   opt.action();
                 }}
-                className={`w-full px-4 py-2.5 border-2 font-arcade text-xs text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
+                className={`pixel-arcade-btn w-full px-4 py-3 font-arcade text-[12px] text-left flex items-center gap-3 cursor-pointer ${
                   active
-                    ? 'bg-amber-400 border-yellow-100 text-slate-950'
-                    : 'bg-slate-900 border-slate-600 text-white hover:border-amber-400'
+                    ? 'pixel-btn-active border-white text-black'
+                    : 'bg-[#10172b] border-slate-500 text-white hover:border-amber-400'
                 }`}
               >
-                <span>{active ? '▶' : ' '}</span>
-                <span>{opt.label}</span>
+                <span className={active ? 'text-black animate-arcade-blink' : 'opacity-0'}>
+                  ▶
+                </span>
+                <span className={active ? 'text-black' : 'arcade-text-shadow-sm'}>
+                  {opt.label}
+                </span>
               </button>
             );
           })}
@@ -98,12 +141,42 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
 interface CommandListOverlayProps {
   onClose: () => void;
   closeOnShift?: boolean;
+  virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
 export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
   onClose,
   closeOnShift = false,
+  virtualInputRef,
 }) => {
+  const virtualPrevRef = useRef<Record<string, boolean>>({});
+
+  // DuckStation virtual controller support in portrait mode
+  useEffect(() => {
+    if (!virtualInputRef) return;
+
+    virtualInputRef.current = (action, pressed) => {
+      const prev = Boolean(virtualPrevRef.current[action]);
+      virtualPrevRef.current[action] = pressed;
+      if (!pressed || prev) return;
+
+      if (
+        action === 'select' ||
+        action === 'start' ||
+        action === 'kick' ||
+        action === 'punch'
+      ) {
+        sound.unlock();
+        sound.menuBack();
+        onClose();
+      }
+    };
+
+    return () => {
+      virtualInputRef.current = null;
+    };
+  }, [onClose, virtualInputRef]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -120,15 +193,15 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
   }, [closeOnShift, onClose]);
 
   return (
-    <div className="absolute inset-0 z-50 bg-slate-950/92 flex items-center justify-center p-6">
-      <div className="w-[1040px] max-h-[660px] overflow-y-auto bg-[#0b1224] border-4 border-cyan-400 shadow-[0_10px_0_#000] p-6">
-        <div className="flex items-center justify-between border-b-2 border-slate-700 pb-3 mb-4">
+    <div className="absolute inset-0 z-50 bg-black/88 flex items-center justify-center p-5 select-none">
+      <div className="pixel-arcade-panel !border-cyan-400 w-[1120px] max-h-[670px] overflow-y-auto p-5">
+        <div className="flex items-center justify-between border-b-4 border-slate-700 pb-3.5 mb-4 gap-4">
           <div>
-            <h2 className="font-arcade text-base text-cyan-300 arcade-text-shadow-sm">
+            <h2 className="font-arcade text-[15px] text-cyan-300 arcade-text-shadow-sm">
               LISTA DE COMANDOS E ESPECIAIS
             </h2>
-            <p className="font-ui text-sm text-slate-300 mt-1">
-              A barra Especial / Cafeína enche ao atacar, defender ou sofrer golpes.
+            <p className="font-arcade text-[8px] text-slate-300 mt-2 arcade-text-shadow-sm">
+              A BARRA ESPECIAL ENCHE AO ATACAR, DEFENDER OU SOFRER GOLPES.
             </p>
           </div>
           <button
@@ -137,99 +210,107 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
               sound.menuBack();
               onClose();
             }}
-            className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-arcade text-xs cursor-pointer whitespace-nowrap shrink-0"
+            className="pixel-arcade-btn pixel-btn-active border-white text-black px-4 h-[42px] font-arcade text-[10px] cursor-pointer whitespace-nowrap shrink-0"
           >
-            FECHAR (SHIFT / ESC)
+            FECHAR (ESC)
           </button>
         </div>
 
-        {/* Keyboard Controls Grid */}
+        {/* Keyboard Controls Grid — 100% Pixel Bitmap Font */}
         <div className="grid grid-cols-2 gap-4 mb-4">
-          <div className="bg-slate-900/90 border-2 border-sky-500/70 p-3.5">
-            <div className="font-arcade text-xs text-sky-400 mb-2">
+          <div className="bg-[#0d1428] border-[3px] border-sky-400 p-3.5 shadow-[4px_4px_0_#000]">
+            <div className="font-arcade text-[11px] text-sky-300 mb-3 arcade-text-shadow-sm">
               CONTROLES — JOGADOR 1 (1P)
             </div>
-            <div className="grid grid-cols-2 gap-y-1 text-sm font-ui text-slate-200">
-              <span>Movimento:</span>
-              <span className="font-bold text-white">W (Pular) / A / S / D</span>
-              <span>Soco Rápido:</span>
-              <span className="font-bold text-white">G</span>
-              <span>Chute Médio:</span>
-              <span className="font-bold text-white">H</span>
-              <span>Ataque Pesado:</span>
-              <span className="font-bold text-white">Y</span>
-              <span>Especial 1 (50%):</span>
-              <span className="font-bold text-cyan-300">J</span>
-              <span>Super Especial 2 (100%):</span>
-              <span className="font-bold text-amber-300">S + J  ou  Y + J</span>
-              <span>Defesa (-75% dano):</span>
-              <span className="font-bold text-white">Segurar para trás</span>
+            <div className="grid grid-cols-[1fr_auto] gap-y-2 gap-x-3 font-arcade text-[8px] leading-relaxed">
+              <span className="text-slate-300">MOVIMENTO</span>
+              <span className="text-white text-right">W (PULO) / A / S / D</span>
+              <span className="text-slate-300">SOCO RAPIDO</span>
+              <span className="text-white text-right">G</span>
+              <span className="text-slate-300">CHUTE MEDIO</span>
+              <span className="text-white text-right">H</span>
+              <span className="text-slate-300">ATAQUE PESADO</span>
+              <span className="text-white text-right">Y</span>
+              <span className="text-slate-300">ESPECIAL 1 (50%)</span>
+              <span className="text-cyan-300 text-right">J</span>
+              <span className="text-slate-300">SUPER ESP 2 (100%)</span>
+              <span className="text-amber-300 text-right">S+J OU Y+J</span>
+              <span className="text-slate-300">DEFESA (-75%)</span>
+              <span className="text-white text-right">SEGURAR P/ TRAS</span>
             </div>
           </div>
 
-          <div className="bg-slate-900/90 border-2 border-red-500/70 p-3.5">
-            <div className="font-arcade text-xs text-red-400 mb-2">
+          <div className="bg-[#180d14] border-[3px] border-red-500 p-3.5 shadow-[4px_4px_0_#000]">
+            <div className="font-arcade text-[11px] text-red-400 mb-3 arcade-text-shadow-sm">
               CONTROLES — JOGADOR 2 (2P)
             </div>
-            <div className="grid grid-cols-2 gap-y-1 text-sm font-ui text-slate-200">
-              <span>Movimento:</span>
-              <span className="font-bold text-white">↑ (Pular) / ← / ↓ / →</span>
-              <span>Soco Rápido:</span>
-              <span className="font-bold text-white">Numpad 1</span>
-              <span>Chute Médio:</span>
-              <span className="font-bold text-white">Numpad 2</span>
-              <span>Ataque Pesado:</span>
-              <span className="font-bold text-white">Numpad 5</span>
-              <span>Especial 1 (50%):</span>
-              <span className="font-bold text-cyan-300">Numpad 3</span>
-              <span>Super Especial 2 (100%):</span>
-              <span className="font-bold text-amber-300">↓ + Num 3  ou  Num 5 + 3</span>
-              <span>Defesa (-75% dano):</span>
-              <span className="font-bold text-white">Segurar para trás</span>
+            <div className="grid grid-cols-[1fr_auto] gap-y-2 gap-x-3 font-arcade text-[8px] leading-relaxed">
+              <span className="text-slate-300">MOVIMENTO</span>
+              <span className="text-white text-right">SETAS (↑ PULO)</span>
+              <span className="text-slate-300">SOCO RAPIDO</span>
+              <span className="text-white text-right">NUMPAD 1</span>
+              <span className="text-slate-300">CHUTE MEDIO</span>
+              <span className="text-white text-right">NUMPAD 2</span>
+              <span className="text-slate-300">ATAQUE PESADO</span>
+              <span className="text-white text-right">NUMPAD 5</span>
+              <span className="text-slate-300">ESPECIAL 1 (50%)</span>
+              <span className="text-cyan-300 text-right">NUMPAD 3</span>
+              <span className="text-slate-300">SUPER ESP 2 (100%)</span>
+              <span className="text-amber-300 text-right">↓+NUM3 OU NUM5+3</span>
+              <span className="text-slate-300">DEFESA (-75%)</span>
+              <span className="text-white text-right">SEGURAR P/ TRAS</span>
             </div>
           </div>
         </div>
 
-        {/* Fighters Specials */}
+        {/* Fighters Specials — 100% Pixel Bitmap Font */}
         <div className="grid grid-cols-2 gap-4">
           {FIGHTERS_ROSTER.map((f) => (
             <div
               key={f.id}
-              className="bg-slate-900/90 border-2 border-slate-600 p-3"
+              className="bg-[#0d1428] border-[3px] border-slate-500 p-3.5 shadow-[4px_4px_0_#000]"
             >
-              <div className="flex items-center justify-between border-b border-slate-700 pb-1.5 mb-2">
-                <span className="font-arcade text-xs text-white">{f.name}</span>
-                <span className="font-ui text-xs text-amber-300 font-bold">
-                  {f.archetype}
+              <div className="flex items-center justify-between border-b-2 border-slate-700 pb-2 mb-2.5">
+                <span className="font-arcade text-[11px] text-white arcade-text-shadow-sm">
+                  {f.name}
+                </span>
+                <span className="font-arcade text-[8px] text-amber-300">
+                  {f.archetype.toUpperCase()}
                 </span>
               </div>
 
-              <div className="space-y-2.5 text-xs font-ui">
+              <div className="space-y-3 font-arcade">
                 <div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-arcade text-[10px] text-cyan-300">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[9px] text-cyan-300">
                       {f.special1.name}
                     </span>
-                    <span className="text-cyan-200 font-bold">50% BARRA</span>
+                    <span className="text-[8px] text-cyan-200 shrink-0">
+                      50% BARRA
+                    </span>
                   </div>
-                  <div className="text-slate-300 mt-0.5">{f.special1.summary}</div>
-                  <div className="text-slate-400 mt-0.5">
-                    1P: <strong className="text-white">{f.special1.commandP1}</strong> · 2P:{' '}
-                    <strong className="text-white">{f.special1.commandP2}</strong>
+                  <div className="text-[7px] text-slate-300 mt-1.5 leading-relaxed">
+                    {f.special1.summary.toUpperCase()}
+                  </div>
+                  <div className="text-[7px] text-amber-200 mt-1">
+                    1P: {f.special1.commandP1} · 2P: {f.special1.commandP2}
                   </div>
                 </div>
 
-                <div className="border-t border-slate-800 pt-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-arcade text-[10px] text-amber-300">
+                <div className="border-t-2 border-slate-700 pt-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[9px] text-amber-300">
                       {f.special2.name}
                     </span>
-                    <span className="text-amber-300 font-bold">100% SUPER</span>
+                    <span className="text-[8px] text-yellow-200 shrink-0">
+                      100% SUPER
+                    </span>
                   </div>
-                  <div className="text-slate-300 mt-0.5">{f.special2.summary}</div>
-                  <div className="text-slate-400 mt-0.5">
-                    1P: <strong className="text-white">{f.special2.commandP1}</strong> · 2P:{' '}
-                    <strong className="text-white">{f.special2.commandP2}</strong>
+                  <div className="text-[7px] text-slate-300 mt-1.5 leading-relaxed">
+                    {f.special2.summary.toUpperCase()}
+                  </div>
+                  <div className="text-[7px] text-amber-200 mt-1">
+                    1P: {f.special2.commandP1} · 2P: {f.special2.commandP2}
                   </div>
                 </div>
               </div>

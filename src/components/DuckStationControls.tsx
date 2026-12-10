@@ -265,12 +265,14 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
 
   const isPortrait = layout === 'portrait';
   const padSizeClass = isPortrait
-    ? 'w-[146px] h-[146px]'
+    ? 'w-[min(176px,43vw)] h-[min(176px,43vw)]'
     : 'w-[126px] h-[126px]';
   const diamondSizeClass = isPortrait
-    ? 'w-[152px] h-[152px]'
+    ? 'w-[min(182px,44vw)] h-[min(182px,44vw)]'
     : 'w-[132px] h-[132px]';
-  const faceBtnSizeClass = isPortrait ? 'w-[52px] h-[52px]' : 'w-[46px] h-[46px]';
+  const faceBtnSizeClass = isPortrait
+    ? 'w-[62px] h-[62px]'
+    : 'w-[46px] h-[46px]';
 
   const baseTouchGuardStyle: React.CSSProperties = {
     touchAction: 'none',
@@ -368,16 +370,18 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     >
       {analogMode ? (
         /* DuckStation Virtual Analog Stick */
-        <div className="relative w-full h-full rounded-full border-[1.5px] border-white/75 bg-black/35 flex items-center justify-center">
-          <div className="w-3 h-3 rounded-full border border-white/30" />
+        <div className="relative w-full h-full rounded-full border-[2px] border-white/80 bg-black/45 flex items-center justify-center">
+          <div className="w-3.5 h-3.5 rounded-full border border-white/35" />
           <div
-            className="absolute w-[56px] h-[56px] rounded-full border-[1.5px] border-white/85 bg-zinc-800/85 shadow-[inset_0_0_12px_rgba(255,255,255,0.18)]"
+            className={`absolute rounded-full border-[2px] border-white/90 bg-zinc-800/90 shadow-[inset_0_0_12px_rgba(255,255,255,0.2)] ${
+              isPortrait ? 'w-[68px] h-[68px]' : 'w-[54px] h-[54px]'
+            }`}
             style={{
               transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`,
               backgroundColor:
                 dirs.up || dirs.down || dirs.left || dirs.right
-                  ? 'rgba(113,113,122,0.92)'
-                  : 'rgba(39,39,42,0.85)',
+                  ? 'rgba(113,113,122,0.94)'
+                  : 'rgba(39,39,42,0.88)',
             }}
           />
         </div>
@@ -448,7 +452,9 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     <div
       onContextMenu={(e) => e.preventDefault()}
       style={baseTouchGuardStyle}
-      className={`pointer-events-auto flex items-center justify-center gap-3.5 transition-opacity duration-100 ${
+      className={`pointer-events-auto flex items-center justify-center ${
+        isPortrait ? 'gap-5' : 'gap-3.5'
+      } transition-opacity duration-100 ${
         !isPortrait
           ? centerPressed
             ? 'opacity-95'
@@ -469,21 +475,27 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         onPointerUp={() => setCenterPressed(null)}
         onPointerCancel={() => setCenterPressed(null)}
         onPointerLeave={() => setCenterPressed(null)}
-        className="flex flex-col items-center gap-1 cursor-pointer p-1.5"
+        className="flex flex-col items-center gap-1.5 cursor-pointer px-2 py-2"
       >
         <span
-          className="w-[34px] h-[16px] border-[1.5px] transition-colors"
+          className={`${
+            isPortrait ? 'w-[44px] h-[20px]' : 'w-[34px] h-[16px]'
+          } border-[2px] transition-colors`}
           style={{
             borderColor:
-              centerPressed === 'select' ? '#fff' : 'rgba(255,255,255,0.75)',
+              centerPressed === 'select' ? '#fff' : 'rgba(255,255,255,0.8)',
             backgroundColor:
               centerPressed === 'select'
                 ? 'rgba(255,255,255,0.35)'
-                : 'rgba(0,0,0,0.45)',
+                : 'rgba(0,0,0,0.5)',
           }}
         />
-        <span className="font-ui text-[9px] tracking-wider text-white/75 font-bold">
-          ESPECIAIS
+        <span
+          className={`font-arcade ${
+            isPortrait ? 'text-[8px]' : 'text-[7px]'
+          } tracking-wider text-white/85`}
+        >
+          SELECT
         </span>
       </button>
 
@@ -507,33 +519,41 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         onPointerUp={() => setCenterPressed(null)}
         onPointerCancel={() => setCenterPressed(null)}
         onPointerLeave={() => setCenterPressed(null)}
-        className="flex flex-col items-center gap-1 cursor-pointer p-1.5"
+        className="flex flex-col items-center gap-1.5 cursor-pointer px-2 py-2"
       >
         <span
-          className="w-[24px] h-[24px] rounded-full border-[1.5px] flex items-center justify-center transition-colors"
+          className={`${
+            isPortrait ? 'w-[30px] h-[30px]' : 'w-[24px] h-[24px]'
+          } rounded-full border-[2px] flex items-center justify-center transition-colors`}
           style={{
-            borderColor: analogMode ? '#38bdf8' : 'rgba(255,255,255,0.75)',
+            borderColor: analogMode ? '#38bdf8' : 'rgba(255,255,255,0.8)',
             backgroundColor:
               centerPressed === 'analog'
                 ? 'rgba(255,255,255,0.35)'
                 : analogMode
-                  ? 'rgba(56,189,248,0.22)'
-                  : 'rgba(0,0,0,0.45)',
+                  ? 'rgba(56,189,248,0.25)'
+                  : 'rgba(0,0,0,0.5)',
           }}
         >
           <span
-            className="w-[6px] h-[6px] rounded-full"
+            className={`${
+              isPortrait ? 'w-[8px] h-[8px]' : 'w-[6px] h-[6px]'
+            } rounded-full`}
             style={{
-              backgroundColor: analogMode ? '#38bdf8' : 'rgba(255,255,255,0.85)',
+              backgroundColor: analogMode ? '#38bdf8' : 'rgba(255,255,255,0.9)',
             }}
           />
         </span>
-        <span className="font-ui text-[9px] tracking-wider text-white/75 font-bold">
+        <span
+          className={`font-arcade ${
+            isPortrait ? 'text-[8px]' : 'text-[7px]'
+          } tracking-wider text-white/85`}
+        >
           {analogMode ? 'ANALOG' : 'D-PAD'}
         </span>
       </button>
 
-      {/* START / PAUSE (Right-pointing triangle) -> Pause (Enter) */}
+      {/* START / PAUSE (Right-pointing triangle) -> Pause / Confirm (Enter) */}
       <button
         type="button"
         aria-label="Pause"
@@ -546,24 +566,32 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
         onPointerUp={() => setCenterPressed(null)}
         onPointerCancel={() => setCenterPressed(null)}
         onPointerLeave={() => setCenterPressed(null)}
-        className="flex flex-col items-center gap-1 cursor-pointer p-1.5"
+        className="flex flex-col items-center gap-1.5 cursor-pointer px-2 py-2"
       >
-        <svg viewBox="0 0 34 18" className="w-[34px] h-[16px]" aria-hidden="true">
+        <svg
+          viewBox="0 0 34 18"
+          className={isPortrait ? 'w-[44px] h-[20px]' : 'w-[34px] h-[16px]'}
+          aria-hidden="true"
+        >
           <polygon
             points="3,2 31,9 3,16"
             fill={
               centerPressed === 'pause'
                 ? 'rgba(255,255,255,0.35)'
-                : 'rgba(0,0,0,0.45)'
+                : 'rgba(0,0,0,0.5)'
             }
             stroke={
-              centerPressed === 'pause' ? '#fff' : 'rgba(255,255,255,0.75)'
+              centerPressed === 'pause' ? '#fff' : 'rgba(255,255,255,0.8)'
             }
-            strokeWidth="1.7"
+            strokeWidth="2"
             strokeLinejoin="miter"
           />
         </svg>
-        <span className="font-ui text-[9px] tracking-wider text-white/75 font-bold">
+        <span
+          className={`font-arcade ${
+            isPortrait ? 'text-[8px]' : 'text-[7px]'
+          } tracking-wider text-white/85`}
+        >
           PAUSE
         </span>
       </button>
@@ -589,17 +617,21 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
             onContextMenu={(e) => e.preventDefault()}
             style={{
               ...baseTouchGuardStyle,
-              borderColor: pressed ? '#ffffff' : 'rgba(255,255,255,0.75)',
+              borderColor: pressed ? '#ffffff' : 'rgba(255,255,255,0.8)',
               backgroundColor: pressed
-                ? 'rgba(255,255,255,0.34)'
-                : 'rgba(0,0,0,0.45)',
+                ? 'rgba(255,255,255,0.36)'
+                : 'rgba(0,0,0,0.5)',
             }}
-            className={`absolute ${btn.positionClass} ${faceBtnSizeClass} rounded-full border-[1.5px] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-opacity duration-75 ${
+            className={`absolute ${btn.positionClass} ${faceBtnSizeClass} rounded-full border-[2px] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-opacity duration-75 ${
               !isPortrait ? (pressed ? 'opacity-95' : 'opacity-55') : 'opacity-100'
             }`}
           >
             {renderFaceSymbol(btn.symbol)}
-            <span className="font-ui text-[8px] leading-none tracking-wider text-white/85 font-bold">
+            <span
+              className={`font-arcade ${
+                isPortrait ? 'text-[7px]' : 'text-[6px]'
+              } leading-none tracking-tight text-white/90`}
+            >
               {btn.label}
             </span>
           </button>
@@ -609,21 +641,21 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
   );
 
   if (isPortrait) {
-    // Portrait Mode: Solid black lower half housing spacious DuckStation controller below 16:9 canvas
+    // Portrait Mode: Solid black lower deck housing large spacious DuckStation controller below 16:9 canvas
     return (
       <div
         onContextMenu={(e) => e.preventDefault()}
         style={{
           ...baseTouchGuardStyle,
-          paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
+          paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
         }}
-        className="w-full flex-1 bg-black flex flex-col items-center justify-between px-4 pt-3 overflow-hidden"
+        className="w-full flex-1 bg-black flex flex-col items-center justify-between px-3.5 pt-4 overflow-hidden"
       >
-        <div className="w-full max-w-[460px] flex-1 flex items-center justify-between gap-2">
+        <div className="w-full max-w-[480px] flex-1 flex items-center justify-between gap-2">
           {leftSection}
           {rightSection}
         </div>
-        <div className="pt-1 pb-1">{centerSection}</div>
+        <div className="pt-2 pb-1">{centerSection}</div>
       </div>
     );
   }

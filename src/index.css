@@ -12,7 +12,7 @@
     padding: 0;
     background-color: #05070d;
     color: #f8fafc;
-    font-family: 'Chakra Petch', sans-serif;
+    font-family: 'Press Start 2P', monospace;
     overflow: hidden;
     overscroll-behavior: none;
     touch-action: manipulation;
@@ -21,10 +21,6 @@
 
 .font-arcade {
   font-family: 'Press Start 2P', monospace;
-}
-
-.font-ui {
-  font-family: 'Chakra Petch', sans-serif;
 }
 
 .pixelated {
@@ -184,21 +180,132 @@
 .crt-scanlines-16bit {
   background-image: repeating-linear-gradient(
     0deg,
-    rgba(0, 0, 0, 0.28) 0px,
-    rgba(0, 0, 0, 0.28) 2px,
-    transparent 2px,
-    transparent 4px
+    rgba(0, 0, 0, 0.14) 0px,
+    rgba(0, 0, 0, 0.14) 1px,
+    transparent 1px,
+    transparent 3px
   );
 }
 
 .crt-scanlines-32bit {
   background-image: repeating-linear-gradient(
     0deg,
-    rgba(0, 0, 0, 0.11) 0px,
-    rgba(0, 0, 0, 0.11) 1px,
+    rgba(0, 0, 0, 0.06) 0px,
+    rgba(0, 0, 0, 0.06) 1px,
     transparent 1px,
     transparent 3px
   );
+}
+
+/* 32-BIT Stepped Pixel Color Bands (Zero Smooth CSS Gradients) */
+.pixel-bar-hp {
+  background-image: linear-gradient(
+    180deg,
+    #fef08a 0%,
+    #fef08a 26%,
+    #facc15 26%,
+    #facc15 72%,
+    #ea580c 72%,
+    #ea580c 100%
+  );
+}
+
+.pixel-bar-hp-low {
+  background-image: linear-gradient(
+    180deg,
+    #fca5a5 0%,
+    #fca5a5 26%,
+    #ef4444 26%,
+    #ef4444 72%,
+    #991b1b 72%,
+    #991b1b 100%
+  );
+}
+
+.pixel-bar-kwid {
+  background-image: linear-gradient(
+    180deg,
+    #d9f99d 0%,
+    #d9f99d 26%,
+    #facc15 26%,
+    #facc15 72%,
+    #ea580c 72%,
+    #ea580c 100%
+  );
+}
+
+.pixel-bar-sp-charge {
+  background-image: linear-gradient(
+    180deg,
+    #7dd3fc 0%,
+    #7dd3fc 28%,
+    #0284c7 28%,
+    #0284c7 72%,
+    #1e3a8a 72%,
+    #1e3a8a 100%
+  );
+}
+
+.pixel-bar-sp1 {
+  background-image: linear-gradient(
+    180deg,
+    #cffafe 0%,
+    #cffafe 28%,
+    #22d3ee 28%,
+    #22d3ee 72%,
+    #0369a1 72%,
+    #0369a1 100%
+  );
+}
+
+.pixel-bar-super {
+  background-image: linear-gradient(
+    180deg,
+    #fef9c3 0%,
+    #fef9c3 28%,
+    #facc15 28%,
+    #facc15 72%,
+    #ea580c 72%,
+    #ea580c 100%
+  );
+}
+
+.pixel-btn-active {
+  background-image: linear-gradient(
+    180deg,
+    #fef08a 0%,
+    #fef08a 20%,
+    #f59e0b 20%,
+    #f59e0b 70%,
+    #c2410c 70%,
+    #c2410c 100%
+  );
+}
+
+.pixel-arcade-panel {
+  background-color: #090d1c;
+  border: 4px solid #facc15;
+  box-shadow:
+    inset 3px 3px 0 rgba(255, 255, 255, 0.18),
+    inset -3px -3px 0 rgba(0, 0, 0, 0.72),
+    6px 6px 0 #000000;
+}
+
+.pixel-arcade-btn {
+  border-width: 3px;
+  border-style: solid;
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.25),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.55),
+    4px 4px 0 #000000;
+}
+
+.pixel-bevel-bar {
+  border: 3px solid #ffffff;
+  box-shadow:
+    inset 2px 2px 0 rgba(0, 0, 0, 0.7),
+    inset -2px -2px 0 rgba(255, 255, 255, 0.2),
+    4px 4px 0 #000000;
 }
 
 @media (prefers-reduced-motion: reduce) {

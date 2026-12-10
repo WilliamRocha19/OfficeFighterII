@@ -1,7 +1,12 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getFighterConfig } from '../game/roster';
 import { sound } from '../game/sound';
-import { GameAssets, GraphicMode, MatchResult } from '../game/types';
+import {
+  GameAssets,
+  GraphicMode,
+  MatchResult,
+  VirtualUiInputHandler,
+} from '../game/types';
 
 interface VictoryScreenProps {
   result: MatchResult;
@@ -11,6 +16,7 @@ interface VictoryScreenProps {
   onPlayBonus: () => void;
   onChangeFighters: () => void;
   onMainMenu: () => void;
+  virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
 export const VictoryScreen: React.FC<VictoryScreenProps> = ({
@@ -21,11 +27,80 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   onPlayBonus,
   onChangeFighters,
   onMainMenu,
+  virtualInputRef,
 }) => {
   const isBonus = result.mode === 'BONUS_1P' || result.mode === 'BONUS_2P';
   const is16Bit = graphicMode === '16bit';
   const arenaUrls = is16Bit ? assets.arenaUrls16 : assets.arenaUrls32;
   const kwidPreviews = is16Bit ? assets.kwidUrls16 : assets.kwidUrls32;
+
+  const actions = isBonus
+    ? [
+        { label: 'JOGAR NOVAMENTE', onClick: onRematch, primary: true },
+        { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
+        { label: 'MENU PRINCIPAL', onClick: onMainMenu, primary: false },
+      ]
+    : [
+        { label: 'REVANCHE', onClick: onRematch, primary: true },
+        { label: 'FASE BONUS (KWID)', onClick: onPlayBonus, primary: false },
+        { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
+        { label: 'MENU PRINCIPAL', onClick: onMainMenu, primary: false },
+      ];
+
+  const [cursor, setCursor] = useState(0);
+  const virtualPrevRef = useRef<Record<string, boolean>>({});
+
+  // DuckStation virtual controller support in portrait mode
+  useEffect(() => {
+    if (!virtualInputRef) return;
+
+    virtualInputRef.current = (action, pressed) => {
+      const prev = Boolean(virtualPrevRef.current[action]);
+      virtualPrevRef.current[action] = pressed;
+      if (!pressed || prev) return;
+
+      sound.unlock();
+      if (action === 'left' || action === 'up') {
+        sound.menuMove();
+        setCursor((c) => (c - 1 + actions.length) % actions.length);
+      } else if (action === 'right' || action === 'down') {
+        sound.menuMove();
+        setCursor((c) => (c + 1) % actions.length);
+      } else if (
+        action === 'punch' ||
+        action === 'kick' ||
+        action === 'special' ||
+        action === 'start'
+      ) {
+        sound.menuSelect();
+        actions[cursor].onClick();
+      }
+    };
+
+    return () => {
+      virtualInputRef.current = null;
+    };
+  });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+        e.preventDefault();
+        sound.menuMove();
+        setCursor((c) => (c - 1 + actions.length) % actions.length);
+      } else if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'ArrowDown' || e.code === 'KeyS') {
+        e.preventDefault();
+        sound.menuMove();
+        setCursor((c) => (c + 1) % actions.length);
+      } else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyG') {
+        e.preventDefault();
+        sound.menuSelect();
+        actions[cursor].onClick();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   if (isBonus) {
     const kwidImg = kwidPreviews[result.kwidFinalStage] ?? kwidPreviews[0];
@@ -42,65 +117,70 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
             : 'text-slate-300 border-slate-400';
 
     return (
-      <div className="relative w-full h-full overflow-hidden flex flex-col justify-between p-6">
+      <div className="relative w-full h-full overflow-hidden flex flex-col justify-between p-6 select-none bg-[#050814]">
         <img
           src={arenaUrls.kwid}
           alt="Estacionamento Diretoria"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover pixelated opacity-45"
+          className="absolute inset-0 w-full h-full object-cover pixelated opacity-40"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/90 via-slate-950/80 to-slate-950/95" />
+        <div className="absolute inset-0 bg-[#050814]/82" />
+        <div
+          className={`pointer-events-none absolute inset-0 z-20 ${
+            is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
+          }`}
+        />
 
         {/* Header */}
         <div className="relative z-10 text-center">
-          <div className="font-arcade text-xs text-amber-300 tracking-wider">
-            RESULTADO DA FASE BÔNUS
+          <div className="font-arcade text-xs text-amber-300 tracking-wider arcade-text-shadow-sm">
+            RESULTADO DA FASE BONUS
           </div>
           {result.kwidDestroyed ? (
-            <h1 className="font-arcade text-xl sm:text-3xl text-yellow-300 arcade-text-shadow mt-2 leading-snug">
+            <h1 className="font-arcade text-2xl text-yellow-300 arcade-text-shadow mt-2 leading-snug">
               CARRO DA DIRETORIA DETONADO! OH MY CAR!
             </h1>
           ) : (
-            <h1 className="font-arcade text-xl sm:text-2xl text-red-400 arcade-text-shadow mt-2">
-              TEMPO ESGOTADO! O KWID SOBREVIVEU ({result.kwidRemainingHpPct}% HP)
+            <h1 className="font-arcade text-xl text-red-400 arcade-text-shadow mt-2">
+              TEMPO ESGOTADO! KWID SOBREVIVEU ({result.kwidRemainingHpPct}% HP)
             </h1>
           )}
         </div>
 
-        {/* Center Display: Final Kwid State + Scoreboard + Grade */}
+        {/* Center Display */}
         <div className="relative z-10 flex-1 grid grid-cols-12 gap-5 items-center max-w-[980px] w-full mx-auto my-3">
-          <div className="col-span-6 flex flex-col items-center justify-center bg-slate-950/75 border-2 border-slate-700 p-4">
+          <div className="col-span-6 flex flex-col items-center justify-center bg-[#090d1c] border-4 border-slate-500 p-4 shadow-[6px_6px_0_#000]">
             <img
               src={kwidImg}
               alt="Estado Final do Kwid"
               referrerPolicy="no-referrer"
               className="w-full max-w-[340px] h-auto object-contain pixelated -scale-x-100"
             />
-            <div className="font-arcade text-xs text-slate-200 mt-3 tabular-nums">
-              TEMPO RESTANTE: {result.timeRemaining}s
+            <div className="font-arcade text-xs text-slate-200 mt-3 tabular-nums arcade-text-shadow-sm">
+              TEMPO RESTANTE: {result.timeRemaining}S
             </div>
           </div>
 
           <div className="col-span-6 flex flex-col gap-3">
-            {/* Grade Box */}
-            <div className="flex items-center justify-between bg-slate-950/85 border-2 border-slate-600 px-5 py-3">
+            <div className="flex items-center justify-between bg-[#090d1c] border-4 border-slate-500 px-5 py-3 shadow-[5px_5px_0_#000]">
               <div>
-                <div className="font-arcade text-xs text-slate-300">NOTA FINAL</div>
-                <div className="font-ui text-sm text-slate-400 mt-0.5">
+                <div className="font-arcade text-xs text-slate-200 arcade-text-shadow-sm">
+                  NOTA FINAL
+                </div>
+                <div className="font-arcade text-[8px] text-amber-300 mt-1.5">
                   {result.kwidDestroyed
-                    ? 'Destruição total concluída!'
-                    : `Dano causado: ${100 - result.kwidRemainingHpPct}%`}
+                    ? 'DESTRUICAO TOTAL CONCLUIDA!'
+                    : `DANO CAUSADO: ${100 - result.kwidRemainingHpPct}%`}
                 </div>
               </div>
               <div
-                className={`w-16 h-16 border-4 flex items-center justify-center font-arcade text-3xl arcade-text-shadow ${gradeColor}`}
+                className={`w-16 h-16 border-4 flex items-center justify-center font-arcade text-3xl arcade-text-shadow bg-[#050814] ${gradeColor}`}
               >
                 {result.grade}
               </div>
             </div>
 
-            {/* Scores */}
-            <div className="bg-slate-950/85 border-2 border-sky-500/80 px-4 py-3 flex items-center justify-between">
+            <div className="bg-[#090d1c] border-[3px] border-sky-400 px-4 py-3 flex items-center justify-between shadow-[5px_5px_0_#000]">
               <div>
                 <div className="font-arcade text-[10px] text-sky-400">
                   1P · {p1Config.name}
@@ -108,7 +188,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
                     ? ' ★ VENCEDOR'
                     : ''}
                 </div>
-                <div className="font-arcade text-lg text-white tabular-nums mt-1">
+                <div className="font-arcade text-lg text-white tabular-nums mt-1 arcade-text-shadow-sm">
                   {result.p1Score.toLocaleString('pt-BR')} PTS
                 </div>
               </div>
@@ -116,18 +196,18 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
                 src={assets.fighters[result.p1FighterId].portraitUrl}
                 alt={p1Config.name}
                 referrerPolicy="no-referrer"
-                className="w-12 h-12 object-contain pixelated border border-sky-400 bg-slate-900"
+                className="w-12 h-12 object-contain pixelated border-2 border-sky-400 bg-slate-900"
               />
             </div>
 
             {result.mode === 'BONUS_2P' && p2Config && result.p2FighterId && (
-              <div className="bg-slate-950/85 border-2 border-amber-500/80 px-4 py-3 flex items-center justify-between">
+              <div className="bg-[#090d1c] border-[3px] border-amber-400 px-4 py-3 flex items-center justify-between shadow-[5px_5px_0_#000]">
                 <div>
                   <div className="font-arcade text-[10px] text-amber-300">
                     2P · {p2Config.name}
                     {result.winnerSlot === 2 ? ' ★ VENCEDOR' : ''}
                   </div>
-                  <div className="font-arcade text-lg text-white tabular-nums mt-1">
+                  <div className="font-arcade text-lg text-white tabular-nums mt-1 arcade-text-shadow-sm">
                     {result.p2Score.toLocaleString('pt-BR')} PTS
                   </div>
                 </div>
@@ -135,7 +215,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
                   src={assets.fighters[result.p2FighterId].portraitUrl}
                   alt={p2Config.name}
                   referrerPolicy="no-referrer"
-                  className="w-12 h-12 object-contain pixelated border border-amber-400 bg-slate-900"
+                  className="w-12 h-12 object-contain pixelated border-2 border-amber-400 bg-slate-900"
                 />
               </div>
             )}
@@ -143,37 +223,32 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
         </div>
 
         {/* Actions */}
-        <div className="relative z-10 flex flex-wrap items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              sound.menuSelect();
-              onRematch();
-            }}
-            className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-arcade text-xs border-2 border-yellow-100 cursor-pointer whitespace-nowrap"
-          >
-            JOGAR NOVAMENTE
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              sound.menuSelect();
-              onChangeFighters();
-            }}
-            className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-arcade text-xs border-2 border-slate-500 cursor-pointer whitespace-nowrap"
-          >
-            TROCAR LUTADORES
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              sound.menuBack();
-              onMainMenu();
-            }}
-            className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-200 font-arcade text-xs border-2 border-slate-600 cursor-pointer whitespace-nowrap"
-          >
-            MENU PRINCIPAL
-          </button>
+        <div className="relative z-10 flex items-center justify-center gap-3.5">
+          {actions.map((act, idx) => {
+            const active = cursor === idx;
+            return (
+              <button
+                key={act.label}
+                type="button"
+                onMouseEnter={() => {
+                  setCursor(idx);
+                  sound.menuMove();
+                }}
+                onClick={() => {
+                  sound.menuSelect();
+                  act.onClick();
+                }}
+                className={`pixel-arcade-btn px-5 py-3 font-arcade text-[11px] cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'pixel-btn-active border-white text-black'
+                    : 'bg-[#090d1c] border-slate-500 text-white hover:border-amber-400'
+                }`}
+              >
+                {active ? '▶ ' : ''}
+                {act.label}
+              </button>
+            );
+          })}
         </div>
       </div>
     );
@@ -200,28 +275,32 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
         : 'EMPATE!';
 
   return (
-    <div className="relative w-full h-full overflow-hidden flex flex-col justify-between p-6">
+    <div className="relative w-full h-full overflow-hidden flex flex-col justify-between p-6 select-none bg-[#050814]">
       <img
         src={arenaUrls.escritorio}
         alt="Escritório Mesa Única"
         referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover pixelated opacity-45"
+        className="absolute inset-0 w-full h-full object-cover pixelated opacity-40"
       />
-      <div className="absolute inset-0 bg-gradient-to-b from-[#070d20]/90 via-[#0a1024]/80 to-[#050812]/95" />
+      <div className="absolute inset-0 bg-[#050814]/82" />
+      <div
+        className={`pointer-events-none absolute inset-0 z-20 ${
+          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
+        }`}
+      />
 
       {/* Top Winner Banner */}
       <div className="relative z-10 text-center">
-        <div className="font-arcade text-xs text-cyan-300 tracking-widest">
-          FIM DE LUTA · ROUNDS {result.roundsP1} × {result.roundsP2}
+        <div className="font-arcade text-xs text-cyan-300 tracking-widest arcade-text-shadow-sm">
+          FIM DE LUTA · ROUNDS {result.roundsP1} X {result.roundsP2}
         </div>
-        <h1 className="font-arcade text-2xl sm:text-3xl text-yellow-300 arcade-text-shadow mt-1.5">
+        <h1 className="font-arcade text-3xl text-yellow-300 arcade-text-shadow mt-2">
           {winnerConfig.name} — {winnerTag}
         </h1>
       </div>
 
-      {/* Center Showcase: Victory Pose + Portrait + Iconic Quote */}
+      {/* Center Showcase */}
       <div className="relative z-10 flex-1 flex flex-row items-center justify-center gap-8 max-w-[980px] w-full mx-auto my-2">
-        {/* Victory Pose Sprite (slot 13) */}
         <div className="flex items-end justify-center h-[310px] w-[250px] shrink-0">
           <img
             src={victoryPoseUrl}
@@ -231,24 +310,23 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
           />
         </div>
 
-        {/* Portrait + Giant Victory Quote */}
-        <div className="flex-1 bg-slate-950/90 border-4 border-amber-400 shadow-[0_8px_0_#000] p-6 flex flex-col gap-5">
-          <div className="flex items-center gap-4 border-b-2 border-slate-700 pb-4">
+        <div className="pixel-arcade-panel flex-1 p-6 flex flex-col gap-5">
+          <div className="flex items-center gap-4 border-b-4 border-slate-700 pb-4">
             <img
               src={portraitUrl}
               alt={winnerConfig.name}
               referrerPolicy="no-referrer"
-              className="w-24 h-24 object-contain pixelated bg-slate-900 border-2 border-amber-300 shrink-0"
+              className="w-24 h-24 object-contain pixelated bg-[#050814] border-[3px] border-amber-300 shrink-0"
             />
             <div>
               <div className="font-arcade text-xl text-white arcade-text-shadow-sm">
                 {winnerConfig.name}
               </div>
-              <div className="font-ui text-base text-amber-300 font-bold mt-1">
-                Arquétipo: {winnerConfig.archetype}
+              <div className="font-arcade text-[10px] text-amber-300 mt-2">
+                {winnerConfig.archetype.toUpperCase()}
               </div>
-              <div className="font-ui text-sm text-slate-300 mt-1">
-                O Controle do Ar-Condicionado agora pertence ao vencedor!
+              <div className="font-arcade text-[8px] text-slate-300 mt-2 leading-relaxed">
+                O CONTROLE DO AR-CONDICIONADO E SEU!
               </div>
             </div>
           </div>
@@ -260,47 +338,32 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
       </div>
 
       {/* Action Buttons */}
-      <div className="relative z-10 flex flex-wrap items-center justify-center gap-3">
-        <button
-          type="button"
-          onClick={() => {
-            sound.menuSelect();
-            onRematch();
-          }}
-          className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-arcade text-xs border-2 border-yellow-100 cursor-pointer whitespace-nowrap"
-        >
-          REVANCHE
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            sound.menuSelect();
-            onPlayBonus();
-          }}
-          className="px-5 py-2.5 bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-arcade text-xs border-2 border-cyan-100 cursor-pointer whitespace-nowrap"
-        >
-          JOGAR FASE BÔNUS (KWID)
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            sound.menuSelect();
-            onChangeFighters();
-          }}
-          className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-arcade text-xs border-2 border-slate-500 cursor-pointer whitespace-nowrap"
-        >
-          TROCAR LUTADORES
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            sound.menuBack();
-            onMainMenu();
-          }}
-          className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-200 font-arcade text-xs border-2 border-slate-600 cursor-pointer whitespace-nowrap"
-        >
-          MENU PRINCIPAL
-        </button>
+      <div className="relative z-10 flex items-center justify-center gap-3.5">
+        {actions.map((act, idx) => {
+          const active = cursor === idx;
+          return (
+            <button
+              key={act.label}
+              type="button"
+              onMouseEnter={() => {
+                setCursor(idx);
+                sound.menuMove();
+              }}
+              onClick={() => {
+                sound.menuSelect();
+                act.onClick();
+              }}
+              className={`pixel-arcade-btn px-5 py-3 font-arcade text-[11px] cursor-pointer whitespace-nowrap ${
+                active
+                  ? 'pixel-btn-active border-white text-black'
+                  : 'bg-[#090d1c] border-slate-500 text-white hover:border-amber-400'
+              }`}
+            >
+              {active ? '▶ ' : ''}
+              {act.label}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

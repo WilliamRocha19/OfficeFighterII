@@ -22,6 +22,23 @@ export type GameMode =
 
 export type GraphicMode = '16bit' | '32bit';
 
+export type VirtualUiAction =
+  | 'left'
+  | 'right'
+  | 'up'
+  | 'down'
+  | 'punch'
+  | 'kick'
+  | 'heavy'
+  | 'special'
+  | 'start'
+  | 'select';
+
+export type VirtualUiInputHandler = (
+  action: VirtualUiAction,
+  pressed: boolean
+) => void;
+
 export type FighterId = 'will' | 'paulo';
 
 export type FighterAction =

@@ -14,7 +14,14 @@ import {
   SECRET_ROSTER_SLOTS,
 } from '../game/roster';
 import { sound } from '../game/sound';
-import { FighterId, GameAssets, GameMode, GraphicMode } from '../game/types';
+import {
+  FighterId,
+  GameAssets,
+  GameMode,
+  GraphicMode,
+  VirtualUiAction,
+  VirtualUiInputHandler,
+} from '../game/types';
 
 interface SelectScreenProps {
   mode: GameMode;
@@ -28,6 +35,7 @@ interface SelectScreenProps {
   onToggleMute: () => void;
   touchControlsEnabled: boolean;
   onToggleTouchControls: () => void;
+  virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
 const GRID_COLS = 4;
@@ -154,6 +162,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   onToggleMute,
   touchControlsEnabled,
   onToggleTouchControls,
+  virtualInputRef,
 }) => {
   const isTwoPlayer = mode === 'PVP' || mode === 'BONUS_2P';
   const isArcadeCpu = mode === 'ARCADE_CPU';
@@ -362,13 +371,9 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     return () => window.clearTimeout(timer);
   }, [isTwoPlayer, onConfirm, p1FighterId, p1Locked, p2FighterId, p2Locked]);
 
-  // Keyboard controls: strictly clamped boundaries + 5x DOWN on Row 2 unlocks Secret Row!
-  useEffect(() => {
-    const movePlayerClamped = (
-      player: 1 | 2,
-      dx: number,
-      dy: number
-    ) => {
+  // Shared clamped grid movement + 5x consecutive DOWN on Row 2 unlocks Secret Row!
+  const movePlayerClamped = useCallback(
+    (player: 1 | 2, dx: number, dy: number) => {
       const cur = player === 1 ? p1Slot : p2Slot < 0 ? 3 : p2Slot;
       const curRow = Math.floor(cur / GRID_COLS);
       const streakRef = player === 1 ? p1DownStreakRef : p2DownStreakRef;
@@ -379,7 +384,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         if (streakRef.current >= SECRET_TRIGGER_COUNT) {
           unlockSecretRow();
           // Immediately step cursor into the newly revealed secret row directly below!
-          const nextSlot = (BASE_ROWS) * GRID_COLS + (cur % GRID_COLS);
+          const nextSlot = BASE_ROWS * GRID_COLS + (cur % GRID_COLS);
           if (player === 1) setP1Slot(nextSlot);
           else setP2Slot(nextSlot);
         }
@@ -395,8 +400,12 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         if (player === 1) setP1Slot(next);
         else setP2Slot(next);
       }
-    };
+    },
+    [maxRows, p1Slot, p2Slot, secretUnlocked, unlockSecretRow]
+  );
 
+  // Keyboard controls: strictly clamped boundaries + 5x DOWN on Row 2 unlocks Secret Row!
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.code === 'ArrowLeft' ||
@@ -481,14 +490,78 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     confirmP1,
     confirmP2,
     isTwoPlayer,
-    maxRows,
+    movePlayerClamped,
     onBack,
     p1Locked,
-    p1Slot,
     p2Locked,
-    p2Slot,
-    secretUnlocked,
-    unlockSecretRow,
+  ]);
+
+  // DuckStation Portrait virtual controller navigation on Character Select
+  useEffect(() => {
+    if (!virtualInputRef) return;
+    const pressedState: Partial<Record<VirtualUiAction, boolean>> = {};
+
+    const handler: VirtualUiInputHandler = (action, pressed) => {
+      const wasPressed = Boolean(pressedState[action]);
+      pressedState[action] = pressed;
+      if (!pressed || wasPressed) return;
+      if (launchingRef.current) return;
+
+      sound.unlock();
+
+      if (action === 'kick' || action === 'select') {
+        cancelOrBackP1();
+        return;
+      }
+
+      const editingP2 = isTwoPlayer && p1Locked && !p2Locked;
+      const activePlayer: 1 | 2 | null = !p1Locked
+        ? 1
+        : editingP2
+          ? 2
+          : null;
+
+      if (!activePlayer) return;
+
+      if (action === 'left') {
+        movePlayerClamped(activePlayer, -1, 0);
+      } else if (action === 'right') {
+        movePlayerClamped(activePlayer, 1, 0);
+      } else if (action === 'up') {
+        movePlayerClamped(activePlayer, 0, -1);
+      } else if (action === 'down') {
+        movePlayerClamped(activePlayer, 0, 1);
+      } else if (
+        action === 'punch' ||
+        action === 'heavy' ||
+        action === 'special' ||
+        action === 'start'
+      ) {
+        if (activePlayer === 1) {
+          p1DownStreakRef.current = 0;
+          confirmP1();
+        } else {
+          p2DownStreakRef.current = 0;
+          confirmP2();
+        }
+      }
+    };
+
+    virtualInputRef.current = handler;
+    return () => {
+      if (virtualInputRef.current === handler) {
+        virtualInputRef.current = null;
+      }
+    };
+  }, [
+    cancelOrBackP1,
+    confirmP1,
+    confirmP2,
+    isTwoPlayer,
+    movePlayerClamped,
+    p1Locked,
+    p2Locked,
+    virtualInputRef,
   ]);
 
   // Mouse / Direct Touch handler on grid slots
@@ -599,8 +672,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         }`}
       />
 
-      {/* DEDICATED TOP UTILITY BAR (34px) — ZERO overlap with scrolling marquee */}
-      <div className="relative z-40 h-[34px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">
+      {/* DEDICATED TOP UTILITY BAR (52px) — Large touch-friendly 32-bit arcade buttons, ZERO overlap with marquee */}
+      <div className="relative z-40 h-[52px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">
         <button
           type="button"
           onClick={() => {
@@ -608,27 +681,27 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             sound.menuBack();
             onBack();
           }}
-          className="flex items-center gap-1.5 px-2.5 py-1 bg-[#0b1224] border-2 border-slate-400 text-white hover:border-amber-400 hover:text-amber-300 font-arcade text-[9px] cursor-pointer whitespace-nowrap shadow-[2px_2px_0_#000]"
+          className="flex items-center gap-2 h-[42px] px-4 pixel-arcade-btn bg-[#0d162c] border-[#64748b] text-white hover:border-amber-300 hover:text-amber-300 font-arcade text-[11px] cursor-pointer whitespace-nowrap"
         >
-          <ArrowLeft size={12} />
+          <ArrowLeft size={18} />
           <span>VOLTAR</span>
         </button>
 
-        <div className="font-arcade text-[9px] tracking-wider text-slate-300 arcade-text-shadow-sm">
+        <div className="font-arcade text-[10px] tracking-wider text-slate-300 arcade-text-shadow-sm">
           MODO:{' '}
           <span className={is16Bit ? 'text-yellow-300' : 'text-sky-300'}>
             {is16Bit ? '16-BIT' : '32-BIT'}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onToggleFullscreen}
             title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-            className="flex items-center gap-1 px-2.5 py-1 bg-[#0b1224] border-2 border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[8px] cursor-pointer whitespace-nowrap shadow-[2px_2px_0_#000]"
+            className="flex items-center gap-2 h-[42px] px-4 pixel-arcade-btn bg-[#0d162c] border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[10px] cursor-pointer whitespace-nowrap"
           >
-            {isFullscreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+            {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
             <span>{isFullscreen ? 'SAIR' : 'TELA CHEIA'}</span>
           </button>
           <button
@@ -643,27 +716,27 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 ? 'Ocultar Controles Virtuais'
                 : 'Mostrar Controles Virtuais'
             }
-            className={`flex items-center justify-center w-7 h-7 border-2 cursor-pointer shadow-[2px_2px_0_#000] ${
+            className={`flex items-center justify-center w-[44px] h-[42px] pixel-arcade-btn cursor-pointer ${
               touchControlsEnabled
                 ? 'bg-[#0b2748] border-sky-400 text-sky-300'
-                : 'bg-[#0b1224] border-slate-400 text-slate-200 hover:border-amber-400 hover:text-amber-300'
+                : 'bg-[#0d162c] border-[#64748b] text-slate-200 hover:border-amber-300 hover:text-amber-300'
             }`}
           >
-            <Gamepad2 size={14} />
+            <Gamepad2 size={20} />
           </button>
           <button
             type="button"
             onClick={onToggleMute}
             title={isMuted ? 'Ativar Som' : 'Silenciar'}
-            className="flex items-center justify-center w-7 h-7 bg-[#0b1224] border-2 border-slate-400 text-slate-100 hover:border-amber-400 hover:text-amber-300 cursor-pointer shadow-[2px_2px_0_#000]"
+            className="flex items-center justify-center w-[44px] h-[42px] pixel-arcade-btn bg-[#0d162c] border-[#64748b] text-slate-100 hover:border-amber-300 hover:text-amber-300 cursor-pointer"
           >
-            {isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+            {isMuted ? <VolumeX size={20} /> : <Volume2 size={20} />}
           </button>
         </div>
       </div>
 
-      {/* UNOBSTRUCTED TOP MARQUEE BAR (34px) */}
-      <div className="relative z-40 h-[34px] shrink-0 bg-[#050814] border-b-2 border-amber-400 overflow-hidden flex items-center">
+      {/* UNOBSTRUCTED TOP MARQUEE BAR (32px) */}
+      <div className="relative z-40 h-[32px] shrink-0 bg-[#050814] border-b-2 border-amber-400 overflow-hidden flex items-center">
         <div className="flex w-max whitespace-nowrap animate-sfa3-marquee-left">
           <span className="font-arcade text-[13px] tracking-wider text-amber-300 arcade-text-shadow-sm pr-6">
             {topMarqueeText}
@@ -677,8 +750,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         </div>
       </div>
 
-      {/* SUB-BAR: 1P SELECT (Blue) | MODE | 2P / CPU (Red) (28px) */}
-      <div className="relative z-30 h-[28px] shrink-0 bg-[#090d1b] border-b-2 border-slate-700 flex items-center justify-between px-5">
+      {/* SUB-BAR: 1P SELECT (Blue) | MODE | 2P / CPU (Red) (26px) */}
+      <div className="relative z-30 h-[26px] shrink-0 bg-[#090d1b] border-b-2 border-slate-700 flex items-center justify-between px-5">
         <div className="flex items-center gap-2">
           <span className="inline-block w-2.5 h-2.5 bg-[#00AAFF] border border-white" />
           <span className="font-arcade text-[11px] tracking-wider text-[#38bdf8] arcade-text-shadow-sm">
@@ -698,7 +771,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         </div>
       </div>
 
-      {/* MAIN STREET FIGHTER ALPHA 3 SPLIT ARENA (592px) */}
+      {/* MAIN STREET FIGHTER ALPHA 3 SPLIT ARENA (578px) */}
       <div className="relative flex-1 w-full overflow-hidden flex bg-[#060913]">
         {/* ================= LEFT SIDE: 1P BLUE PANEL ================= */}
         <div className="relative w-1/2 h-full overflow-hidden border-r border-slate-900">
@@ -799,7 +872,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                     <button
                       type="button"
                       onClick={confirmP1}
-                      className="px-3.5 py-1.5 bg-[#0099FF] hover:bg-[#38bdf8] text-black font-arcade text-[9px] border-2 border-white shadow-[3px_3px_0_#000] cursor-pointer whitespace-nowrap"
+                      className="px-4 py-2 pixel-arcade-btn bg-[#0099FF] hover:bg-[#38bdf8] text-black font-arcade text-[10px] border-white cursor-pointer whitespace-nowrap"
                     >
                       CONFIRMAR 1P (G)
                     </button>
@@ -809,7 +882,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                       <button
                         type="button"
                         onClick={cancelOrBackP1}
-                        className="px-3 py-1 bg-[#090d1c] hover:bg-slate-800 text-sky-200 font-arcade text-[8px] border-2 border-sky-400 cursor-pointer whitespace-nowrap"
+                        className="px-3.5 py-1.5 pixel-arcade-btn bg-[#090d1c] hover:bg-slate-800 text-sky-200 font-arcade text-[9px] border-sky-400 cursor-pointer whitespace-nowrap"
                       >
                         TROCAR 1P (H)
                       </button>
@@ -1024,7 +1097,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                       <button
                         type="button"
                         onClick={confirmP2}
-                        className="px-3.5 py-1.5 bg-[#FF2222] hover:bg-[#ff4d4d] text-white font-arcade text-[9px] border-2 border-white shadow-[3px_3px_0_#000] cursor-pointer whitespace-nowrap"
+                        className="px-4 py-2 pixel-arcade-btn bg-[#FF2222] hover:bg-[#ff4d4d] text-white font-arcade text-[10px] border-white cursor-pointer whitespace-nowrap"
                       >
                         CONFIRMAR 2P (NUM 1)
                       </button>
@@ -1033,7 +1106,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                         <button
                           type="button"
                           onClick={cancelP2}
-                          className="px-3 py-1 bg-[#090d1c] hover:bg-slate-800 text-red-200 font-arcade text-[8px] border-2 border-red-400 cursor-pointer whitespace-nowrap"
+                          className="px-3.5 py-1.5 pixel-arcade-btn bg-[#090d1c] hover:bg-slate-800 text-red-200 font-arcade text-[9px] border-red-400 cursor-pointer whitespace-nowrap"
                         >
                           TROCAR 2P (NUM 2)
                         </button>
@@ -1162,7 +1235,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                           ? `Slot secreto ${idx - 11}`
                           : `Slot bloqueado ${idx + 1}`
                     }
-                    className={`relative w-[88px] h-[88px] overflow-hidden flex items-center justify-center cursor-pointer transition-transform duration-100 ${
+                    className={`relative w-[84px] h-[84px] overflow-hidden flex items-center justify-center cursor-pointer transition-transform duration-100 ${
                       isSecretRowSlot ? 'animate-secret-reveal' : ''
                     } ${
                       slotFighterId
@@ -1311,7 +1384,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               onClick={handleSecretHotspotTap}
               tabIndex={-1}
               aria-hidden="true"
-              className="pointer-events-auto w-[372px] h-[38px] bg-transparent border-0 outline-none cursor-default"
+              className="pointer-events-auto w-[356px] h-[34px] bg-transparent border-0 outline-none cursor-default"
             />
           )}
 

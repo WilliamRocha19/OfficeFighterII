@@ -521,13 +521,14 @@ export class OfficeFighterEngine {
   // =========================================================================
 
   private update(rawDt: number): void {
-    // Update screen flash & shake always
+    // Update screen flash, shake, and Hit Sparks in real time (never freeze sparks on K.O.!)
     if (this.screenFlashAlpha > 0) {
       this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - rawDt * 2.8);
     }
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
     }
+    this.updateHitSparksRealTime(rawDt);
 
     // Super freeze dramatic pause
     if (this.superFreezeTimer > 0) {
@@ -1487,12 +1488,28 @@ export class OfficeFighterEngine {
   // VFX & KWID UPDATES
   // =========================================================================
 
+  private updateHitSparksRealTime(rawDt: number): void {
+    if (this.vfxList.length === 0) return;
+    let removed = false;
+    for (const v of this.vfxList) {
+      if (v.kind === 'HIT_SPARK') {
+        v.age += rawDt;
+        if (v.age >= v.duration) removed = true;
+      }
+    }
+    if (removed) {
+      this.vfxList = this.vfxList.filter(
+        (v) => v.kind !== 'HIT_SPARK' || v.age < v.duration
+      );
+    }
+  }
+
   private updateVfx(dt: number): void {
     const next: VfxEntity[] = [];
 
     for (const v of this.vfxList) {
       if (v.kind === 'HIT_SPARK') {
-        v.age += dt;
+        // Aged and pruned in real-time by updateHitSparksRealTime
         if (v.age < v.duration) next.push(v);
         continue;
       }

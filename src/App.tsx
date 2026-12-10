@@ -19,6 +19,7 @@ import {
   MatchHudState,
   MatchResult,
   ScreenState,
+  VirtualUiInputHandler,
 } from './game/types';
 
 const GRAPHIC_MODE_STORAGE_KEY = 'office_fighter_graphic_mode';
@@ -26,9 +27,9 @@ const GRAPHIC_MODE_STORAGE_KEY = 'office_fighter_graphic_mode';
 function readSavedGraphicMode(): GraphicMode {
   try {
     const saved = window.localStorage.getItem(GRAPHIC_MODE_STORAGE_KEY);
-    return saved === '32bit' ? '32bit' : '16bit';
+    return saved === '16bit' ? '16bit' : '32bit';
   } catch {
-    return '16bit';
+    return '32bit';
   }
 }
 
@@ -86,6 +87,7 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<OfficeFighterEngine | null>(null);
   const inputRef = useRef<InputManager | null>(null);
+  const uiVirtualInputRef = useRef<VirtualUiInputHandler | null>(null);
 
   // Measure actual visible mobile/desktop viewport (including visualViewport & safe-area)
   useEffect(() => {
@@ -281,15 +283,18 @@ export default function App() {
     setScreen('PLAYING');
   }, [mode]);
 
-  const handleVirtualAction = useCallback(
-    (action: PlayerActionKey, pressed: boolean) => {
-      if (pressed) sound.unlock();
-      inputRef.current?.setVirtualAction(1, action, pressed);
-    },
-    []
-  );
+  const isActiveCombat =
+    screen === 'PLAYING' && !hudState?.paused && !hudState?.showCommandList;
 
-  const handleVirtualSelect = useCallback(() => {
+  // Release any held virtual combat keys whenever entering a menu/pause overlay
+  useEffect(() => {
+    if (!isActiveCombat) {
+      inputRef.current?.clearAll();
+    }
+  }, [isActiveCombat]);
+
+  // Direct Combat HUD buttons (always control engine pause/command list)
+  const handleHudSelect = useCallback(() => {
     sound.unlock();
     const eng = engineRef.current;
     if (!eng) return;
@@ -299,7 +304,7 @@ export default function App() {
     else sound.menuBack();
   }, []);
 
-  const handleVirtualPause = useCallback(() => {
+  const handleHudPause = useCallback(() => {
     sound.unlock();
     const eng = engineRef.current;
     if (!eng) return;
@@ -314,10 +319,46 @@ export default function App() {
     else sound.menuBack();
   }, []);
 
-  // Show DuckStation virtual controls ONLY during active combat (PLAYING: fights & Bonus Kwid)
+  // Unified DuckStation controller routing:
+  // - During active unpaused combat -> drives fighter physics & combat inputs
+  // - On Title, Select, Pause, Command List, Victory -> drives UI navigation/confirm/cancel
+  const handleVirtualAction = useCallback(
+    (action: PlayerActionKey, pressed: boolean) => {
+      if (pressed) sound.unlock();
+      if (isActiveCombat) {
+        inputRef.current?.setVirtualAction(1, action, pressed);
+      } else {
+        uiVirtualInputRef.current?.(action, pressed);
+      }
+    },
+    [isActiveCombat]
+  );
+
+  const handleVirtualSelect = useCallback(() => {
+    sound.unlock();
+    if (isActiveCombat) {
+      handleHudSelect();
+    } else {
+      uiVirtualInputRef.current?.('select', true);
+      uiVirtualInputRef.current?.('select', false);
+    }
+  }, [handleHudSelect, isActiveCombat]);
+
+  const handleVirtualPause = useCallback(() => {
+    sound.unlock();
+    if (isActiveCombat) {
+      handleHudPause();
+    } else {
+      uiVirtualInputRef.current?.('start', true);
+      uiVirtualInputRef.current?.('start', false);
+    }
+  }, [handleHudPause, isActiveCombat]);
+
+  // Mobile Portrait: DuckStation virtual deck stays ALWAYS visible below the 16:9 game screen
+  // Mobile Landscape: Translucent DuckStation overlay appears automatically ONLY during active combat
   const isPortrait = viewportSize.h > viewportSize.w;
   const showPortraitDock =
-    screen === 'PLAYING' && touchControlsEnabled && isPortrait;
+    screen !== 'LOADING' && touchControlsEnabled && isPortrait;
   const showLandscapeOverlay =
     screen === 'PLAYING' &&
     touchControlsEnabled &&
@@ -326,12 +367,12 @@ export default function App() {
     !hudState?.showCommandList;
 
   // Compute exact stage scale:
-  // - In Portrait + Touch Controls during Playing: fit 16:9 canvas cleanly at top (up to 52% height) so bottom half is solid black DuckStation dock
+  // - In Portrait + Touch Controls: fit 16:9 canvas cleanly at top (up to 50% height) so bottom half is solid black DuckStation dock
   // - Everywhere else: fill viewport maintaining exact 16:9 ratio
   const safeW = Math.max(1, viewportSize.w - 2);
   const safeH = Math.max(
     1,
-    showPortraitDock ? viewportSize.h * 0.52 : viewportSize.h - 2
+    showPortraitDock ? viewportSize.h * 0.5 : viewportSize.h - 2
   );
   const stageScale = Math.min(safeW / CANVAS_WIDTH, safeH / CANVAS_HEIGHT);
   const scaledW = Math.max(1, Math.floor(CANVAS_WIDTH * stageScale));
@@ -377,28 +418,28 @@ export default function App() {
             {/* LOADING SCREEN */}
             {screen === 'LOADING' && (
               <div className="w-full h-full flex flex-col items-center justify-center bg-[#070b18] p-12 text-center">
-                <h1 className="font-arcade text-3xl text-amber-300 arcade-text-shadow mb-3">
+                <h1 className="font-arcade text-3xl text-amber-300 arcade-text-shadow mb-4">
                   OFFICE FIGHTER II
                 </h1>
-                <p className="font-ui text-lg text-sky-300 font-bold mb-8">
-                  A BATALHA DA MESA ÚNICA
+                <p className="font-arcade text-[13px] text-sky-300 arcade-text-shadow-sm mb-8 tracking-wider">
+                  A BATALHA DA MESA UNICA
                 </p>
 
                 {loadError ? (
-                  <div className="max-w-lg bg-red-950/90 border-2 border-red-500 p-5 font-ui text-base text-red-200">
+                  <div className="max-w-lg pixel-arcade-panel bg-[#2b0909] border-red-500 p-5 font-arcade text-[11px] leading-relaxed text-red-200">
                     {loadError}
                   </div>
                 ) : (
-                  <div className="w-[480px]">
-                    <div className="w-full h-6 bg-slate-900 border-2 border-amber-400 p-0.5 mb-2.5">
+                  <div className="w-[520px]">
+                    <div className="w-full h-7 pixel-bevel-bar p-[3px] mb-3">
                       <div
-                        className="h-full bg-gradient-to-r from-sky-400 via-amber-400 to-orange-500 transition-[width] duration-150"
+                        className="h-full pixel-bar-hp transition-[width] duration-150"
                         style={{ width: `${loadPct}%` }}
                       />
                     </div>
-                    <div className="flex items-center justify-between font-ui text-sm text-slate-300 tabular-nums">
-                      <span>{loadLabel}</span>
-                      <span>{loadPct}%</span>
+                    <div className="flex items-center justify-between font-arcade text-[10px] text-slate-200 arcade-text-shadow-sm tabular-nums">
+                      <span className="truncate pr-4">{loadLabel}</span>
+                      <span className="text-amber-300">{loadPct}%</span>
                     </div>
                   </div>
                 )}
@@ -421,11 +462,13 @@ export default function App() {
                   onToggleMute={toggleMute}
                   touchControlsEnabled={touchControlsEnabled}
                   onToggleTouchControls={toggleTouchControls}
+                  virtualInputRef={uiVirtualInputRef}
                 />
                 {titleCommandListOpen && (
                   <CommandListOverlay
                     closeOnShift
                     onClose={() => setTitleCommandListOpen(false)}
+                    virtualInputRef={uiVirtualInputRef}
                   />
                 )}
               </>
@@ -445,6 +488,7 @@ export default function App() {
                 onToggleMute={toggleMute}
                 touchControlsEnabled={touchControlsEnabled}
                 onToggleTouchControls={toggleTouchControls}
+                virtualInputRef={uiVirtualInputRef}
               />
             )}
 
@@ -469,8 +513,8 @@ export default function App() {
                     onToggleMute={toggleMute}
                     touchControlsEnabled={touchControlsEnabled}
                     onToggleTouchControls={toggleTouchControls}
-                    onTriggerPause={handleVirtualPause}
-                    onTriggerCommandList={handleVirtualSelect}
+                    onTriggerPause={handleHudPause}
+                    onTriggerCommandList={handleHudSelect}
                   />
                 )}
 
@@ -480,12 +524,14 @@ export default function App() {
                     onRestart={() => engineRef.current?.restartMatch()}
                     onChangeFighters={() => setScreen('SELECT')}
                     onMainMenu={() => setScreen('TITLE')}
+                    virtualInputRef={uiVirtualInputRef}
                   />
                 )}
 
                 {hudState?.showCommandList && (
                   <CommandListOverlay
                     onClose={() => engineRef.current?.setShowCommandList(false)}
+                    virtualInputRef={uiVirtualInputRef}
                   />
                 )}
               </div>
@@ -501,6 +547,7 @@ export default function App() {
                 onPlayBonus={handlePlayBonusFromVictory}
                 onChangeFighters={() => setScreen('SELECT')}
                 onMainMenu={() => setScreen('TITLE')}
+                virtualInputRef={uiVirtualInputRef}
               />
             )}
           </div>
