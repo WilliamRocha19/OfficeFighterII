@@ -327,15 +327,35 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     }
   }, [isTwoPlayer, p1Locked, p2Locked]);
 
-  // ARCADE_CPU: automatic red CPU roulette after P1 confirms
+  // ARCADE_CPU: automatic red CPU roulette after P1 confirms (picks randomly among all other 4 fighters)
   useEffect(() => {
     if (!isArcadeCpu || !p1Locked || !p1FighterId) return;
 
-    const targetSlot = p1FighterId === 'will' ? 3 : 0;
-    const targetFighter: FighterId = p1FighterId === 'will' ? 'paulo' : 'will';
+    const candidates = BASE_ROSTER_SLOTS.map((id, slot) => ({ id, slot })).filter(
+      (entry): entry is { id: FighterId; slot: number } =>
+        entry.id !== null && entry.id !== p1FighterId
+    );
+    const chosen =
+      candidates[Math.floor(Math.random() * candidates.length)] ?? {
+        id: (p1FighterId === 'will' ? 'paulo' : 'will') as FighterId,
+        slot: p1FighterId === 'will' ? 3 : 0,
+      };
+    const targetSlot = chosen.slot;
+    const targetFighter: FighterId = chosen.id;
     setCpuSelecting(true);
 
-    const sequence = targetSlot === 3 ? [1, 2, 7, 6, 3] : [2, 1, 4, 5, 0];
+    const hopPool = [0, 1, 2, 3, 4, 5, 6, 7].filter((s) => s !== targetSlot);
+    const sequence: number[] = [];
+    let lastSlot = -1;
+    for (let i = 0; i < 5; i++) {
+      let pick = hopPool[(i * 2 + targetSlot) % hopPool.length];
+      if (pick === lastSlot) {
+        pick = hopPool[(i * 2 + targetSlot + 1) % hopPool.length];
+      }
+      sequence.push(pick);
+      lastSlot = pick;
+    }
+    sequence.push(targetSlot);
 
     const timers: number[] = [];
     sequence.forEach((slotIdx, step) => {

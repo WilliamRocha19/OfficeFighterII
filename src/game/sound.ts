@@ -298,6 +298,75 @@ class RetroSoundEngine {
     }
   }
 
+  public fluteMelody(): void {
+    // Pied-piper rapid retro flute arpeggio (Gabriel Especial 1)
+    const notes = [880, 1046.5, 1174.66, 1318.5, 1567.98, 1318.5, 1760];
+    notes.forEach((f, idx) => {
+      const t = idx * 0.06;
+      this.playTone(f, f * 1.015, 0.075, 'sine', 0.14, t);
+      this.playTone(f * 2, f * 2, 0.05, 'triangle', 0.04, t);
+    });
+  }
+
+  public ratSqueak(): void {
+    // Quick sharp rat squeak + scurry
+    const base = 1750 + Math.random() * 450;
+    this.playTone(base, base * 1.38, 0.055, 'triangle', 0.11, 0);
+    this.playTone(base * 1.25, base * 0.85, 0.05, 'sine', 0.08, 0.045);
+  }
+
+  public miguelBarkDash(): void {
+    // Energetic high-tempo small dog double bark + turbo dash whoosh (Gabriel Super)
+    this.playTone(540, 820, 0.06, 'sawtooth', 0.17, 0);
+    this.playTone(790, 420, 0.065, 'square', 0.13, 0.045);
+    this.playTone(620, 960, 0.07, 'sawtooth', 0.18, 0.14);
+    this.playTone(900, 460, 0.075, 'square', 0.14, 0.19);
+    this.playNoise(0.28, 0.2, 'bandpass', 2400, 620, 0.06, 1.5);
+  }
+
+  public stampSlam(): void {
+    // Heavy dry desk/rubber stamp THUNK + sharp impact snap (Caio Especial 1)
+    this.playTone(150, 32, 0.22, 'sawtooth', 0.34, 0);
+    this.playTone(95, 28, 0.25, 'triangle', 0.32, 0);
+    this.playNoise(0.16, 0.34, 'lowpass', 1600, 180, 0);
+    this.playTone(460, 140, 0.06, 'square', 0.16, 0);
+  }
+
+  public whirlpoolWash(): void {
+    // Industrial washer spin + rushing water vortex + soap bubble pops (Caio Super)
+    this.playNoise(0.95, 0.24, 'bandpass', 520, 1950, 0, 1.4);
+    this.playNoise(0.75, 0.2, 'bandpass', 1800, 420, 0.55, 1.2);
+    this.playTone(85, 165, 0.65, 'sawtooth', 0.15, 0);
+    const bubbles = [520, 740, 960, 680, 1120, 880, 1280];
+    bubbles.forEach((f, idx) => {
+      this.playTone(f, f * 1.65, 0.065, 'sine', 0.11, 0.1 + idx * 0.14);
+    });
+  }
+
+  public cctvLockBeep(): void {
+    // Smartphone tap + triple high-pitched electronic CCTV target lock-on beeps (Edgar Especial 1)
+    this.playTone(980, 1220, 0.04, 'square', 0.12, 0);
+    this.playTone(1560, 1560, 0.055, 'square', 0.14, 0.08);
+    this.playTone(1760, 1760, 0.055, 'square', 0.14, 0.18);
+    this.playTone(2240, 2240, 0.085, 'square', 0.16, 0.28);
+  }
+
+  public laserBlast(): void {
+    // Crisp arcade red CCTV laser shot
+    this.playTone(2150, 260, 0.15, 'sawtooth', 0.2, 0);
+    this.playTone(1480, 190, 0.12, 'square', 0.14, 0.01);
+    this.playNoise(0.08, 0.15, 'highpass', 2400, 900, 0);
+  }
+
+  public carameloCharge(): void {
+    // Fierce Caramelo dog bark + belt snap + unstoppable dash whoosh (Edgar Super)
+    this.playTone(340, 560, 0.075, 'sawtooth', 0.22, 0);
+    this.playTone(520, 220, 0.085, 'sawtooth', 0.2, 0.06);
+    this.playTone(390, 640, 0.08, 'sawtooth', 0.22, 0.18);
+    this.playTone(600, 250, 0.09, 'square', 0.16, 0.24);
+    this.playNoise(0.35, 0.24, 'bandpass', 1900, 420, 0.1, 1.3);
+  }
+
   public playByName(name: SfxEventName): void {
     switch (name) {
       case 'whiff':
@@ -356,6 +425,30 @@ class RetroSoundEngine {
         break;
       case 'victory':
         this.victoryFanfare();
+        break;
+      case 'flute':
+        this.fluteMelody();
+        break;
+      case 'rat':
+        this.ratSqueak();
+        break;
+      case 'miguel':
+        this.miguelBarkDash();
+        break;
+      case 'stamp':
+        this.stampSlam();
+        break;
+      case 'whirlpool':
+        this.whirlpoolWash();
+        break;
+      case 'cctvBeep':
+        this.cctvLockBeep();
+        break;
+      case 'laser':
+        this.laserBlast();
+        break;
+      case 'caramelo':
+        this.carameloCharge();
         break;
     }
   }

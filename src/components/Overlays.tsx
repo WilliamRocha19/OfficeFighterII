@@ -1,7 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { FIGHTERS_ROSTER } from '../game/roster';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FIGHTERS_ROSTER, getFighterConfig } from '../game/roster';
 import { sound } from '../game/sound';
-import { VirtualUiInputHandler } from '../game/types';
+import {
+  FighterId,
+  GameAssets,
+  VirtualUiInputHandler,
+} from '../game/types';
 
 interface PauseOverlayProps {
   onResume: () => void;
@@ -150,15 +154,27 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
 interface CommandListOverlayProps {
   onClose: () => void;
   closeOnShift?: boolean;
+  activeFighters?: FighterId[];
+  assets?: GameAssets;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
 export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
   onClose,
   closeOnShift = false,
+  activeFighters,
+  assets,
   virtualInputRef,
 }) => {
   const virtualPrevRef = useRef<Record<string, boolean>>({});
+  const isCombatFiltered = Boolean(activeFighters && activeFighters.length > 0);
+  const [selectedRosterIdx, setSelectedRosterIdx] = useState(0);
+
+  const combatRoster = useMemo(() => {
+    if (!activeFighters || activeFighters.length === 0) return [];
+    const unique = Array.from(new Set(activeFighters));
+    return unique.map((id) => getFighterConfig(id));
+  }, [activeFighters]);
 
   // DuckStation virtual controller support in portrait mode
   useEffect(() => {
@@ -169,13 +185,26 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
       virtualPrevRef.current[action] = pressed;
       if (!pressed || prev) return;
 
+      sound.unlock();
+      if (!isCombatFiltered && action === 'left') {
+        sound.menuMove();
+        setSelectedRosterIdx(
+          (idx) => (idx - 1 + FIGHTERS_ROSTER.length) % FIGHTERS_ROSTER.length
+        );
+        return;
+      }
+      if (!isCombatFiltered && action === 'right') {
+        sound.menuMove();
+        setSelectedRosterIdx((idx) => (idx + 1) % FIGHTERS_ROSTER.length);
+        return;
+      }
+
       if (
         action === 'select' ||
         action === 'start' ||
         action === 'kick' ||
         action === 'punch'
       ) {
-        sound.unlock();
         sound.menuBack();
         onClose();
       }
@@ -184,10 +213,24 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
     return () => {
       virtualInputRef.current = null;
     };
-  }, [onClose, virtualInputRef]);
+  }, [isCombatFiltered, onClose, virtualInputRef]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!isCombatFiltered && (e.code === 'ArrowLeft' || e.code === 'KeyA')) {
+        e.preventDefault();
+        sound.menuMove();
+        setSelectedRosterIdx(
+          (idx) => (idx - 1 + FIGHTERS_ROSTER.length) % FIGHTERS_ROSTER.length
+        );
+        return;
+      }
+      if (!isCombatFiltered && (e.code === 'ArrowRight' || e.code === 'KeyD')) {
+        e.preventDefault();
+        sound.menuMove();
+        setSelectedRosterIdx((idx) => (idx + 1) % FIGHTERS_ROSTER.length);
+        return;
+      }
       if (
         e.code === 'Escape' ||
         (closeOnShift && (e.code === 'ShiftLeft' || e.code === 'ShiftRight'))
@@ -199,18 +242,23 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeOnShift, onClose]);
+  }, [closeOnShift, isCombatFiltered, onClose]);
+
+  const selectedFighter =
+    FIGHTERS_ROSTER[selectedRosterIdx] ?? FIGHTERS_ROSTER[0];
 
   return (
-    <div className="absolute inset-0 z-50 bg-black/88 flex items-center justify-center p-5 select-none">
-      <div className="pixel-arcade-panel !border-cyan-400 w-[1120px] max-h-[670px] overflow-y-auto p-5">
-        <div className="flex items-center justify-between border-b-4 border-slate-700 pb-3.5 mb-4 gap-4">
+    <div className="absolute inset-0 z-50 bg-black/88 flex items-center justify-center p-4 select-none">
+      <div className="pixel-arcade-panel !border-cyan-400 w-[1140px] max-h-[680px] overflow-y-auto p-5">
+        <div className="flex items-center justify-between border-b-4 border-slate-700 pb-3 mb-3.5 gap-4">
           <div>
             <h2 className="font-arcade text-[15px] text-cyan-300 arcade-text-shadow-sm">
               LISTA DE COMANDOS E ESPECIAIS
             </h2>
-            <p className="font-arcade text-[8px] text-slate-300 mt-2 arcade-text-shadow-sm">
-              A BARRA ESPECIAL ENCHE AO ATACAR, DEFENDER OU SOFRER GOLPES.
+            <p className="font-arcade text-[8px] text-slate-300 mt-1.5 arcade-text-shadow-sm">
+              {isCombatFiltered
+                ? 'GOLPES DOS LUTADORES EM COMBATE · A BARRA ENCHE AO ATACAR OU DEFENDER.'
+                : 'USE ◀ / ▶ OU CLIQUE PARA VER OS ESPECIAIS DE CADA UM DOS 5 LUTADORES.'}
             </p>
           </div>
           <button
@@ -219,27 +267,23 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
               sound.menuBack();
               onClose();
             }}
-            className="pixel-arcade-btn pixel-btn-active border-white text-black px-4 h-[42px] font-arcade text-[10px] cursor-pointer whitespace-nowrap shrink-0"
+            className="pixel-arcade-btn pixel-btn-active border-white text-black px-4 h-[40px] font-arcade text-[10px] cursor-pointer whitespace-nowrap shrink-0"
           >
             FECHAR (ESC)
           </button>
         </div>
 
         {/* Keyboard Controls Grid — 100% Pixel Bitmap Font */}
-        <div className="grid grid-cols-2 gap-4 mb-4">
-          <div className="bg-[#0d1428] border-[3px] border-sky-400 p-3.5 shadow-[4px_4px_0_#000]">
-            <div className="font-arcade text-[11px] text-sky-300 mb-3 arcade-text-shadow-sm">
+        <div className="grid grid-cols-2 gap-3.5 mb-3.5">
+          <div className="bg-[#0d1428] border-[3px] border-sky-400 p-3 shadow-[4px_4px_0_#000]">
+            <div className="font-arcade text-[10px] text-sky-300 mb-2.5 arcade-text-shadow-sm">
               CONTROLES — JOGADOR 1 (1P)
             </div>
-            <div className="grid grid-cols-[1fr_auto] gap-y-2 gap-x-3 font-arcade text-[8px] leading-relaxed">
+            <div className="grid grid-cols-[1fr_auto] gap-y-1.5 gap-x-3 font-arcade text-[8px] leading-relaxed">
               <span className="text-slate-300">MOVIMENTO</span>
               <span className="text-white text-right">W (PULO) / A / S / D</span>
-              <span className="text-slate-300">SOCO RAPIDO</span>
-              <span className="text-white text-right">G</span>
-              <span className="text-slate-300">CHUTE MEDIO</span>
-              <span className="text-white text-right">H</span>
-              <span className="text-slate-300">ATAQUE PESADO</span>
-              <span className="text-white text-right">Y</span>
+              <span className="text-slate-300">SOCO / CHUTE / PESADO</span>
+              <span className="text-white text-right">G / H / Y</span>
               <span className="text-slate-300">ESPECIAL 1 (50%)</span>
               <span className="text-cyan-300 text-right">J</span>
               <span className="text-slate-300">SUPER ESP 2 (100%)</span>
@@ -249,19 +293,15 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
             </div>
           </div>
 
-          <div className="bg-[#180d14] border-[3px] border-red-500 p-3.5 shadow-[4px_4px_0_#000]">
-            <div className="font-arcade text-[11px] text-red-400 mb-3 arcade-text-shadow-sm">
+          <div className="bg-[#180d14] border-[3px] border-red-500 p-3 shadow-[4px_4px_0_#000]">
+            <div className="font-arcade text-[10px] text-red-400 mb-2.5 arcade-text-shadow-sm">
               CONTROLES — JOGADOR 2 (2P)
             </div>
-            <div className="grid grid-cols-[1fr_auto] gap-y-2 gap-x-3 font-arcade text-[8px] leading-relaxed">
+            <div className="grid grid-cols-[1fr_auto] gap-y-1.5 gap-x-3 font-arcade text-[8px] leading-relaxed">
               <span className="text-slate-300">MOVIMENTO</span>
               <span className="text-white text-right">SETAS (↑ PULO)</span>
-              <span className="text-slate-300">SOCO RAPIDO</span>
-              <span className="text-white text-right">NUMPAD 1</span>
-              <span className="text-slate-300">CHUTE MEDIO</span>
-              <span className="text-white text-right">NUMPAD 2</span>
-              <span className="text-slate-300">ATAQUE PESADO</span>
-              <span className="text-white text-right">NUMPAD 5</span>
+              <span className="text-slate-300">SOCO / CHUTE / PESADO</span>
+              <span className="text-white text-right">NUM 1 / NUM 2 / NUM 5</span>
               <span className="text-slate-300">ESPECIAL 1 (50%)</span>
               <span className="text-cyan-300 text-right">NUMPAD 3</span>
               <span className="text-slate-300">SUPER ESP 2 (100%)</span>
@@ -272,60 +312,180 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
           </div>
         </div>
 
-        {/* Fighters Specials — 100% Pixel Bitmap Font */}
-        <div className="grid grid-cols-2 gap-4">
-          {FIGHTERS_ROSTER.map((f) => (
-            <div
-              key={f.id}
-              className="bg-[#0d1428] border-[3px] border-slate-500 p-3.5 shadow-[4px_4px_0_#000]"
-            >
-              <div className="flex items-center justify-between border-b-2 border-slate-700 pb-2 mb-2.5">
-                <span className="font-arcade text-[11px] text-white arcade-text-shadow-sm">
-                  {f.name}
-                </span>
-                <span className="font-arcade text-[8px] text-amber-300">
-                  {f.archetype.toUpperCase()}
-                </span>
-              </div>
+        {/* Fighters Specials — Dynamic (Active Match Fighters OR All 5 via Arcade Tabs) */}
+        {isCombatFiltered ? (
+          <div
+            className={`grid gap-3.5 ${
+              combatRoster.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+            }`}
+          >
+            {combatRoster.map((f) => {
+              const portraitUrl = assets?.fighters[f.id]?.portraitUrl;
+              return (
+                <div
+                  key={f.id}
+                  className="bg-[#0d1428] border-[3px] border-slate-500 p-3.5 shadow-[4px_4px_0_#000]"
+                >
+                  <div className="flex items-center justify-between border-b-2 border-slate-700 pb-2 mb-2.5 gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {portraitUrl && (
+                        <img
+                          src={portraitUrl}
+                          alt={f.name}
+                          className="w-10 h-10 border-2 border-white bg-[#131d38] object-contain pixelated shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-arcade text-[11px] text-white arcade-text-shadow-sm truncate">
+                          {f.name}
+                        </div>
+                        <div className="font-arcade text-[7px] text-amber-300 mt-1 truncate">
+                          {f.archetype.toUpperCase()}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
 
-              <div className="space-y-3 font-arcade">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[9px] text-cyan-300">
-                      {f.special1.name}
-                    </span>
-                    <span className="text-[8px] text-cyan-200 shrink-0">
-                      50% BARRA
-                    </span>
-                  </div>
-                  <div className="text-[7px] text-slate-300 mt-1.5 leading-relaxed">
-                    {f.special1.summary.toUpperCase()}
-                  </div>
-                  <div className="text-[7px] text-amber-200 mt-1">
-                    1P: {f.special1.commandP1} · 2P: {f.special1.commandP2}
+                  <div className="space-y-2.5 font-arcade">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[9px] text-cyan-300">
+                          {f.special1.name}
+                        </span>
+                        <span className="text-[8px] text-cyan-200 shrink-0">
+                          50% BARRA
+                        </span>
+                      </div>
+                      <div className="text-[7px] text-slate-300 mt-1 leading-relaxed">
+                        {f.special1.summary.toUpperCase()}
+                      </div>
+                      <div className="text-[7px] text-amber-200 mt-1">
+                        1P: {f.special1.commandP1} · 2P: {f.special1.commandP2}
+                      </div>
+                    </div>
+
+                    <div className="border-t-2 border-slate-700 pt-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[9px] text-amber-300">
+                          {f.special2.name}
+                        </span>
+                        <span className="text-[8px] text-yellow-200 shrink-0">
+                          100% SUPER
+                        </span>
+                      </div>
+                      <div className="text-[7px] text-slate-300 mt-1 leading-relaxed">
+                        {f.special2.summary.toUpperCase()}
+                      </div>
+                      <div className="text-[7px] text-amber-200 mt-1">
+                        1P: {f.special2.commandP1} · 2P: {f.special2.commandP2}
+                      </div>
+                    </div>
                   </div>
                 </div>
-
-                <div className="border-t-2 border-slate-700 pt-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[9px] text-amber-300">
-                      {f.special2.name}
-                    </span>
-                    <span className="text-[8px] text-yellow-200 shrink-0">
-                      100% SUPER
-                    </span>
-                  </div>
-                  <div className="text-[7px] text-slate-300 mt-1.5 leading-relaxed">
-                    {f.special2.summary.toUpperCase()}
-                  </div>
-                  <div className="text-[7px] text-amber-200 mt-1">
-                    1P: {f.special2.commandP1} · 2P: {f.special2.commandP2}
-                  </div>
-                </div>
-              </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {/* 5-Fighter Arcade Selector Tabs */}
+            <div className="grid grid-cols-5 gap-2">
+              {FIGHTERS_ROSTER.map((f, idx) => {
+                const active = idx === selectedRosterIdx;
+                const portraitUrl = assets?.fighters[f.id]?.portraitUrl;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      sound.menuMove();
+                      setSelectedRosterIdx(idx);
+                    }}
+                    className={`pixel-arcade-btn h-[46px] px-2.5 flex items-center justify-center gap-2 font-arcade text-[9px] cursor-pointer ${
+                      active
+                        ? 'pixel-btn-active border-white text-black'
+                        : 'bg-[#10172b] border-slate-600 text-slate-200 hover:border-amber-400'
+                    }`}
+                  >
+                    {portraitUrl && (
+                      <img
+                        src={portraitUrl}
+                        alt={f.shortName}
+                        className="w-7 h-7 border border-black/80 bg-[#0b1224] object-contain pixelated shrink-0"
+                      />
+                    )}
+                    <span className="truncate">{f.shortName}</span>
+                  </button>
+                );
+              })}
             </div>
-          ))}
-        </div>
+
+            {/* Active Selected Fighter Details */}
+            {selectedFighter && (
+              <div className="bg-[#0d1428] border-[3px] border-amber-400 p-4 shadow-[4px_4px_0_#000]">
+                <div className="flex items-center justify-between border-b-2 border-slate-700 pb-2.5 mb-3 gap-4">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {assets?.fighters[selectedFighter.id]?.portraitUrl && (
+                      <img
+                        src={assets.fighters[selectedFighter.id].portraitUrl}
+                        alt={selectedFighter.name}
+                        className="w-12 h-12 border-2 border-white bg-[#131d38] object-contain pixelated shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-arcade text-[13px] text-white arcade-text-shadow-sm truncate">
+                        {selectedFighter.name}
+                      </div>
+                      <div className="font-arcade text-[8px] text-amber-300 mt-1 truncate">
+                        {selectedFighter.archetype.toUpperCase()}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="font-arcade text-[8px] text-cyan-200 text-right max-w-[440px] leading-relaxed">
+                    {selectedFighter.victoryQuote.toUpperCase()}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4 font-arcade">
+                  <div className="bg-[#081020] border-2 border-cyan-500/70 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-cyan-300">
+                        {selectedFighter.special1.name}
+                      </span>
+                      <span className="text-[8px] text-cyan-200 shrink-0">
+                        50% BARRA
+                      </span>
+                    </div>
+                    <div className="text-[8px] text-slate-200 mt-2 leading-relaxed">
+                      {selectedFighter.special1.summary.toUpperCase()}
+                    </div>
+                    <div className="text-[7px] text-amber-200 mt-2.5 pt-2 border-t border-slate-700">
+                      1P: {selectedFighter.special1.commandP1} · 2P:{' '}
+                      {selectedFighter.special1.commandP2}
+                    </div>
+                  </div>
+
+                  <div className="bg-[#140d1f] border-2 border-amber-400/80 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-amber-300">
+                        {selectedFighter.special2.name}
+                      </span>
+                      <span className="text-[8px] text-yellow-200 shrink-0">
+                        100% SUPER
+                      </span>
+                    </div>
+                    <div className="text-[8px] text-slate-200 mt-2 leading-relaxed">
+                      {selectedFighter.special2.summary.toUpperCase()}
+                    </div>
+                    <div className="text-[7px] text-amber-200 mt-2.5 pt-2 border-t border-slate-700">
+                      1P: {selectedFighter.special2.commandP1} · 2P:{' '}
+                      {selectedFighter.special2.commandP2}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

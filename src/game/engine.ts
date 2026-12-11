@@ -68,12 +68,17 @@ interface RuntimeFighter {
   broomHitsLanded: number;
   broomDir: 1 | -1;
 
+  // Caio Stamp dash state (Caio Especial 1)
+  stampDashDir: 1 | -1;
+  stampSoundPlayed: boolean;
+
   // Hit & combo tracking
   hitFlashTimer: number;
   comboCount: number;
   comboResetTimer: number;
   scaleX: number;
   scaleY: number;
+  spinAngle: number;
 }
 
 interface KwidTarget {
@@ -158,6 +163,118 @@ interface HitSparkEntity {
   isGuard?: boolean;
 }
 
+interface RatEntity {
+  id: number;
+  kind: 'RAT';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  vx: number;
+  facing: 1 | -1;
+  delay: number;
+  age: number;
+  hitDone: boolean;
+  squeakPlayed: boolean;
+}
+
+interface MiguelEntity {
+  id: number;
+  kind: 'MIGUEL';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  mode: 'GROUND' | 'ANTI_AIR';
+  passedOwner: boolean;
+  hitsRemaining: number;
+  hitCooldown: number;
+  age: number;
+  maxLife: number;
+}
+
+interface WashingMachineEntity {
+  id: number;
+  kind: 'WASHING_MACHINE';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  age: number;
+  duration: number;
+}
+
+interface WhirlpoolEntity {
+  id: number;
+  kind: 'WHIRLPOOL';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  vx: number;
+  facing: 1 | -1;
+  age: number;
+  duration: number;
+  hitTimer: number;
+  hitsLanded: number;
+  maxHits: number;
+  finishedThrow: boolean;
+}
+
+interface StampMarkEntity {
+  id: number;
+  kind: 'STAMP_MARK';
+  x: number;
+  y: number;
+  age: number;
+  duration: number;
+  scale: number;
+}
+
+interface CctvCameraEntity {
+  id: number;
+  kind: 'CCTV_CAM';
+  ownerSlot: 1 | 2;
+  mount: 'left' | 'top' | 'right';
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  aimDuration: number;
+  age: number;
+  duration: number;
+  targetX: number;
+  targetY: number;
+  fired: boolean;
+}
+
+interface LaserShotEntity {
+  id: number;
+  kind: 'LASER_SHOT';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  hitDone: boolean;
+  life: number;
+}
+
+interface CarameloEntity {
+  id: number;
+  kind: 'CARAMELO';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  vx: number;
+  facing: 1 | -1;
+  phase: 'APPROACH' | 'BELT_CHARGE';
+  hitsRemaining: number;
+  hitCooldown: number;
+  age: number;
+  maxLife: number;
+}
+
 interface GuestInterpolatedVfx extends NetVfxState {
   renderX: number;
   renderY: number;
@@ -167,7 +284,15 @@ type VfxEntity =
   | PptSlideEntity
   | PigeonEntity
   | FirePillarEntity
-  | HitSparkEntity;
+  | HitSparkEntity
+  | RatEntity
+  | MiguelEntity
+  | WashingMachineEntity
+  | WhirlpoolEntity
+  | StampMarkEntity
+  | CctvCameraEntity
+  | LaserShotEntity
+  | CarameloEntity;
 
 interface Particle {
   x: number;
@@ -182,7 +307,7 @@ interface Particle {
   gravity: number;
   rotation?: number;
   vRot?: number;
-  shape: 'square' | 'shard' | 'feather' | 'smoke';
+  shape: 'square' | 'shard' | 'feather' | 'smoke' | 'bubble';
 }
 
 interface AmbientMote {
@@ -461,11 +586,14 @@ export class OfficeFighterEngine {
       broomHitCooldown: 0,
       broomHitsLanded: 0,
       broomDir: 1,
+      stampDashDir: 1,
+      stampSoundPlayed: false,
       hitFlashTimer: 0,
       comboCount: 0,
       comboResetTimer: 0,
       scaleX: 1,
       scaleY: 1,
+      spinAngle: 0,
     };
   }
 
@@ -586,6 +714,8 @@ export class OfficeFighterEngine {
     f.comboResetTimer = 0;
     f.scaleX = 1;
     f.scaleY = 1;
+    f.spinAngle = 0;
+    f.stampSoundPlayed = false;
   }
 
   public start(): void {
@@ -695,6 +825,10 @@ export class OfficeFighterEngine {
       hitFlash: Math.round(f.hitFlashTimer * 100) / 100,
       scaleX: Math.round(f.scaleX * 100) / 100,
       scaleY: Math.round(f.scaleY * 100) / 100,
+      spin:
+        Math.abs(f.spinAngle) > 0.01
+          ? Math.round(f.spinAngle * 100) / 100
+          : undefined,
     };
   }
 
@@ -756,6 +890,103 @@ export class OfficeFighterEngine {
           rot: Math.round(v.rotation * 100) / 100,
           alpha: Math.round(Math.max(0, 1 - progress) * 100) / 100,
           isGuard: v.isGuard,
+        });
+      } else if (v.kind === 'RAT') {
+        if (v.delay > 0) continue;
+        out.push({
+          id: v.id,
+          t: 5,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: 1,
+          rot: Math.round(Math.sin(v.age * 34) * 8) / 100,
+        });
+      } else if (v.kind === 'MIGUEL') {
+        out.push({
+          id: v.id,
+          t: v.mode === 'ANTI_AIR' ? 7 : 6,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: 1,
+        });
+      } else if (v.kind === 'WASHING_MACHINE') {
+        const fade =
+          v.age > v.duration - 0.25
+            ? Math.max(0, (v.duration - v.age) / 0.25)
+            : 1;
+        out.push({
+          id: v.id,
+          t: 8,
+          x: Math.round(v.x + Math.sin(v.age * 78) * 5),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: 1,
+          alpha: Math.round(fade * 100) / 100,
+        });
+      } else if (v.kind === 'WHIRLPOOL') {
+        const rise = Math.min(1, v.age / 0.16);
+        const fade =
+          v.age > v.duration - 0.25
+            ? Math.max(0, (v.duration - v.age) / 0.25)
+            : 1;
+        out.push({
+          id: v.id,
+          t: 9,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: Math.floor(v.age * 16) % 2 === 0 ? 1 : -1,
+          scale: Math.round(rise * 100) / 100,
+          alpha: Math.round(fade * 100) / 100,
+        });
+      } else if (v.kind === 'STAMP_MARK') {
+        const p = Math.min(1, v.age / Math.max(0.01, v.duration));
+        out.push({
+          id: v.id,
+          t: 10,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: 1,
+          scale: Math.round(v.scale * (0.75 + p * 0.55) * 100) / 100,
+          alpha: Math.round(Math.max(0, 1 - p * 0.9) * 100) / 100,
+        });
+      } else if (v.kind === 'CCTV_CAM') {
+        const fade =
+          v.age > v.duration - 0.18
+            ? Math.max(0, (v.duration - v.age) / 0.18)
+            : 1;
+        out.push({
+          id: v.id,
+          t: 11,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: v.mount === 'top' ? 0.92 : 1,
+          rot: v.mount === 'top' ? 0.55 * v.facing : 0,
+          alpha: Math.round(fade * 100) / 100,
+          tx: Math.round(v.targetX),
+          ty: Math.round(v.targetY),
+          aiming: !v.fired,
+        });
+      } else if (v.kind === 'LASER_SHOT') {
+        out.push({
+          id: v.id,
+          t: 12,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: 1,
+          scale: 1,
+          rot: Math.round(v.angle * 100) / 100,
+        });
+      } else if (v.kind === 'CARAMELO') {
+        out.push({
+          id: v.id,
+          t: v.phase === 'BELT_CHARGE' ? 14 : 13,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: v.phase === 'BELT_CHARGE' ? 1.24 : 1,
         });
       }
     }
@@ -845,6 +1076,7 @@ export class OfficeFighterEngine {
     f.hitFlashTimer = netF.hitFlash;
     f.scaleX = netF.scaleX;
     f.scaleY = netF.scaleY;
+    f.spinAngle = netF.spin ?? 0;
   }
 
   private applyRemoteGameState(pkt: NetGameStatePacket): void {
@@ -1134,11 +1366,25 @@ export class OfficeFighterEngine {
     if (!f) return false;
     for (const v of this.vfxList) {
       if (v.kind === 'PPT' && v.ownerSlot !== slot && !v.hitDone) {
-        const dist = Math.abs(v.x - f.x);
-        if (dist < 260) return true;
+        if (Math.abs(v.x - f.x) < 260) return true;
       }
       if (v.kind === 'FIRE_PILLAR' && v.ownerSlot !== slot) {
         if (Math.abs(v.x - f.x) < 120) return true;
+      }
+      if (v.kind === 'RAT' && v.ownerSlot !== slot && !v.hitDone && v.delay <= 0) {
+        if (Math.abs(v.x - f.x) < 220) return true;
+      }
+      if (v.kind === 'MIGUEL' && v.ownerSlot !== slot && v.hitsRemaining > 0) {
+        if (Math.abs(v.x - f.x) < 300) return true;
+      }
+      if (v.kind === 'WHIRLPOOL' && v.ownerSlot !== slot) {
+        if (Math.abs(v.x - f.x) < 240) return true;
+      }
+      if (v.kind === 'LASER_SHOT' && v.ownerSlot !== slot && !v.hitDone) {
+        if (Math.hypot(v.x - f.x, v.y - (f.y - 110)) < 270) return true;
+      }
+      if (v.kind === 'CARAMELO' && v.ownerSlot !== slot && v.hitsRemaining > 0) {
+        if (Math.abs(v.x - f.x) < 320) return true;
       }
     }
     return false;
@@ -1165,6 +1411,11 @@ export class OfficeFighterEngine {
       if (f.comboResetTimer <= 0) {
         f.comboCount = 0;
       }
+    }
+
+    // Clear whirlpool spin cleanly whenever fighter lands or recovers
+    if (f.grounded && Math.abs(f.spinAngle) > 0.001) {
+      f.spinAngle = 0;
     }
 
     // Special 1: Will's Broom Rush ("LIMPEZA DO CORREDOR") continuous horizontal sweep
@@ -1204,6 +1455,43 @@ export class OfficeFighterEngine {
       return;
     }
 
+    // Special 1: Caio's Stamp Lunge ("CLIENTE SATISFEITO") — explosive ~260px forward dash
+    if (f.action === 'SPECIAL_1' && f.config.id === 'caio') {
+      if (f.actionTimer <= 0.26) {
+        f.vx = f.stampDashDir * 1000;
+        f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x + f.vx * dt));
+        if (Math.random() < 0.55) {
+          this.particles.push({
+            x: f.x - f.stampDashDir * 24,
+            y: this.getGroundY() - 10 - Math.random() * 18,
+            vx: -f.stampDashDir * (120 + Math.random() * 120),
+            vy: -30 - Math.random() * 70,
+            size: 6 + Math.random() * 5,
+            color: Math.random() < 0.5 ? '#ef4444' : '#f8fafc',
+            alpha: 0.9,
+            life: 0,
+            maxLife: 0.24,
+            gravity: 240,
+            shape: 'square',
+          });
+        }
+      } else {
+        f.vx *= Math.max(0, 1 - dt * 14);
+        f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x + f.vx * dt));
+        if (!f.stampSoundPlayed && !f.moveHasHit) {
+          f.stampSoundPlayed = true;
+          this.playSfx('stamp');
+          this.triggerShake(0.14, 6);
+        }
+      }
+      if (f.actionTimer >= f.actionDuration) {
+        f.vx = 0;
+        f.action = 'IDLE';
+        f.actionTimer = 0;
+      }
+      return;
+    }
+
     // Busy states (attacks, hurt, guard, specials, ko)
     const isBusy =
       f.action === 'PUNCH' ||
@@ -1224,6 +1512,7 @@ export class OfficeFighterEngine {
         if (f.actionTimer >= f.actionDuration) {
           f.action = f.grounded ? 'IDLE' : 'JUMP';
           f.actionTimer = 0;
+          if (f.grounded) f.spinAngle = 0;
         }
       }
       return;
@@ -1378,7 +1667,6 @@ export class OfficeFighterEngine {
 
     if (f.config.id === 'will') {
       // WILL ROCHA — Especial 1: "LIMPEZA DO CORREDOR"
-      // Sweeps rapidly across full horizontal screen with broom (slot 8)
       f.actionDuration = 1.25;
       f.broomHitCooldown = 0;
       f.broomHitsLanded = 0;
@@ -1387,10 +1675,89 @@ export class OfficeFighterEngine {
       f.scaleY = 0.92;
       this.playSfx('broom');
       this.triggerShake(0.25, 6);
+    } else if (f.config.id === 'gabriel') {
+      // GABRIEL — Especial 1: "PRAGA URBANA"
+      // Pose slot 8 (flute), invokes a wave of 5 giant rats hugging the ground!
+      f.actionDuration = 0.72;
+      const gy = this.getGroundY();
+      const originX =
+        f.facing === 1
+          ? Math.max(-75, f.x - 140)
+          : Math.min(CANVAS_WIDTH + 75, f.x + 140);
+      for (let i = 0; i < 5; i++) {
+        this.vfxList.push({
+          id: this.nextVfxId++,
+          kind: 'RAT',
+          ownerSlot: f.slot,
+          x: originX - f.facing * (i * 42),
+          y: gy + 4,
+          vx: f.facing * (760 + (i % 2) * 55),
+          facing: f.facing,
+          delay: i * 0.1,
+          age: 0,
+          hitDone: false,
+          squeakPlayed: false,
+        });
+      }
+      this.playSfx('flute');
+      this.triggerShake(0.18, 5);
+    } else if (f.config.id === 'caio') {
+      // CAIO — Especial 1: "CLIENTE SATISFEITO"
+      // Pose slot 8 (giant stamp), explosive ~260px lunge forward with heavy hit-stop!
+      f.actionDuration = 0.56;
+      f.stampDashDir = f.facing;
+      f.stampSoundPlayed = false;
+      f.scaleX = 1.14;
+      f.scaleY = 0.9;
+      this.playSfx('whiff');
+      this.triggerShake(0.14, 5);
+    } else if (f.config.id === 'edgar') {
+      // EDGAR — Especial 1: "CIRCUITO FECHADO"
+      // Pose slot 8 (smartphone), spawns 3 CCTV cameras (left, top center, right) with 350ms red laser lock-on!
+      f.actionDuration = 0.72;
+      const target = this.getPrimaryTargetPosition(f);
+      const tx = target.x;
+      const ty = target.y - (this.kwid.active ? 95 : 115);
+
+      const camConfigs: Array<{
+        mount: 'left' | 'top' | 'right';
+        x: number;
+        y: number;
+        facing: 1 | -1;
+        aimDuration: number;
+      }> = [
+        { mount: 'left', x: 76, y: 210, facing: 1, aimDuration: 0.34 },
+        {
+          mount: 'top',
+          x: CANVAS_WIDTH / 2,
+          y: 112,
+          facing: tx >= CANVAS_WIDTH / 2 ? 1 : -1,
+          aimDuration: 0.4,
+        },
+        { mount: 'right', x: CANVAS_WIDTH - 76, y: 210, facing: -1, aimDuration: 0.46 },
+      ];
+
+      for (const cam of camConfigs) {
+        this.vfxList.push({
+          id: this.nextVfxId++,
+          kind: 'CCTV_CAM',
+          ownerSlot: f.slot,
+          mount: cam.mount,
+          x: cam.x,
+          y: cam.y,
+          facing: cam.facing,
+          aimDuration: cam.aimDuration,
+          age: 0,
+          duration: cam.aimDuration + 0.38,
+          targetX: tx,
+          targetY: ty,
+          fired: false,
+        });
+      }
+      this.playSfx('cctvBeep');
+      this.triggerShake(0.15, 4);
     } else {
       // PAULO — Especial 1: "PPT"
-      // Pose slot 8 (laptop), spawns 5 PowerPoint slides from Paulo's screen edge
-      // crossing behind & in front of him at varied heights!
       f.actionDuration = 0.62;
       const startX = f.facing === 1 ? -110 : CANVAS_WIDTH + 110;
       const gy = this.getGroundY();
@@ -1438,16 +1805,16 @@ export class OfficeFighterEngine {
     this.superFreezeTimer = 0.44;
     this.superCasterSlot = f.slot;
     this.screenFlashAlpha = 0.65;
-    this.screenFlashColor = f.config.id === 'will' ? '#38bdf8' : '#f97316';
+    this.screenFlashColor = f.config.accentColor;
     this.superFlashBanner = `SUPER! ${f.config.special2.name}!`;
     this.playSfx('super');
     this.triggerShake(0.35, 10);
 
     const targetPos = this.getPrimaryTargetPosition(f);
+    const gy = this.getGroundY();
 
     if (f.config.id === 'will') {
       // WILL ROCHA — Super: "POMPO CLOUD"
-      // Pose slot 9 (arms raised), summons 7 furious pigeons (vfx[0]) diving around target for 6 hits!
       f.actionDuration = 1.05;
       this.playSfx('pigeon');
 
@@ -1474,15 +1841,101 @@ export class OfficeFighterEngine {
           life: 0,
           maxLife: 1.55,
           hitTimer: 0.14 + i * 0.11,
-          // Distribute 6 frantic hits across the 7-pigeon swarm (first 6 pigeons carry a guaranteed hit burst)
           hitsRemaining: i < 6 ? 1 : 0,
           facing: fromLeft ? 1 : -1,
           scale: 0.92 + (i % 3) * 0.12,
         });
       }
+    } else if (f.config.id === 'gabriel') {
+      // GABRIEL — Super: "MIGUELITO"
+      // Pose slot 9 (crouched with back turned calling Miguel), Miguel sprints from back edge!
+      // Automatically stands back up (IDLE) once Miguel passes Gabriel!
+      f.actionDuration = 1.05;
+      this.playSfx('miguel');
+
+      const startX = f.facing === 1 ? -115 : CANVAS_WIDTH + 115;
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'MIGUEL',
+        ownerSlot: f.slot,
+        x: startX,
+        y: gy + 4,
+        vx: f.facing * 1240,
+        vy: 0,
+        facing: f.facing,
+        mode: 'GROUND',
+        passedOwner: false,
+        hitsRemaining: 2,
+        hitCooldown: 0,
+        age: 0,
+        maxLife: 1.65,
+      });
+    } else if (f.config.id === 'caio') {
+      // CAIO — Super: "CICLO PESADO"
+      // Pose slot 9, invokes rumbling Industrial Washing Machine + Giant Water/Soap Whirlpool!
+      f.actionDuration = 1.15;
+      this.playSfx('whirlpool');
+
+      const washerX = Math.max(
+        STAGE_LEFT + 20,
+        Math.min(STAGE_RIGHT - 20, f.x + f.facing * 125)
+      );
+      const vortexX = this.kwid.active
+        ? this.kwid.x
+        : Math.max(
+            STAGE_LEFT + 70,
+            Math.min(STAGE_RIGHT - 70, f.x + f.facing * 310)
+          );
+
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'WASHING_MACHINE',
+        ownerSlot: f.slot,
+        x: washerX,
+        y: gy + 6,
+        facing: f.facing,
+        age: 0,
+        duration: 1.72,
+      });
+
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'WHIRLPOOL',
+        ownerSlot: f.slot,
+        x: vortexX,
+        y: gy + 8,
+        vx: this.kwid.active ? 0 : f.facing * 88,
+        facing: f.facing,
+        age: 0,
+        duration: 1.65,
+        hitTimer: 0.08,
+        hitsLanded: 0,
+        maxHits: 6,
+        finishedThrow: false,
+      });
+    } else if (f.config.id === 'edgar') {
+      // EDGAR — Super: "VIGIA CARAMELO"
+      // Pose slot 9 (holding belt out), Caramelo runs from behind Edgar, bites belt at Edgar's front & charges!
+      f.actionDuration = 1.0;
+      this.playSfx('caramelo');
+
+      const startX = f.facing === 1 ? -125 : CANVAS_WIDTH + 125;
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'CARAMELO',
+        ownerSlot: f.slot,
+        x: startX,
+        y: gy + 4,
+        vx: f.facing * 980,
+        facing: f.facing,
+        phase: 'APPROACH',
+        hitsRemaining: 2,
+        hitCooldown: 0,
+        age: 0,
+        maxLife: 1.9,
+      });
     } else {
       // PAULO — Super: "CHURRAS"
-      // Pose slot 9 (BBQ apron + tongs), erupts 3 giant flame pillars (vfx[3]) directly beneath target's feet!
       f.actionDuration = 1.05;
       this.playSfx('churras');
 
@@ -1497,7 +1950,7 @@ export class OfficeFighterEngine {
           kind: 'FIRE_PILLAR',
           ownerSlot: f.slot,
           x: pillarX,
-          y: this.getGroundY() + 6,
+          y: gy + 6,
           delay: idx * 0.14,
           age: 0,
           duration: 0.95,
@@ -1555,6 +2008,52 @@ export class OfficeFighterEngine {
         if (hit) {
           attacker.broomHitsLanded += 1;
           attacker.broomHitCooldown = 0.13;
+        }
+      }
+      return;
+    }
+
+    // 1B. Caio's Stamp Lunge ("CLIENTE SATISFEITO") heavy impact hitbox
+    if (attacker.action === 'SPECIAL_1' && attacker.config.id === 'caio') {
+      if (
+        !attacker.moveHasHit &&
+        attacker.actionTimer >= 0.08 &&
+        attacker.actionTimer <= 0.36
+      ) {
+        const box = {
+          left:
+            attacker.stampDashDir === 1 ? attacker.x - 10 : attacker.x - 168,
+          right:
+            attacker.stampDashDir === 1 ? attacker.x + 168 : attacker.x + 10,
+          top: attacker.y - 195,
+          bottom: attacker.y,
+        };
+        const hit = this.applyAttackBoxToTargets(attacker, box, {
+          damage: this.kwid.active ? 26 : 20,
+          knockbackX: 520,
+          knockbackY: -220,
+          hitstop: 0.09,
+          hitstun: 0.46,
+          isHeavy: true,
+          isSpecial: true,
+          hitType: 'stamp',
+        });
+        if (hit) {
+          attacker.moveHasHit = true;
+          attacker.stampSoundPlayed = true;
+          this.playSfx('stamp');
+          this.triggerShake(0.28, 12);
+          const impactX = attacker.x + attacker.stampDashDir * 95;
+          const impactY = attacker.y - 112;
+          this.vfxList.push({
+            id: this.nextVfxId++,
+            kind: 'STAMP_MARK',
+            x: impactX,
+            y: impactY,
+            age: 0,
+            duration: 0.42,
+            scale: 1.2,
+          });
         }
       }
       return;
@@ -1629,7 +2128,20 @@ export class OfficeFighterEngine {
       isSpecial: boolean;
       meterGainHit?: number;
       meterGainBlock?: number;
-      hitType: 'punch' | 'kick' | 'heavy' | 'broom' | 'ppt' | 'pigeon' | 'fire';
+      hitType:
+        | 'punch'
+        | 'kick'
+        | 'heavy'
+        | 'broom'
+        | 'ppt'
+        | 'pigeon'
+        | 'fire'
+        | 'rat'
+        | 'miguel'
+        | 'stamp'
+        | 'whirlpool'
+        | 'laser'
+        | 'caramelo';
     }
   ): boolean {
     if (this.kwid.active) {
@@ -1710,7 +2222,20 @@ export class OfficeFighterEngine {
       isSpecial: boolean;
       meterGainHit?: number;
       meterGainBlock?: number;
-      hitType: 'punch' | 'kick' | 'heavy' | 'broom' | 'ppt' | 'pigeon' | 'fire';
+      hitType:
+        | 'punch'
+        | 'kick'
+        | 'heavy'
+        | 'broom'
+        | 'ppt'
+        | 'pigeon'
+        | 'fire'
+        | 'rat'
+        | 'miguel'
+        | 'stamp'
+        | 'whirlpool'
+        | 'laser'
+        | 'caramelo';
     },
     sparkX: number,
     sparkY: number
@@ -1807,9 +2332,17 @@ export class OfficeFighterEngine {
     }
 
     // SFX by hit type
-    if (hitInfo.hitType === 'heavy' || hitInfo.hitType === 'fire') {
+    if (
+      hitInfo.hitType === 'heavy' ||
+      hitInfo.hitType === 'fire' ||
+      hitInfo.hitType === 'miguel' ||
+      hitInfo.hitType === 'caramelo'
+    ) {
       this.playSfx('heavy');
-    } else if (hitInfo.hitType === 'kick') {
+    } else if (hitInfo.hitType === 'stamp') {
+      // Dedicated stamp slam SFX plays from Caio Special 1
+      this.playSfx('heavy');
+    } else if (hitInfo.hitType === 'kick' || hitInfo.hitType === 'laser') {
       this.playSfx('kick');
     } else {
       this.playSfx('punch');
@@ -1840,7 +2373,20 @@ export class OfficeFighterEngine {
       isHeavy: boolean;
       isSpecial: boolean;
       meterGainHit?: number;
-      hitType: 'punch' | 'kick' | 'heavy' | 'broom' | 'ppt' | 'pigeon' | 'fire';
+      hitType:
+        | 'punch'
+        | 'kick'
+        | 'heavy'
+        | 'broom'
+        | 'ppt'
+        | 'pigeon'
+        | 'fire'
+        | 'rat'
+        | 'miguel'
+        | 'stamp'
+        | 'whirlpool'
+        | 'laser'
+        | 'caramelo';
     },
     sparkX: number,
     sparkY: number
@@ -2121,6 +2667,500 @@ export class OfficeFighterEngine {
         if (v.age < v.duration) {
           next.push(v);
         }
+        continue;
+      }
+
+      if (v.kind === 'RAT') {
+        if (v.delay > 0) {
+          v.delay -= dt;
+          next.push(v);
+          continue;
+        }
+        v.age += dt;
+        if (!v.squeakPlayed) {
+          v.squeakPlayed = true;
+          this.playSfx('rat');
+        }
+        v.x += v.vx * dt;
+        const gy = this.getGroundY();
+        v.y = gy + 4;
+
+        // Scurry dust puffs
+        if (Math.random() < 0.35) {
+          this.particles.push({
+            x: v.x - v.facing * 26,
+            y: gy - 6,
+            vx: -v.facing * (60 + Math.random() * 70),
+            vy: -25 - Math.random() * 45,
+            size: 5,
+            color: '#cbd5e1',
+            alpha: 0.85,
+            life: 0,
+            maxLife: 0.24,
+            gravity: 220,
+            shape: 'square',
+          });
+        }
+
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+        if (!v.hitDone && owner) {
+          const box = {
+            left: v.x - 44,
+            right: v.x + 44,
+            top: gy - 72,
+            bottom: gy + 4,
+          };
+          const hit = this.applyAttackBoxToTargets(owner, box, {
+            damage: 5,
+            knockbackX: 115,
+            knockbackY: 0,
+            hitstop: 0.03,
+            hitstun: 0.25,
+            isHeavy: false,
+            isSpecial: true,
+            hitType: 'rat',
+          });
+          if (hit) {
+            v.hitDone = true;
+            this.playSfx('rat');
+          }
+        }
+
+        const offScreen =
+          (v.facing === 1 && v.x > CANVAS_WIDTH + 160) ||
+          (v.facing === -1 && v.x < -160);
+        if (!v.hitDone && !offScreen && v.age < 2.4) {
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'MIGUEL') {
+        v.age += dt;
+        v.hitCooldown = Math.max(0, v.hitCooldown - dt);
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+        const opp = v.ownerSlot === 1 ? this.p2 : this.p1;
+        const gy = this.getGroundY();
+
+        // Once Miguel passes Gabriel, Gabriel stands back up (IDLE) facing the rival!
+        if (owner && !v.passedOwner) {
+          const passed =
+            (v.facing === 1 && v.x >= owner.x + 25) ||
+            (v.facing === -1 && v.x <= owner.x - 25);
+          if (passed) {
+            v.passedOwner = true;
+            if (owner.action === 'SPECIAL_2') {
+              owner.action = 'IDLE';
+              owner.actionTimer = 0;
+              const target = this.getPrimaryTargetPosition(owner);
+              owner.facing = target.x >= owner.x ? 1 : -1;
+            }
+          }
+        }
+
+        // Anti-Air Intelligence: if opponent jumps (y < groundY - 35), Miguel leaps diagonally upward to intercept!
+        if (
+          v.mode === 'GROUND' &&
+          !this.kwid.active &&
+          opp &&
+          opp.action !== 'KO' &&
+          opp.y < gy - 35
+        ) {
+          const aheadOfMiguel = (opp.x - v.x) * v.facing > -60;
+          if (aheadOfMiguel && Math.abs(opp.x - v.x) < 460) {
+            v.mode = 'ANTI_AIR';
+            const aimX = opp.x + opp.vx * 0.1;
+            const aimY = opp.y - 105;
+            const dx = aimX - v.x;
+            const dy = aimY - (v.y - 45);
+            const len = Math.max(1, Math.hypot(dx, dy));
+            const speed = 1360;
+            v.vx = (dx / len) * speed;
+            v.vy = Math.min(-340, (dy / len) * speed);
+            v.facing = v.vx >= 0 ? 1 : -1;
+            this.playSfx('miguel');
+          }
+        }
+
+        v.x += v.vx * dt;
+        v.y += v.vy * dt;
+
+        // Speed trail particles
+        if (Math.random() < 0.65) {
+          this.particles.push({
+            x: v.x - v.facing * 35,
+            y: v.y - 36 + (Math.random() - 0.5) * 32,
+            vx: -v.facing * (120 + Math.random() * 140),
+            vy: -30 - Math.random() * 60,
+            size: 6 + Math.random() * 5,
+            color: Math.random() < 0.5 ? '#ffffff' : '#a3e635',
+            alpha: 0.9,
+            life: 0,
+            maxLife: 0.25,
+            gravity: 160,
+            shape: 'square',
+          });
+        }
+
+        if (owner && v.hitsRemaining > 0 && v.hitCooldown <= 0) {
+          const box =
+            v.mode === 'ANTI_AIR'
+              ? {
+                  left: v.x - 75,
+                  right: v.x + 75,
+                  top: v.y - 135,
+                  bottom: v.y + 15,
+                }
+              : {
+                  left: v.x - 72,
+                  right: v.x + 72,
+                  top: v.y - 120,
+                  bottom: v.y + 6,
+                };
+          const isFinalHit = v.hitsRemaining === 1;
+          const hit = this.applyAttackBoxToTargets(owner, box, {
+            damage: this.kwid.active ? 17 : 14,
+            knockbackX: isFinalHit ? 470 : 180,
+            knockbackY: isFinalHit ? -360 : -140,
+            hitstop: isFinalHit ? 0.08 : 0.04,
+            hitstun: 0.42,
+            isHeavy: true,
+            isSpecial: true,
+            hitType: 'miguel',
+          });
+          if (hit) {
+            v.hitsRemaining -= 1;
+            v.hitCooldown = 0.08;
+            this.triggerShake(0.24, 11);
+          }
+        }
+
+        const offScreen =
+          v.x > CANVAS_WIDTH + 220 ||
+          v.x < -220 ||
+          v.y < -180 ||
+          v.y > CANVAS_HEIGHT + 160;
+        if (!offScreen && v.age < v.maxLife) {
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'WASHING_MACHINE') {
+        v.age += dt;
+        // Sudsy water droplets flying off rumbling industrial washing machine
+        if (Math.random() < 0.5) {
+          this.particles.push({
+            x: v.x + (Math.random() - 0.5) * 110,
+            y: v.y - 60 - Math.random() * 90,
+            vx: v.facing * (70 + Math.random() * 140),
+            vy: -90 - Math.random() * 130,
+            size: 7 + Math.random() * 6,
+            color: Math.random() < 0.5 ? '#e0f2fe' : '#38bdf8',
+            alpha: 0.95,
+            life: 0,
+            maxLife: 0.48,
+            gravity: 340,
+            shape: 'bubble',
+          });
+        }
+        if (v.age < v.duration) {
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'WHIRLPOOL') {
+        v.age += dt;
+        v.x = Math.max(
+          STAGE_LEFT + 60,
+          Math.min(STAGE_RIGHT - 60, v.x + v.vx * dt)
+        );
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+        const opp = v.ownerSlot === 1 ? this.p2 : this.p1;
+        const gy = this.getGroundY();
+
+        // Abundant white & light-blue pixel soap bubbles spiraling out!
+        if (Math.random() < 0.85) {
+          const angle = Math.random() * Math.PI * 2;
+          this.particles.push({
+            x: v.x + Math.cos(angle) * (40 + Math.random() * 75),
+            y: gy - 30 - Math.random() * 240,
+            vx: Math.cos(angle) * 110 + (Math.random() - 0.5) * 60,
+            vy: -130 - Math.random() * 180,
+            size: 7 + Math.random() * 8,
+            color: Math.random() < 0.55 ? '#ffffff' : '#7dd3fc',
+            alpha: 0.95,
+            life: 0,
+            maxLife: 0.55,
+            gravity: -40,
+            shape: 'bubble',
+          });
+        }
+
+        // Suction pull + airborne spin on rival fighter!
+        if (!this.kwid.active && opp && opp.action !== 'KO' && !v.finishedThrow) {
+          const dx = v.x - opp.x;
+          if (Math.abs(dx) < 350 && v.age < v.duration - 0.2) {
+            const pullStrength = Math.abs(dx) < 145 ? 11 : 4.8;
+            opp.x = Math.max(
+              STAGE_LEFT,
+              Math.min(STAGE_RIGHT, opp.x + dx * Math.min(1, dt * pullStrength))
+            );
+            if (Math.abs(dx) < 150 && v.hitsLanded > 0) {
+              // Lift into the air and spin inside the soap tornado!
+              const desiredY = gy - 125 + Math.sin(v.age * 16) * 28;
+              opp.y += (desiredY - opp.y) * Math.min(1, dt * 10);
+              opp.vy = -40;
+              opp.grounded = false;
+              opp.spinAngle += dt * 17;
+            }
+          }
+        }
+
+        // Multi-hit spin cycle (5-6 hits, final hit hurls opponent far away!)
+        if (owner && v.hitsLanded < v.maxHits && v.age < v.duration - 0.16) {
+          v.hitTimer -= dt;
+          if (v.hitTimer <= 0) {
+            const box = {
+              left: v.x - 135,
+              right: v.x + 135,
+              top: gy - 315,
+              bottom: gy + 10,
+            };
+            const isFinal = v.hitsLanded === v.maxHits - 1;
+            const hit = this.applyAttackBoxToTargets(owner, box, {
+              damage: this.kwid.active ? 6 : isFinal ? 9 : 4,
+              knockbackX: isFinal ? 620 : 18,
+              knockbackY: isFinal ? -440 : -110,
+              hitstop: isFinal ? 0.085 : 0.025,
+              hitstun: isFinal ? 0.52 : 0.34,
+              isHeavy: isFinal,
+              isSpecial: true,
+              hitType: 'whirlpool',
+            });
+            if (hit) {
+              v.hitsLanded += 1;
+              v.hitTimer = 0.2;
+              this.triggerShake(isFinal ? 0.28 : 0.1, isFinal ? 12 : 5);
+              if (isFinal) {
+                v.finishedThrow = true;
+                if (opp) {
+                  opp.spinAngle = 0;
+                  opp.vx = v.facing * 620;
+                  opp.vy = -440;
+                  opp.grounded = false;
+                }
+              }
+            } else {
+              v.hitTimer = 0.06;
+            }
+          }
+        }
+
+        if (v.age >= v.duration) {
+          if (opp && Math.abs(opp.spinAngle) > 0.01) {
+            opp.spinAngle = 0;
+            opp.vx = v.facing * 420;
+            opp.vy = -320;
+          }
+        } else {
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'STAMP_MARK') {
+        v.age += dt;
+        if (v.age < v.duration) {
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'CCTV_CAM') {
+        v.age += dt;
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+        if (owner && !v.fired) {
+          // Continuously track opponent with the red laser sight during lock-on!
+          const target = this.getPrimaryTargetPosition(owner);
+          v.targetX = target.x;
+          v.targetY = target.y - (this.kwid.active ? 95 : 115);
+          if (v.mount === 'top') {
+            v.facing = v.targetX >= v.x ? 1 : -1;
+          }
+
+          if (v.age >= v.aimDuration) {
+            v.fired = true;
+            const lensX = v.x + v.facing * 32;
+            const lensY = v.y + (v.mount === 'top' ? 28 : 12);
+            const dx = v.targetX - lensX;
+            const dy = v.targetY - lensY;
+            const len = Math.max(1, Math.hypot(dx, dy));
+            const speed = 1360;
+            const angle = Math.atan2(dy, dx);
+
+            this.vfxList.push({
+              id: this.nextVfxId++,
+              kind: 'LASER_SHOT',
+              ownerSlot: v.ownerSlot,
+              x: lensX,
+              y: lensY,
+              vx: (dx / len) * speed,
+              vy: (dy / len) * speed,
+              angle,
+              hitDone: false,
+              life: 1.4,
+            });
+            this.playSfx('laser');
+            this.triggerShake(0.1, 4);
+          }
+        }
+
+        if (v.age < v.duration) {
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'LASER_SHOT') {
+        v.x += v.vx * dt;
+        v.y += v.vy * dt;
+        v.life -= dt;
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+
+        if (Math.random() < 0.6) {
+          this.particles.push({
+            x: v.x,
+            y: v.y,
+            vx: -v.vx * 0.08 + (Math.random() - 0.5) * 60,
+            vy: -v.vy * 0.08 + (Math.random() - 0.5) * 60,
+            size: 5,
+            color: Math.random() < 0.5 ? '#ef4444' : '#fca5a5',
+            alpha: 0.95,
+            life: 0,
+            maxLife: 0.18,
+            gravity: 0,
+            shape: 'square',
+          });
+        }
+
+        if (!v.hitDone && owner) {
+          const box = {
+            left: v.x - 34,
+            right: v.x + 34,
+            top: v.y - 34,
+            bottom: v.y + 34,
+          };
+          const hit = this.applyAttackBoxToTargets(owner, box, {
+            damage: this.kwid.active ? 9 : 7,
+            knockbackX: 165,
+            knockbackY: -60,
+            hitstop: 0.035,
+            hitstun: 0.27,
+            isHeavy: false,
+            isSpecial: true,
+            hitType: 'laser',
+          });
+          if (hit) {
+            v.hitDone = true;
+          }
+        }
+
+        const offScreen =
+          v.x < -140 ||
+          v.x > CANVAS_WIDTH + 140 ||
+          v.y < -140 ||
+          v.y > CANVAS_HEIGHT + 140;
+        if (!v.hitDone && !offScreen && v.life > 0) {
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'CARAMELO') {
+        v.age += dt;
+        v.hitCooldown = Math.max(0, v.hitCooldown - dt);
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+        const gy = this.getGroundY();
+        v.y = gy + 4;
+
+        // Phase 1 -> Phase 2: Upon reaching the front of Edgar, Caramelo bites the belt and blasts forward!
+        if (v.phase === 'APPROACH' && owner) {
+          const reachedFront =
+            (v.facing === 1 && v.x >= owner.x + 52) ||
+            (v.facing === -1 && v.x <= owner.x - 52);
+          if (reachedFront) {
+            v.phase = 'BELT_CHARGE';
+            v.vx = v.facing * 1280;
+            this.playSfx('caramelo');
+            this.triggerShake(0.24, 9);
+            if (owner.action === 'SPECIAL_2') {
+              owner.action = 'IDLE';
+              owner.actionTimer = 0;
+            }
+          }
+        }
+
+        v.x += v.vx * dt;
+
+        // Explosive golden/dust sprint particles during belt charge
+        if (Math.random() < (v.phase === 'BELT_CHARGE' ? 0.85 : 0.45)) {
+          this.particles.push({
+            x: v.x - v.facing * 52,
+            y: gy - 18 - Math.random() * 85,
+            vx: -v.facing * (140 + Math.random() * 190),
+            vy: -40 - Math.random() * 110,
+            size: 6 + Math.random() * 6,
+            color:
+              v.phase === 'BELT_CHARGE' && Math.random() < 0.55
+                ? '#f59e0b'
+                : '#fde68a',
+            alpha: 0.95,
+            life: 0,
+            maxLife: 0.3,
+            gravity: 220,
+            shape: 'square',
+          });
+        }
+
+        // Giant unstoppable hitbox (hits grounded AND mid-jump opponents + Kwid!)
+        if (
+          v.phase === 'BELT_CHARGE' &&
+          owner &&
+          v.hitsRemaining > 0 &&
+          v.hitCooldown <= 0
+        ) {
+          const box = {
+            left: v.x - 108,
+            right: v.x + 108,
+            top: gy - 230,
+            bottom: gy + 6,
+          };
+          const isFinal = v.hitsRemaining === 1;
+          const hit = this.applyAttackBoxToTargets(owner, box, {
+            damage: this.kwid.active ? 19 : 15,
+            knockbackX: isFinal ? 600 : 210,
+            knockbackY: isFinal ? -360 : -150,
+            hitstop: isFinal ? 0.085 : 0.04,
+            hitstun: 0.48,
+            isHeavy: true,
+            isSpecial: true,
+            hitType: 'caramelo',
+          });
+          if (hit) {
+            v.hitsRemaining -= 1;
+            v.hitCooldown = 0.085;
+            this.triggerShake(0.3, 13);
+          }
+        }
+
+        const offScreen =
+          (v.facing === 1 && v.x > CANVAS_WIDTH + 240) ||
+          (v.facing === -1 && v.x < -240);
+        if (!offScreen && v.age < v.maxLife) {
+          next.push(v);
+        }
       }
     }
 
@@ -2330,7 +3370,14 @@ export class OfficeFighterEngine {
     hitType: string,
     dir: number
   ): void {
-    const count = hitType === 'heavy' || hitType === 'fire' ? 14 : 8;
+    const count =
+      hitType === 'heavy' ||
+      hitType === 'fire' ||
+      hitType === 'stamp' ||
+      hitType === 'caramelo' ||
+      hitType === 'miguel'
+        ? 14
+        : 8;
     const colors =
       hitType === 'fire'
         ? ['#fde047', '#f97316', '#ef4444']
@@ -2338,7 +3385,13 @@ export class OfficeFighterEngine {
           ? ['#38bdf8', '#f97316', '#ffffff']
           : hitType === 'pigeon'
             ? ['#ffffff', '#cbd5e1', '#94a3b8']
-            : ['#fef08a', '#fb923c', '#ffffff'];
+            : hitType === 'whirlpool'
+              ? ['#ffffff', '#7dd3fc', '#38bdf8']
+              : hitType === 'stamp' || hitType === 'laser'
+                ? ['#ef4444', '#fca5a5', '#fde047']
+                : hitType === 'caramelo' || hitType === 'miguel'
+                  ? ['#fde047', '#f59e0b', '#ffffff']
+                  : ['#fef08a', '#fb923c', '#ffffff'];
 
     for (let i = 0; i < count; i++) {
       this.particles.push({
@@ -2351,8 +3404,13 @@ export class OfficeFighterEngine {
         alpha: 1,
         life: 0,
         maxLife: 0.35 + Math.random() * 0.25,
-        gravity: 720,
-        shape: hitType === 'pigeon' ? 'feather' : 'square',
+        gravity: hitType === 'whirlpool' ? 200 : 720,
+        shape:
+          hitType === 'pigeon'
+            ? 'feather'
+            : hitType === 'whirlpool'
+              ? 'bubble'
+              : 'square',
       });
     }
   }
@@ -2532,8 +3590,7 @@ export class OfficeFighterEngine {
         const ringT = 1 - this.superFreezeTimer / 0.44;
         const radius = 60 + ringT * 260;
         ctx.save();
-        ctx.strokeStyle =
-          caster.config.id === 'will' ? '#38bdf8' : '#f97316';
+        ctx.strokeStyle = caster.config.accentColor;
         ctx.lineWidth = 8;
         ctx.beginPath();
         ctx.arc(caster.x, caster.y - 120, radius, 0, Math.PI * 2);
@@ -2728,8 +3785,21 @@ export class OfficeFighterEngine {
       ctx.filter = 'brightness(2.2) contrast(1.1)';
     }
 
-    // Bottom-center anchoring strictly at (0, 0)
-    ctx.drawImage(cell.canvas, Math.round(-drawW / 2), -drawH, drawW, drawH);
+    // Mid-air whirlpool spin rotation (Caio CICLO PESADO)
+    if (Math.abs(f.spinAngle) > 0.01) {
+      ctx.translate(0, Math.round(-drawH * 0.5));
+      ctx.rotate(f.spinAngle);
+      ctx.drawImage(
+        cell.canvas,
+        Math.round(-drawW / 2),
+        Math.round(-drawH / 2),
+        drawW,
+        drawH
+      );
+    } else {
+      // Bottom-center anchoring strictly at (0, 0)
+      ctx.drawImage(cell.canvas, Math.round(-drawW / 2), -drawH, drawW, drawH);
+    }
     ctx.filter = 'none';
 
     // Guard shield arc feedback
@@ -2867,6 +3937,121 @@ export class OfficeFighterEngine {
           );
           ctx.filter = 'none';
           ctx.restore();
+          continue;
+        }
+        if (v.t === 5) {
+          // Gabriel Rat
+          const cell = this.assets.gabrielVfx[0];
+          if (!cell) continue;
+          const w = 104;
+          const h = Math.round((cell.height / cell.width) * w);
+          ctx.save();
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, 1);
+          ctx.rotate(v.rot ?? 0);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 6 || v.t === 7) {
+          // Gabriel Miguel (6=ground run, 7=diagonal anti-air jump)
+          const cell = this.assets.gabrielVfx[v.t === 7 ? 2 : 1];
+          if (!cell) continue;
+          const w = v.t === 7 ? 158 : 148;
+          const h = Math.round((cell.height / cell.width) * w);
+          ctx.save();
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, 1);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 8) {
+          // Caio Washing Machine
+          const cell = this.assets.caioVfx[0];
+          if (!cell) continue;
+          const h = 195;
+          const w = Math.round((cell.width / cell.height) * h);
+          ctx.save();
+          ctx.globalAlpha = v.alpha ?? 1;
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, 1);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 9) {
+          // Caio Water & Soap Whirlpool
+          const cell = this.assets.caioVfx[1];
+          if (!cell) continue;
+          const h = Math.round(310 * Math.max(0.2, v.scale));
+          const w = Math.round((cell.width / cell.height) * h);
+          ctx.save();
+          ctx.globalAlpha = v.alpha ?? 1;
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, 1);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 10) {
+          // Caio Red Stamp Explosion Mark
+          const cell = this.assets.caioVfx[2];
+          if (!cell) continue;
+          const size = Math.round(168 * v.scale);
+          ctx.save();
+          ctx.globalAlpha = v.alpha ?? 1;
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.drawImage(
+            cell.canvas,
+            Math.round(-size / 2),
+            Math.round(-size / 2),
+            size,
+            size
+          );
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 11) {
+          // Edgar CCTV Camera + red aiming laser sight
+          this.drawCctvCameraAndLaser(
+            ctx,
+            v.renderX,
+            v.renderY,
+            v.facing,
+            v.scale,
+            v.rot ?? 0,
+            v.alpha ?? 1,
+            Boolean(v.aiming),
+            v.tx ?? v.renderX,
+            v.ty ?? v.renderY
+          );
+          continue;
+        }
+        if (v.t === 12) {
+          // Edgar Laser Blast
+          const cell = this.assets.edgarVfx[1];
+          if (!cell) continue;
+          const w = 152;
+          const h = Math.round((cell.height / cell.width) * w);
+          ctx.save();
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.rotate(v.rot ?? 0);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 13 || v.t === 14) {
+          // Edgar Caramelo (13=run, 14=belt charge)
+          const cell = this.assets.edgarVfx[v.t === 14 ? 3 : 2];
+          if (!cell) continue;
+          const w = Math.round((v.t === 14 ? 196 : 162) * v.scale);
+          const h = Math.round((cell.height / cell.width) * w);
+          ctx.save();
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, 1);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+          ctx.restore();
         }
       }
       return;
@@ -2957,8 +4142,230 @@ export class OfficeFighterEngine {
         );
         ctx.filter = 'none';
         ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'RAT') {
+        if (v.delay > 0) continue;
+        const cell = this.assets.gabrielVfx[0];
+        if (!cell) continue;
+        const w = 104;
+        const h = Math.round((cell.height / cell.width) * w);
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath();
+        ctx.ellipse(Math.round(v.x), Math.round(v.y - 3), 38, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.scale(v.facing, 1);
+        ctx.rotate(Math.sin(v.age * 34) * 0.08);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'MIGUEL') {
+        const cell = this.assets.gabrielVfx[v.mode === 'ANTI_AIR' ? 2 : 1];
+        if (!cell) continue;
+        const w = v.mode === 'ANTI_AIR' ? 158 : 148;
+        const h = Math.round((cell.height / cell.width) * w);
+        ctx.save();
+        if (v.mode === 'GROUND') {
+          ctx.fillStyle = 'rgba(0,0,0,0.45)';
+          ctx.beginPath();
+          ctx.ellipse(Math.round(v.x), Math.round(v.y - 4), 52, 10, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.scale(v.facing, 1);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'WASHING_MACHINE') {
+        const cell = this.assets.caioVfx[0];
+        if (!cell) continue;
+        const h = 195;
+        const w = Math.round((cell.width / cell.height) * h);
+        const fade =
+          v.age > v.duration - 0.25
+            ? Math.max(0, (v.duration - v.age) / 0.25)
+            : 1;
+        const rumbleX = Math.round(Math.sin(v.age * 78) * 5);
+        const rumbleY = Math.round(Math.cos(v.age * 62) * 3);
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.beginPath();
+        ctx.ellipse(Math.round(v.x), Math.round(v.y - 4), w * 0.48, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.translate(Math.round(v.x + rumbleX), Math.round(v.y + rumbleY));
+        ctx.scale(v.facing, 1);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'WHIRLPOOL') {
+        const cell = this.assets.caioVfx[1];
+        if (!cell) continue;
+        const rise = Math.min(1, v.age / 0.16);
+        const fade =
+          v.age > v.duration - 0.25
+            ? Math.max(0, (v.duration - v.age) / 0.25)
+            : 1;
+        const pulse = 1 + Math.sin(v.age * 28) * 0.06;
+        const h = Math.round(315 * rise * pulse);
+        const w = Math.round((cell.width / cell.height) * h);
+        const spinFlip = Math.floor(v.age * 16) % 2 === 0 ? 1 : -1;
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(Math.round(v.x), Math.round(v.y - 6), w * 0.42, 16, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.scale(spinFlip, 1);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'STAMP_MARK') {
+        const cell = this.assets.caioVfx[2];
+        if (!cell) continue;
+        const p = Math.min(1, v.age / Math.max(0.01, v.duration));
+        const size = Math.round(168 * v.scale * (0.75 + p * 0.55));
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - p * 0.9);
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.drawImage(
+          cell.canvas,
+          Math.round(-size / 2),
+          Math.round(-size / 2),
+          size,
+          size
+        );
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'CCTV_CAM') {
+        const fade =
+          v.age > v.duration - 0.18
+            ? Math.max(0, (v.duration - v.age) / 0.18)
+            : 1;
+        this.drawCctvCameraAndLaser(
+          ctx,
+          v.x,
+          v.y,
+          v.facing,
+          v.mount === 'top' ? 0.92 : 1,
+          v.mount === 'top' ? 0.55 * v.facing : 0,
+          fade,
+          !v.fired,
+          v.targetX,
+          v.targetY
+        );
+        continue;
+      }
+
+      if (v.kind === 'LASER_SHOT') {
+        const cell = this.assets.edgarVfx[1];
+        if (!cell) continue;
+        const w = 152;
+        const h = Math.round((cell.height / cell.width) * w);
+        ctx.save();
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.rotate(v.angle);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'CARAMELO') {
+        const isBelt = v.phase === 'BELT_CHARGE';
+        const cell = this.assets.edgarVfx[isBelt ? 3 : 2];
+        if (!cell) continue;
+        const w = isBelt ? 242 : 162;
+        const h = Math.round((cell.height / cell.width) * w);
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.48)';
+        ctx.beginPath();
+        ctx.ellipse(
+          Math.round(v.x),
+          Math.round(v.y - 4),
+          isBelt ? 88 : 56,
+          12,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.scale(v.facing, 1);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+        ctx.restore();
       }
     }
+  }
+
+  private drawCctvCameraAndLaser(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    facing: 1 | -1,
+    scale: number,
+    rot: number,
+    alpha: number,
+    aiming: boolean,
+    tx: number,
+    ty: number
+  ): void {
+    const cell = this.assets.edgarVfx[0];
+    if (!cell) return;
+    const w = Math.round(112 * scale);
+    const h = Math.round((cell.height / cell.width) * w);
+    const lensX = Math.round(x + facing * 30 * scale);
+    const lensY = Math.round(y + (rot !== 0 ? 26 : 12));
+
+    // Red aiming laser lock-on beam before firing!
+    if (aiming) {
+      const flicker = Math.floor(performance.now() / 45) % 2 === 0;
+      ctx.save();
+      ctx.globalAlpha = alpha * (flicker ? 0.92 : 0.55);
+      ctx.strokeStyle = '#ff1e1e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(lensX, lensY);
+      ctx.lineTo(Math.round(tx), Math.round(ty));
+      ctx.stroke();
+
+      // Inner bright core line
+      ctx.strokeStyle = '#fecaca';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(lensX, lensY);
+      ctx.lineTo(Math.round(tx), Math.round(ty));
+      ctx.stroke();
+
+      // Target lock reticle square on rival
+      ctx.strokeStyle = '#ff1e1e';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(Math.round(tx - 16), Math.round(ty - 16), 32, 32);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(tx - 3), Math.round(ty - 3), 6, 6);
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(Math.round(x), Math.round(y));
+    ctx.rotate(rot);
+    ctx.scale(facing, 1);
+    ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+    ctx.restore();
   }
 
   private renderParticles(): void {
@@ -2972,6 +4379,15 @@ export class OfficeFighterEngine {
         ctx.beginPath();
         ctx.arc(Math.round(p.x), Math.round(p.y), p.size * 0.5, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.shape === 'bubble') {
+        const s = Math.max(4, Math.round(p.size));
+        const rx = Math.round(p.x - s / 2);
+        const ry = Math.round(p.y - s / 2);
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx, ry, s, s);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(rx + 2, ry + 2, 2, 2);
       } else if (p.shape === 'feather') {
         ctx.translate(Math.round(p.x), Math.round(p.y));
         ctx.rotate(p.life * 6);

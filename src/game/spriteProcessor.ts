@@ -288,10 +288,19 @@ export async function loadAndProcessAssets(
 
   const [
     willImg,
+    gabrielImg,
+    caioImg,
     pauloImg,
+    edgarImg,
     willPortraitImg,
+    gabrielPortraitImg,
+    caioPortraitImg,
     pauloPortraitImg,
+    edgarPortraitImg,
     vfxImg,
+    gabrielVfxImg,
+    caioVfxImg,
+    edgarVfxImg,
     kwidImg,
     arenaEscritorio,
     arenaToriiDia,
@@ -299,10 +308,19 @@ export async function loadAndProcessAssets(
     arenaKwid,
   ] = await Promise.all([
     loadImage(ASSET_URLS.willSheet),
+    loadImage(ASSET_URLS.gabrielSheet),
+    loadImage(ASSET_URLS.caioSheet),
     loadImage(ASSET_URLS.pauloSheet),
+    loadImage(ASSET_URLS.edgarSheet),
     tryLoadImage(ASSET_URLS.willPortrait),
+    tryLoadImage(ASSET_URLS.gabrielPortrait),
+    tryLoadImage(ASSET_URLS.caioPortrait),
     tryLoadImage(ASSET_URLS.pauloPortrait),
+    tryLoadImage(ASSET_URLS.edgarPortrait),
     loadImage(ASSET_URLS.vfxSheet),
+    loadImage(ASSET_URLS.gabrielVfxSheet),
+    loadImage(ASSET_URLS.caioVfxSheet),
+    loadImage(ASSET_URLS.edgarVfxSheet),
     loadImage(ASSET_URLS.kwidSheet),
     loadImage(ASSET_URLS.arenaEscritorio),
     loadImage(ASSET_URLS.arenaToriiDia),
@@ -310,34 +328,43 @@ export async function loadAndProcessAssets(
     loadImage(ASSET_URLS.arenaKwid),
   ]);
 
-  onProgress?.(40, 'Aplicando Chroma Key em Will Rocha...');
-  const willKeyed = chromaKeyImage(willImg);
-  const willCells = sliceAndTrimGrid(willKeyed, 5, 3, 2);
+  onProgress?.(22, 'Aplicando Chroma Key em Will Rocha...');
+  const willCells = sliceAndTrimGrid(chromaKeyImage(willImg), 5, 3, 2);
   const willAlt = createAltPaletteCells(willCells);
 
+  onProgress?.(34, 'Aplicando Chroma Key em Gabriel...');
+  const gabrielCells = sliceAndTrimGrid(chromaKeyImage(gabrielImg), 5, 3, 2);
+  const gabrielAlt = createAltPaletteCells(gabrielCells);
+
+  onProgress?.(46, 'Aplicando Chroma Key em Caio...');
+  const caioCells = sliceAndTrimGrid(chromaKeyImage(caioImg), 5, 3, 2);
+  const caioAlt = createAltPaletteCells(caioCells);
+
   onProgress?.(58, 'Aplicando Chroma Key em Paulo...');
-  const pauloKeyed = chromaKeyImage(pauloImg);
-  const pauloCells = sliceAndTrimGrid(pauloKeyed, 5, 3, 2);
+  const pauloCells = sliceAndTrimGrid(chromaKeyImage(pauloImg), 5, 3, 2);
   const pauloAlt = createAltPaletteCells(pauloCells);
 
-  onProgress?.(74, 'Processando Big Portraits 16-BIT / 32-BIT...');
-  const willBigCell = willPortraitImg
-    ? processStandalonePortrait(willPortraitImg)
-    : null;
-  const willBigAltCell = willBigCell
-    ? createAltPaletteCells([willBigCell])[0]
-    : null;
+  onProgress?.(68, 'Aplicando Chroma Key em Edgar...');
+  const edgarCells = sliceAndTrimGrid(chromaKeyImage(edgarImg), 5, 3, 2);
+  const edgarAlt = createAltPaletteCells(edgarCells);
 
-  const pauloBigCell = pauloPortraitImg
-    ? processStandalonePortrait(pauloPortraitImg)
-    : null;
-  const pauloBigAltCell = pauloBigCell
-    ? createAltPaletteCells([pauloBigCell])[0]
-    : null;
+  onProgress?.(78, 'Processando Big Portraits 16-BIT / 32-BIT...');
+  const processPortraitPair = (img: HTMLImageElement | null) => {
+    const big = img ? processStandalonePortrait(img) : null;
+    const alt = big ? createAltPaletteCells([big])[0] : null;
+    return { big, alt };
+  };
+  const willBig = processPortraitPair(willPortraitImg);
+  const gabrielBig = processPortraitPair(gabrielPortraitImg);
+  const caioBig = processPortraitPair(caioPortraitImg);
+  const pauloBig = processPortraitPair(pauloPortraitImg);
+  const edgarBig = processPortraitPair(edgarPortraitImg);
 
-  onProgress?.(88, 'Recortando VFX e Kwid da Diretoria...');
-  const vfxKeyed = chromaKeyImage(vfxImg);
-  const vfxCells = sliceAndTrimGrid(vfxKeyed, 5, 1, 2);
+  onProgress?.(88, 'Recortando VFX dos Lutadores e Kwid...');
+  const vfxCells = sliceAndTrimGrid(chromaKeyImage(vfxImg), 5, 1, 2);
+  const gabrielVfxCells = sliceAndTrimGrid(chromaKeyImage(gabrielVfxImg), 3, 1, 2);
+  const caioVfxCells = sliceAndTrimGrid(chromaKeyImage(caioVfxImg), 3, 1, 2);
+  const edgarVfxCells = sliceAndTrimGrid(chromaKeyImage(edgarVfxImg), 4, 1, 2);
 
   const kwidKeyed = chromaKeyImage(kwidImg);
   const kwidCells = sliceAndTrimGrid(kwidKeyed, 4, 1, 1);
@@ -393,13 +420,21 @@ export async function loadAndProcessAssets(
   };
 
   const fighters: Record<FighterId, FighterSprites> = {
-    will: buildFighterSprites(willCells, willAlt, willBigCell, willBigAltCell),
+    will: buildFighterSprites(willCells, willAlt, willBig.big, willBig.alt),
+    gabriel: buildFighterSprites(
+      gabrielCells,
+      gabrielAlt,
+      gabrielBig.big,
+      gabrielBig.alt
+    ),
+    caio: buildFighterSprites(caioCells, caioAlt, caioBig.big, caioBig.alt),
     paulo: buildFighterSprites(
       pauloCells,
       pauloAlt,
-      pauloBigCell,
-      pauloBigAltCell
+      pauloBig.big,
+      pauloBig.alt
     ),
+    edgar: buildFighterSprites(edgarCells, edgarAlt, edgarBig.big, edgarBig.alt),
   };
 
   // Validate roster ids exist
@@ -433,6 +468,9 @@ export async function loadAndProcessAssets(
   return {
     fighters,
     vfx: vfxCells,
+    gabrielVfx: gabrielVfxCells,
+    caioVfx: caioVfxCells,
+    edgarVfx: edgarVfxCells,
     kwid: kwidCells,
     kwidUrls,
     kwidUrls16,

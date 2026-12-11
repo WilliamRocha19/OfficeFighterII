@@ -857,6 +857,7 @@ export default function App() {
                 {titleCommandListOpen && (
                   <CommandListOverlay
                     closeOnShift
+                    assets={assets}
                     onClose={() => setTitleCommandListOpen(false)}
                     virtualInputRef={uiVirtualInputRef}
                   />
@@ -969,6 +970,10 @@ export default function App() {
 
                 {hudState?.showCommandList && !opponentDisconnected && (
                   <CommandListOverlay
+                    assets={assets}
+                    activeFighters={
+                      p2Fighter ? [p1Fighter, p2Fighter] : [p1Fighter]
+                    }
                     onClose={() => engineRef.current?.setShowCommandList(false)}
                     virtualInputRef={uiVirtualInputRef}
                   />
