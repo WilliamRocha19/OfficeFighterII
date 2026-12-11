@@ -16,12 +16,14 @@ import {
 } from '../game/roster';
 import { sound } from '../game/sound';
 import {
+  CPU_DIFFICULTY_LABELS,
+  CpuDifficulty,
   FighterId,
   GameAssets,
   GameMode,
-  GraphicMode,
   OnlineRole,
   OnlineSubMode,
+  TARGET_IDLE_HEIGHT,
   VirtualUiAction,
   VirtualUiInputHandler,
 } from '../game/types';
@@ -35,7 +37,7 @@ export interface OnlineSelectSession {
 interface SelectScreenProps {
   mode: GameMode;
   assets: GameAssets;
-  graphicMode: GraphicMode;
+  cpuDifficulty: CpuDifficulty;
   onConfirm: (p1: FighterId, p2: FighterId | null) => void;
   onBack: () => void;
   isFullscreen: boolean;
@@ -74,9 +76,8 @@ const MiniFighterStage: React.FC<{
   fighterId: FighterId;
   facing: 1 | -1;
   confirmed: boolean;
-  is16Bit: boolean;
   altPalette?: boolean;
-}> = ({ assets, fighterId, facing, confirmed, is16Bit, altPalette }) => {
+}> = ({ assets, fighterId, facing, confirmed, altPalette }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -85,13 +86,16 @@ const MiniFighterStage: React.FC<{
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Equalize mini sprite internal pixel grid with 16-BIT vs 32-BIT mode
-    const resW = is16Bit ? 64 : 112;
-    const resH = is16Bit ? 68 : 120;
+    // Unified 32-BIT mini sprite pixel grid
+    const resW = 112;
+    const resH = 120;
     if (canvas.width !== resW || canvas.height !== resH) {
       canvas.width = resW;
       canvas.height = resH;
     }
+
+    const fighterConfig = getFighterConfig(fighterId);
+    const stanceScale = Math.sqrt(fighterConfig.scale);
 
     let raf = 0;
     const draw = (now: number) => {
@@ -108,16 +112,21 @@ const MiniFighterStage: React.FC<{
         ctx.save();
         ctx.imageSmoothingEnabled = false;
 
-        const maxH = canvas.height - (is16Bit ? 8 : 14);
-        const maxW = canvas.width - (is16Bit ? 8 : 14);
-        const scale = Math.min(maxH / cell.height, maxW / cell.width);
+        const groundY = canvas.height - 9;
+        // Preserve individual proportional height (1.0 vs 1.13) derived from sprites.scale
+        const miniFactor = 90 / TARGET_IDLE_HEIGHT;
+        const rawScale = sprites.scale * miniFactor;
+        const scale = Math.min(
+          rawScale,
+          (canvas.width - 6) / cell.width,
+          (groundY - 2) / cell.height
+        );
         // Strictly grounded micro-breathing via bottom-anchored scaleY only (zero vertical bob)
         const breathY = confirmed
           ? 1
           : 1 + (Math.sin(now * 0.0065) * 0.5 + 0.5) * 0.015;
         const w = Math.round(cell.width * scale);
         const h = Math.round(cell.height * scale * breathY);
-        const groundY = canvas.height - (is16Bit ? 5 : 9);
 
         // Ground shadow fixed directly under feet
         ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
@@ -125,8 +134,8 @@ const MiniFighterStage: React.FC<{
         ctx.ellipse(
           Math.round(canvas.width / 2),
           groundY,
-          Math.round(canvas.width * 0.24),
-          is16Bit ? 3 : 5,
+          Math.round(canvas.width * 0.24 * stanceScale),
+          5,
           0,
           0,
           Math.PI * 2
@@ -134,10 +143,7 @@ const MiniFighterStage: React.FC<{
         ctx.fill();
 
         // Feet firmly anchored overlapping shadow center
-        ctx.translate(
-          Math.round(canvas.width / 2),
-          groundY + (is16Bit ? 1 : 2)
-        );
+        ctx.translate(Math.round(canvas.width / 2), groundY + 2);
         ctx.scale(facing, 1);
         ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
         ctx.restore();
@@ -148,13 +154,13 @@ const MiniFighterStage: React.FC<{
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [assets, fighterId, facing, confirmed, is16Bit, altPalette]);
+  }, [assets, fighterId, facing, confirmed, altPalette]);
 
   return (
     <canvas
       ref={canvasRef}
-      width={is16Bit ? 64 : 112}
-      height={is16Bit ? 68 : 120}
+      width={112}
+      height={120}
       className="w-[168px] h-[180px] pixelated pointer-events-none select-none"
     />
   );
@@ -163,7 +169,7 @@ const MiniFighterStage: React.FC<{
 export const SelectScreen: React.FC<SelectScreenProps> = ({
   mode,
   assets,
-  graphicMode,
+  cpuDifficulty,
   onConfirm,
   onBack,
   isFullscreen,
@@ -182,7 +188,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const isTwoPlayer = isOnline || mode === 'PVP' || mode === 'BONUS_2P';
   const isArcadeCpu = !isOnline && mode === 'ARCADE_CPU';
   const isBonus1P = !isOnline && mode === 'BONUS_1P';
-  const is16Bit = graphicMode === '16bit';
+  const cpuDiffLabel = CPU_DIFFICULTY_LABELS[cpuDifficulty];
 
   // Cursors: P1 starts on slot 0 (Will), P2 starts on slot 3 (Paulo) in 2P modes
   const [p1Slot, setP1Slot] = useState<number>(0);
@@ -857,8 +863,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       ? cpuSelecting
         ? 'CPU ESCOLHENDO...'
         : p2Locked
-          ? 'CPU PRONTO!'
-          : '2P / CPU'
+          ? `CPU • ${cpuDiffLabel}`
+          : `CPU • ${cpuDiffLabel}`
       : p2Locked
         ? '2P PRONTO!'
         : isOnlineGuest
@@ -880,33 +886,23 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const bottomMarqueeText =
     'OFFICE FIGHTER II  •  A BATALHA DA MESA UNICA  •  OFFICE FIGHTER II  •  A BATALHA DA MESA UNICA  •  ';
 
-  // Pick pixel-grid equalized Big Portraits matching 16-BIT (~130px) vs 32-BIT (~240px)
+  // Permanent 32-BIT equalized Big Portraits
   const p1BigPortrait = p1FighterId
-    ? is16Bit
-      ? assets.fighters[p1FighterId].bigPortrait16Url
-      : assets.fighters[p1FighterId].bigPortrait32Url
+    ? assets.fighters[p1FighterId].bigPortrait32Url
     : null;
 
   const p2BigPortrait = p2FighterId
     ? isMirror
-      ? is16Bit
-        ? assets.fighters[p2FighterId].bigPortraitAlt16Url
-        : assets.fighters[p2FighterId].bigPortraitAlt32Url
-      : is16Bit
-        ? assets.fighters[p2FighterId].bigPortrait16Url
-        : assets.fighters[p2FighterId].bigPortrait32Url
+      ? assets.fighters[p2FighterId].bigPortraitAlt32Url
+      : assets.fighters[p2FighterId].bigPortrait32Url
     : null;
 
-  const kwidPreviewUrl = is16Bit ? assets.kwidUrls16[0] : assets.kwidUrls32[0];
+  const kwidPreviewUrl = assets.kwidUrls32[0];
 
   return (
     <div className="relative w-[1280px] h-[720px] overflow-hidden flex flex-col bg-[#04060d] select-none">
-      {/* CRT Scanline Layer */}
-      <div
-        className={`pointer-events-none absolute inset-0 z-30 ${
-          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
-        }`}
-      />
+      {/* Subtle 32-BIT CRT Scanline Layer */}
+      <div className="pointer-events-none absolute inset-0 z-30 crt-scanlines-32bit" />
 
       {/* DEDICATED TOP UTILITY BAR (52px) — Large touch-friendly 32-bit arcade buttons, ZERO overlap with marquee */}
       <div className="relative z-40 h-[52px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">
@@ -941,14 +937,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 </span>
               )}
             </>
-          ) : (
+          ) : isArcadeCpu ? (
             <div className="font-arcade text-[10px] tracking-wider text-slate-300 arcade-text-shadow-sm">
-              MODO:{' '}
-              <span className={is16Bit ? 'text-yellow-300' : 'text-sky-300'}>
-                {is16Bit ? '16-BIT' : '32-BIT'}
-              </span>
+              CPU • <span className="text-amber-300">{cpuDiffLabel}</span>
             </div>
-          )}
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2">
@@ -1038,9 +1031,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               <div
                 className="absolute inset-0"
                 style={{
-                  background: is16Bit
-                    ? 'linear-gradient(128deg, #002060 0%, #003898 50%, #0088ee 100%)'
-                    : 'linear-gradient(128deg, #00184a 0%, #003388 32%, #0077dd 70%, #00AAFF 100%)',
+                  background:
+                    'linear-gradient(128deg, #00184a 0%, #003388 32%, #0077dd 70%, #00AAFF 100%)',
                 }}
               />
               {/* Diagonal Speed Stripes */}
@@ -1060,9 +1052,9 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 }}
               />
 
-              {/* BIG PORTRAIT P1 (16-BIT ~130px or 32-BIT ~240px pixel grid, scaleX = 1 looking RIGHT) */}
+              {/* BIG PORTRAIT P1 (32-BIT ~240px pixel grid, scaleX = 1 looking RIGHT) */}
               <div
-                key={`p1-portrait-${p1Config.id}-${graphicMode}`}
+                key={`p1-portrait-${p1Config.id}`}
                 className="absolute inset-y-0 left-[-14px] w-[455px] flex items-end justify-start pointer-events-none animate-sfa3-slide-left"
               >
                 <img
@@ -1080,7 +1072,6 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   fighterId={p1Config.id}
                   facing={1}
                   confirmed={p1Locked}
-                  is16Bit={is16Bit}
                 />
               </div>
 
@@ -1202,9 +1193,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               <div
                 className="absolute inset-0"
                 style={{
-                  background: is16Bit
-                    ? 'linear-gradient(232deg, #4a0000 0%, #880000 50%, #e02020 100%)'
-                    : 'linear-gradient(232deg, #3c0000 0%, #770000 32%, #cc1515 70%, #FF3333 100%)',
+                  background:
+                    'linear-gradient(232deg, #3c0000 0%, #770000 32%, #cc1515 70%, #FF3333 100%)',
                 }}
               />
               <div
@@ -1267,9 +1257,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               <div
                 className="absolute inset-0"
                 style={{
-                  background: is16Bit
-                    ? 'linear-gradient(232deg, #4a0000 0%, #880000 50%, #e02020 100%)'
-                    : 'linear-gradient(232deg, #3c0000 0%, #770000 32%, #cc1515 70%, #FF3333 100%)',
+                  background:
+                    'linear-gradient(232deg, #3c0000 0%, #770000 32%, #cc1515 70%, #FF3333 100%)',
                 }}
               />
               <div
@@ -1289,7 +1278,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
               {/* BIG PORTRAIT P2/CPU (HORIZONTALLY MIRRORED: scaleX = -1 facing LEFT toward P1!) */}
               <div
-                key={`p2-portrait-${p2Config.id}-${graphicMode}`}
+                key={`p2-portrait-${p2Config.id}`}
                 className="absolute inset-y-0 right-[-14px] w-[455px] flex items-end justify-end pointer-events-none animate-sfa3-slide-right"
               >
                 <img
@@ -1307,7 +1296,6 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   fighterId={p2Config.id}
                   facing={-1}
                   confirmed={p2Locked}
-                  is16Bit={is16Bit}
                   altPalette={isMirror}
                 />
               </div>
@@ -1332,7 +1320,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                     {p2Config.archetype}
                   </span>
                   <span className="px-2 py-0.5 bg-[#FF2222] text-white font-arcade text-[8px] border border-white">
-                    {isArcadeCpu ? 'CPU' : '2P'}
+                    {isArcadeCpu ? `CPU • ${cpuDiffLabel}` : '2P'}
                   </span>
                 </div>
 

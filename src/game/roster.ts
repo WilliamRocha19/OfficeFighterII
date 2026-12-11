@@ -91,6 +91,7 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
     walkSpeed: 340,
     jumpVelocity: -820,
     maxHp: 100,
+    scale: 1.0,
     sheetUrl: ASSET_URLS.willSheet,
     bigPortraitUrl: ASSET_URLS.willPortrait,
     special1: {
@@ -167,6 +168,7 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
     walkSpeed: 345,
     jumpVelocity: -830,
     maxHp: 100,
+    scale: 1.13,
     sheetUrl: ASSET_URLS.gabrielSheet,
     bigPortraitUrl: ASSET_URLS.gabrielPortrait,
     special1: {
@@ -243,6 +245,7 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
     walkSpeed: 320,
     jumpVelocity: -805,
     maxHp: 100,
+    scale: 1.13,
     sheetUrl: ASSET_URLS.caioSheet,
     bigPortraitUrl: ASSET_URLS.caioPortrait,
     special1: {
@@ -319,6 +322,7 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
     walkSpeed: 325,
     jumpVelocity: -810,
     maxHp: 100,
+    scale: 1.0,
     sheetUrl: ASSET_URLS.pauloSheet,
     bigPortraitUrl: ASSET_URLS.pauloPortrait,
     special1: {
@@ -395,6 +399,7 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
     walkSpeed: 315,
     jumpVelocity: -800,
     maxHp: 100,
+    scale: 1.0,
     sheetUrl: ASSET_URLS.edgarSheet,
     bigPortraitUrl: ASSET_URLS.edgarPortrait,
     special1: {

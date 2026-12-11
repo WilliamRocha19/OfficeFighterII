@@ -348,7 +348,7 @@ export async function loadAndProcessAssets(
   const edgarCells = sliceAndTrimGrid(chromaKeyImage(edgarImg), 5, 3, 2);
   const edgarAlt = createAltPaletteCells(edgarCells);
 
-  onProgress?.(78, 'Processando Big Portraits 16-BIT / 32-BIT...');
+  onProgress?.(78, 'Processando Big Portraits 32-BIT...');
   const processPortraitPair = (img: HTMLImageElement | null) => {
     const big = img ? processStandalonePortrait(img) : null;
     const alt = big ? createAltPaletteCells([big])[0] : null;
@@ -369,14 +369,20 @@ export async function loadAndProcessAssets(
   const kwidKeyed = chromaKeyImage(kwidImg);
   const kwidCells = sliceAndTrimGrid(kwidKeyed, 4, 1, 1);
 
+  const fighterScaleMap = new Map<FighterId, number>(
+    FIGHTERS_ROSTER.map((f) => [f.id, f.scale])
+  );
+
   const buildFighterSprites = (
+    fighterId: FighterId,
     cells: SpriteCell[],
     altCells: SpriteCell[],
     bigCell: SpriteCell | null,
     bigAltCell: SpriteCell | null
   ): FighterSprites => {
     const idleH = Math.max(1, cells[0]?.height ?? TARGET_IDLE_HEIGHT);
-    const scale = TARGET_IDLE_HEIGHT / idleH;
+    const heightMultiplier = fighterScaleMap.get(fighterId) ?? 1.0;
+    const scale = (TARGET_IDLE_HEIGHT * heightMultiplier) / idleH;
     const portraitCell = cells[14];
     const portraitAltCell = altCells[14];
     const portraitUrl = portraitCell?.canvas.toDataURL('image/png') ?? '';
@@ -392,6 +398,14 @@ export async function loadAndProcessAssets(
       ? bigAltCell.canvas.toDataURL('image/png')
       : portraitAltUrl;
 
+    // 32-BIT pixelated big portrait (~240px wide, Alpha 3 crisp linework)
+    const bigPortrait32Url = bigSource
+      ? pixelateCanvas(bigSource, 240, false, false)
+      : portraitUrl;
+    const bigPortraitAlt32Url = bigAltSource
+      ? pixelateCanvas(bigAltSource, 240, false, false)
+      : portraitAltUrl;
+
     return {
       cells,
       p2AltCells: altCells,
@@ -400,41 +414,39 @@ export async function loadAndProcessAssets(
       portraitAltUrl,
       bigPortraitUrl,
       bigPortraitAltUrl,
-      // 16-BIT pixelated big portrait (~130px wide + 16-bit palette quantization)
-      bigPortrait16Url: bigSource
-        ? pixelateCanvas(bigSource, 130, true, true)
-        : portraitUrl,
-      bigPortraitAlt16Url: bigAltSource
-        ? pixelateCanvas(bigAltSource, 130, true, true)
-        : portraitAltUrl,
-      // 32-BIT pixelated big portrait (~240px wide, Alpha 3 crisp linework)
-      bigPortrait32Url: bigSource
-        ? pixelateCanvas(bigSource, 240, false, false)
-        : portraitUrl,
-      bigPortraitAlt32Url: bigAltSource
-        ? pixelateCanvas(bigAltSource, 240, false, false)
-        : portraitAltUrl,
+      bigPortrait16Url: bigPortrait32Url,
+      bigPortraitAlt16Url: bigPortraitAlt32Url,
+      bigPortrait32Url,
+      bigPortraitAlt32Url,
       victoryUrl: cells[13]?.canvas.toDataURL('image/png') ?? '',
       victoryAltUrl: altCells[13]?.canvas.toDataURL('image/png') ?? '',
     };
   };
 
   const fighters: Record<FighterId, FighterSprites> = {
-    will: buildFighterSprites(willCells, willAlt, willBig.big, willBig.alt),
+    will: buildFighterSprites('will', willCells, willAlt, willBig.big, willBig.alt),
     gabriel: buildFighterSprites(
+      'gabriel',
       gabrielCells,
       gabrielAlt,
       gabrielBig.big,
       gabrielBig.alt
     ),
-    caio: buildFighterSprites(caioCells, caioAlt, caioBig.big, caioBig.alt),
+    caio: buildFighterSprites('caio', caioCells, caioAlt, caioBig.big, caioBig.alt),
     paulo: buildFighterSprites(
+      'paulo',
       pauloCells,
       pauloAlt,
       pauloBig.big,
       pauloBig.alt
     ),
-    edgar: buildFighterSprites(edgarCells, edgarAlt, edgarBig.big, edgarBig.alt),
+    edgar: buildFighterSprites(
+      'edgar',
+      edgarCells,
+      edgarAlt,
+      edgarBig.big,
+      edgarBig.alt
+    ),
   };
 
   // Validate roster ids exist
@@ -444,24 +456,19 @@ export async function loadAndProcessAssets(
     }
   }
 
-  onProgress?.(95, 'Equalizando malha de pixels 16-BIT e 32-BIT...');
+  onProgress?.(95, 'Equalizando malha de pixels 32-BIT...');
 
   const kwidUrls = kwidCells.map((c) => c.canvas.toDataURL('image/png'));
-  const kwidUrls16 = kwidCells.map((c) => pixelateCanvas(c.canvas, 132, true, true));
   const kwidUrls32 = kwidCells.map((c) => pixelateCanvas(c.canvas, 224, false, false));
 
-  const arenaUrls16 = {
-    escritorio: pixelateCanvas(arenaEscritorio, 384, true, false),
-    torii_dia: pixelateCanvas(arenaToriiDia, 384, true, false),
-    torii_noite: pixelateCanvas(arenaToriiNoite, 384, true, false),
-    kwid: pixelateCanvas(arenaKwid, 384, true, false),
-  };
   const arenaUrls32 = {
     escritorio: pixelateCanvas(arenaEscritorio, 512, false, false),
     torii_dia: pixelateCanvas(arenaToriiDia, 512, false, false),
     torii_noite: pixelateCanvas(arenaToriiNoite, 512, false, false),
     kwid: pixelateCanvas(arenaKwid, 512, false, false),
   };
+  const kwidUrls16 = kwidUrls32;
+  const arenaUrls16 = arenaUrls32;
 
   onProgress?.(100, 'Pronto para a batalha!');
 

@@ -2,17 +2,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { sound } from '../game/sound';
 import {
+  CPU_DIFFICULTY_LABELS,
+  CpuDifficulty,
   GameAssets,
   GameMode,
-  GraphicMode,
   VirtualUiInputHandler,
 } from '../game/types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TitleScreenProps {
   assets: GameAssets;
-  graphicMode: GraphicMode;
-  onChangeGraphicMode: (mode: GraphicMode) => void;
+  cpuDifficulty: CpuDifficulty;
+  onChangeCpuDifficulty: (difficulty: CpuDifficulty) => void;
   onSelectMode: (mode: GameMode) => void;
   onOpenOnlineLobby: () => void;
   onOpenCommandList: () => void;
@@ -25,6 +26,8 @@ interface TitleScreenProps {
   onToggleTouchControls: () => void;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
+
+const DIFFICULTY_OPTIONS: CpuDifficulty[] = ['facil', 'medio', 'dificil'];
 
 type MainMenuItem = {
   id: 'ARCADE_CPU' | 'PVP_MENU' | 'BONUS_MENU';
@@ -63,8 +66,8 @@ type SubMenuType = 'MAIN' | 'PVP' | 'BONUS';
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   assets,
-  graphicMode,
-  onChangeGraphicMode,
+  cpuDifficulty,
+  onChangeCpuDifficulty,
   onSelectMode,
   onOpenOnlineLobby,
   onOpenCommandList,
@@ -87,10 +90,24 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       : subMenu === 'BONUS'
         ? BONUS_ITEMS
         : MAIN_ITEMS;
-  const is16Bit = graphicMode === '16bit';
-  const backdropUrl = is16Bit
-    ? assets.arenaUrls16.escritorio
-    : assets.arenaUrls32.escritorio;
+  const backdropUrl = assets.arenaUrls32.escritorio;
+
+  const stepDifficulty = useCallback(
+    (delta: -1 | 1) => {
+      const idx = DIFFICULTY_OPTIONS.indexOf(cpuDifficulty);
+      const nextIdx = Math.max(
+        0,
+        Math.min(DIFFICULTY_OPTIONS.length - 1, idx + delta)
+      );
+      const next = DIFFICULTY_OPTIONS[nextIdx];
+      if (next && next !== cpuDifficulty) {
+        sound.unlock();
+        sound.menuMove();
+        onChangeCpuDifficulty(next);
+      }
+    },
+    [cpuDifficulty, onChangeCpuDifficulty]
+  );
 
   const returnToMain = useCallback(() => {
     sound.menuBack();
@@ -155,15 +172,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         sound.menuMove();
         setCursor((c) => (c + 1) % items.length);
       } else if (action === 'left' && subMenu === 'MAIN') {
-        if (graphicMode !== '16bit') {
-          sound.menuMove();
-          onChangeGraphicMode('16bit');
-        }
+        stepDifficulty(-1);
       } else if (action === 'right' && subMenu === 'MAIN') {
-        if (graphicMode !== '32bit') {
-          sound.menuMove();
-          onChangeGraphicMode('32bit');
-        }
+        stepDifficulty(1);
       } else if (action === 'select') {
         sound.menuSelect();
         onOpenCommandList();
@@ -185,12 +196,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   }, [
     activateIndex,
     cursor,
-    graphicMode,
     isOverlayOpen,
     items.length,
-    onChangeGraphicMode,
     onOpenCommandList,
     returnToMain,
+    stepDifficulty,
     subMenu,
     virtualInputRef,
   ]);
@@ -216,16 +226,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         sound.menuMove();
         setCursor((prev) => (prev + 1) % items.length);
       } else if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
-        if (subMenu === 'MAIN' && graphicMode !== '16bit') {
-          sound.unlock();
-          sound.menuMove();
-          onChangeGraphicMode('16bit');
+        if (subMenu === 'MAIN') {
+          stepDifficulty(-1);
         }
       } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
-        if (subMenu === 'MAIN' && graphicMode !== '32bit') {
-          sound.unlock();
-          sound.menuMove();
-          onChangeGraphicMode('32bit');
+        if (subMenu === 'MAIN') {
+          stepDifficulty(1);
         }
       } else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyG') {
         e.preventDefault();
@@ -261,12 +267,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             'linear-gradient(180deg, rgba(3,5,14,0.74) 0%, rgba(4,7,18,0.62) 48%, rgba(2,4,12,0.88) 100%)',
         }}
       />
-      {/* Subtle CRT Scanline Layer */}
-      <div
-        className={`pointer-events-none absolute inset-0 z-20 ${
-          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
-        }`}
-      />
+      {/* Subtle 32-BIT CRT Scanline Layer */}
+      <div className="pointer-events-none absolute inset-0 z-20 crt-scanlines-32bit" />
 
       {/* TOP ARCADE CABINET BAR — Large Touch-Friendly 32-BIT Buttons */}
       <div className="relative z-30 flex items-center justify-between px-5 pt-3">
@@ -542,9 +544,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 onClick={() => activateIndex(idx)}
                 className={`pixel-arcade-btn w-full px-6 py-3.5 cursor-pointer flex items-center justify-center gap-4 ${
                   selected
-                    ? `${
-                        is16Bit ? 'bg-[#facc15]' : 'pixel-btn-active'
-                      } border-white text-black`
+                    ? 'pixel-btn-active border-white text-black'
                     : 'bg-[#090d1c] border-slate-500 text-white hover:border-amber-400'
                 }`}
               >
@@ -574,47 +574,43 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           })}
         </div>
 
-        {/* COMPACT 32-BIT ARCADE DIP SWITCH: MODO GRAFICO */}
+        {/* COMPACT 32-BIT ARCADE SELECTOR: DIFICULDADE CPU */}
         {subMenu === 'MAIN' && (
           <div className="mt-5 px-4 py-2 bg-[#090d1c] border-[3px] border-amber-400 shadow-[4px_4px_0_#000] flex items-center gap-3.5">
             <span className="font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm whitespace-nowrap">
-              MODO GRAFICO:
+              DIFICULDADE CPU:
             </span>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  sound.unlock();
-                  sound.menuMove();
-                  onChangeGraphicMode('16bit');
-                }}
-                className={`pixel-arcade-btn px-3 py-1.5 font-arcade text-[10px] cursor-pointer whitespace-nowrap ${
-                  is16Bit
-                    ? 'bg-[#facc15] border-white text-black'
-                    : 'bg-[#121a30] border-slate-500 text-slate-300 hover:border-amber-300 hover:text-white'
-                }`}
-              >
-                [ 16-BIT ]
-              </button>
-
-              <span className="font-arcade text-[10px] text-slate-400">/</span>
-
-              <button
-                type="button"
-                onClick={() => {
-                  sound.unlock();
-                  sound.menuMove();
-                  onChangeGraphicMode('32bit');
-                }}
-                className={`pixel-arcade-btn px-3 py-1.5 font-arcade text-[10px] cursor-pointer whitespace-nowrap ${
-                  !is16Bit
-                    ? 'pixel-bar-sp1 border-white text-black'
-                    : 'bg-[#121a30] border-slate-500 text-slate-300 hover:border-sky-300 hover:text-white'
-                }`}
-              >
-                [ 32-BIT ]
-              </button>
+              {DIFFICULTY_OPTIONS.map((diff) => {
+                const active = cpuDifficulty === diff;
+                const activeClass =
+                  diff === 'facil'
+                    ? 'bg-[#22c55e] border-white text-black'
+                    : diff === 'medio'
+                      ? 'pixel-btn-active border-white text-black'
+                      : 'bg-[#ef4444] border-white text-white';
+                return (
+                  <button
+                    key={diff}
+                    type="button"
+                    onClick={() => {
+                      sound.unlock();
+                      if (cpuDifficulty !== diff) {
+                        sound.menuMove();
+                        onChangeCpuDifficulty(diff);
+                      }
+                    }}
+                    className={`pixel-arcade-btn px-3 py-1.5 font-arcade text-[10px] cursor-pointer whitespace-nowrap ${
+                      active
+                        ? activeClass
+                        : 'bg-[#121a30] border-slate-500 text-slate-300 hover:border-amber-300 hover:text-white'
+                    }`}
+                  >
+                    [ {CPU_DIFFICULTY_LABELS[diff]} ]
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

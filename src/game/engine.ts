@@ -6,12 +6,12 @@ import { sound } from './sound';
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
+  CpuDifficulty,
   FighterAction,
   FighterConfig,
   FighterId,
   GameAssets,
   GameMode,
-  GraphicMode,
   KWID_GROUND_Y,
   KWID_TARGET_WIDTH,
   MatchHudState,
@@ -31,14 +31,7 @@ const GRAVITY = 2250;
 const ROUND_TIME_NORMAL = 99;
 const ROUND_TIME_BONUS = 40;
 
-const RES_16BIT = { w: 384, h: 216 } as const;
 const RES_32BIT = { w: 512, h: 288 } as const;
-
-// Precomputed 16-bit SNES RGB555-style color quantization lookup table
-const QUANTIZE_16BIT_LUT = new Uint8Array(256);
-for (let i = 0; i < 256; i++) {
-  QUANTIZE_16BIT_LUT[i] = Math.min(255, Math.round(i / 12) * 12);
-}
 
 interface RuntimeFighter {
   slot: 1 | 2;
@@ -333,7 +326,7 @@ export interface EngineInitOptions {
   assets: GameAssets;
   mode: GameMode;
   stageId: StageId;
-  graphicMode: GraphicMode;
+  cpuDifficulty?: CpuDifficulty;
   p1Fighter: FighterId;
   p2Fighter: FighterId | null;
   input: InputManager;
@@ -350,12 +343,11 @@ export class OfficeFighterEngine {
   private mainCtx: CanvasRenderingContext2D;
   private offscreenCanvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
-  private graphicMode: GraphicMode;
   private assets: GameAssets;
   private mode: GameMode;
   private stageId: StageId;
   private input: InputManager;
-  private ai = new FighterAI();
+  private ai: FighterAI;
 
   private onHudUpdate: (hud: MatchHudState) => void;
   private onMatchFinish: (result: MatchResult) => void;
@@ -416,16 +408,12 @@ export class OfficeFighterEngine {
       throw new Error('Contexto 2D indisponível no canvas.');
     }
     this.mainCtx = mainCtx;
-    this.graphicMode = opts.graphicMode;
 
-    // Dedicated offscreen pixel-grid canvas (384x216 in 16-BIT, 512x288 in 32-BIT)
+    // Dedicated offscreen 32-BIT pixel-grid canvas (512x288)
     this.offscreenCanvas = document.createElement('canvas');
-    const res = this.graphicMode === '16bit' ? RES_16BIT : RES_32BIT;
-    this.offscreenCanvas.width = res.w;
-    this.offscreenCanvas.height = res.h;
-    const offCtx = this.offscreenCanvas.getContext('2d', {
-      willReadFrequently: true,
-    });
+    this.offscreenCanvas.width = RES_32BIT.w;
+    this.offscreenCanvas.height = RES_32BIT.h;
+    const offCtx = this.offscreenCanvas.getContext('2d');
     if (!offCtx) {
       throw new Error('Contexto offscreen indisponível.');
     }
@@ -435,6 +423,7 @@ export class OfficeFighterEngine {
     this.mode = opts.mode;
     this.stageId = opts.stageId;
     this.input = opts.input;
+    this.ai = new FighterAI(opts.cpuDifficulty ?? 'medio');
     this.onHudUpdate = opts.onHudUpdate;
     this.onMatchFinish = opts.onMatchFinish;
     this.online = opts.online ?? null;
@@ -480,14 +469,6 @@ export class OfficeFighterEngine {
     if (this.online?.role === 'host') {
       this.pendingSfxQueue.push(name);
     }
-  }
-
-  public setGraphicMode(mode: GraphicMode): void {
-    if (this.graphicMode === mode) return;
-    this.graphicMode = mode;
-    const res = mode === '16bit' ? RES_16BIT : RES_32BIT;
-    this.offscreenCanvas.width = res.w;
-    this.offscreenCanvas.height = res.h;
   }
 
   private initAmbientMotes(): void {
@@ -2168,7 +2149,10 @@ export class OfficeFighterEngine {
     const defender = attacker.slot === 1 ? this.p2 : this.p1;
     if (!defender || defender.action === 'KO') return false;
 
-    const defHeight = defender.action === 'CROUCH' ? 145 : 220;
+    const defHeight =
+      defender.action === 'CROUCH'
+        ? 145
+        : Math.round(220 * (1 + (defender.config.scale - 1) * 0.45));
     const defBox = {
       left: defender.x - 48,
       right: defender.x + 48,
@@ -3642,20 +3626,7 @@ export class OfficeFighterEngine {
 
     ctx.restore();
 
-    // 8. 16-BIT Mode: Apply SNES color-palette quantization over the unified 384x216 world buffer
-    if (this.graphicMode === '16bit') {
-      const frame = ctx.getImageData(0, 0, offW, offH);
-      const data = frame.data;
-      const lut = QUANTIZE_16BIT_LUT;
-      for (let i = 0; i < data.length; i += 4) {
-        data[i] = lut[data[i]];
-        data[i + 1] = lut[data[i + 1]];
-        data[i + 2] = lut[data[i + 2]];
-      }
-      ctx.putImageData(frame, 0, 0);
-    }
-
-    // 9. Transfer low-res pixel-grid world to main 1280x720 canvas with sharp nearest-neighbor pixels
+    // 8. Transfer 32-BIT pixel-grid world to main 1280x720 canvas with sharp nearest-neighbor pixels
     const main = this.mainCtx;
     main.imageSmoothingEnabled = false;
     main.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
@@ -3702,7 +3673,8 @@ export class OfficeFighterEngine {
     const heightAboveGround = Math.max(0, groundY - f.y);
     const factor = Math.max(0.4, 1 - heightAboveGround / 360);
     const isKoGrounded = f.action === 'KO' && f.grounded;
-    const rx = (isKoGrounded ? 108 : 60) * factor;
+    const stanceScale = Math.sqrt(f.config.scale);
+    const rx = (isKoGrounded ? 108 : 60) * stanceScale * factor;
     const ry = (isKoGrounded ? 15 : 13) * factor;
     const alpha = Math.max(0.18, 0.52 * factor);
 

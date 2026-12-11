@@ -16,10 +16,11 @@ import {
 } from '../game/roster';
 import { sound } from '../game/sound';
 import {
+  CPU_DIFFICULTY_LABELS,
+  CpuDifficulty,
   FighterId,
   GameAssets,
   GameMode,
-  GraphicMode,
   OnlineSubMode,
   StageId,
   VirtualUiAction,
@@ -32,7 +33,7 @@ interface StageSelectScreenProps {
   p1Fighter: FighterId;
   p2Fighter: FighterId | null;
   assets: GameAssets;
-  graphicMode: GraphicMode;
+  cpuDifficulty: CpuDifficulty;
   onConfirmStage: (stageId: StageId) => void;
   onBack: () => void;
   isFullscreen: boolean;
@@ -50,7 +51,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   p1Fighter,
   p2Fighter,
   assets,
-  graphicMode,
+  cpuDifficulty,
   onConfirmStage,
   onBack,
   isFullscreen,
@@ -62,11 +63,11 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   virtualInputRef,
   onlineSession,
 }) => {
-  const is16Bit = graphicMode === '16bit';
   const isOnline = Boolean(onlineSession);
   const isOnlineHost = onlineSession?.role === 'host';
   const isOnlineGuest = onlineSession?.role === 'guest';
   const canControl = !isOnlineGuest;
+  const cpuDiffLabel = CPU_DIFFICULTY_LABELS[cpuDifficulty];
 
   const [cursor, setCursor] = useState<number>(0);
   const [isLocked, setIsLocked] = useState<boolean>(false);
@@ -78,7 +79,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   const launchingRef = useRef<boolean>(false);
   const timersRef = useRef<number[]>([]);
 
-  const arenaUrls = is16Bit ? assets.arenaUrls16 : assets.arenaUrls32;
+  const arenaUrls = assets.arenaUrls32;
   const selectedOption = STAGES_LIST[cursor] ?? STAGES_LIST[0];
 
   const clearPendingTimers = useCallback(() => {
@@ -363,7 +364,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   const modeTag = isOnline
     ? 'PVP ONLINE · LUTA'
     : mode === 'ARCADE_CPU'
-      ? '1P VS CPU'
+      ? `1P VS CPU • ${cpuDiffLabel}`
       : 'PVP LOCAL · 1P VS 2P';
 
   return (
@@ -378,12 +379,8 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
       />
       <div className="pointer-events-none absolute inset-0 bg-[#050814]/82" />
 
-      {/* CRT Scanline Layer */}
-      <div
-        className={`pointer-events-none absolute inset-0 z-30 ${
-          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
-        }`}
-      />
+      {/* Subtle 32-BIT CRT Scanline Layer */}
+      <div className="pointer-events-none absolute inset-0 z-30 crt-scanlines-32bit" />
 
       {/* TOP UTILITY BAR (52px) */}
       <div className="relative z-40 h-[52px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">
@@ -418,10 +415,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
             </>
           ) : (
             <div className="font-arcade text-[10px] tracking-wider text-slate-200 arcade-text-shadow-sm">
-              {modeTag} ·{' '}
-              <span className={is16Bit ? 'text-yellow-300' : 'text-sky-300'}>
-                {is16Bit ? '16-BIT' : '32-BIT'}
-              </span>
+              {modeTag}
             </div>
           )}
         </div>
@@ -517,7 +511,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
             />
             <div className="text-right">
               <div className="font-arcade text-[8px] text-red-400">
-                {mode === 'ARCADE_CPU' ? 'CPU' : '2P'}
+                {mode === 'ARCADE_CPU' ? `CPU • ${cpuDiffLabel}` : '2P'}
               </div>
               <div className="font-arcade text-[10px] text-white arcade-text-shadow-sm">
                 {p2Cfg.shortName}

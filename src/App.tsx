@@ -19,10 +19,10 @@ import { loadAndProcessAssets } from './game/spriteProcessor';
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
+  CpuDifficulty,
   FighterId,
   GameAssets,
   GameMode,
-  GraphicMode,
   MatchHudState,
   MatchResult,
   OnlineRole,
@@ -32,20 +32,23 @@ import {
   VirtualUiInputHandler,
 } from './game/types';
 
-const GRAPHIC_MODE_STORAGE_KEY = 'office_fighter_graphic_mode';
+const CPU_DIFFICULTY_STORAGE_KEY = 'office_fighter_cpu_difficulty';
 
-function readSavedGraphicMode(): GraphicMode {
+function readSavedCpuDifficulty(): CpuDifficulty {
   try {
-    const saved = window.localStorage.getItem(GRAPHIC_MODE_STORAGE_KEY);
-    return saved === '16bit' ? '16bit' : '32bit';
+    const saved = window.localStorage.getItem(CPU_DIFFICULTY_STORAGE_KEY);
+    if (saved === 'facil' || saved === 'medio' || saved === 'dificil') {
+      return saved;
+    }
+    return 'medio';
   } catch {
-    return '32bit';
+    return 'medio';
   }
 }
 
-function saveGraphicMode(mode: GraphicMode): void {
+function saveCpuDifficulty(difficulty: CpuDifficulty): void {
   try {
-    window.localStorage.setItem(GRAPHIC_MODE_STORAGE_KEY, mode);
+    window.localStorage.setItem(CPU_DIFFICULTY_STORAGE_KEY, difficulty);
   } catch {
     // ignore storage errors
   }
@@ -114,8 +117,8 @@ export default function App() {
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
-  const [graphicMode, setGraphicMode] = useState<GraphicMode>(() =>
-    readSavedGraphicMode()
+  const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>(() =>
+    readSavedCpuDifficulty()
   );
   const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(
     () => detectMobileTouchDevice()
@@ -424,10 +427,9 @@ export default function App() {
     setTouchControlsEnabled((prev) => !prev);
   }, []);
 
-  const handleChangeGraphicMode = useCallback((next: GraphicMode) => {
-    setGraphicMode(next);
-    saveGraphicMode(next);
-    engineRef.current?.setGraphicMode(next);
+  const handleChangeCpuDifficulty = useCallback((next: CpuDifficulty) => {
+    setCpuDifficulty(next);
+    saveCpuDifficulty(next);
   }, []);
 
   const exitOnlineToTitle = useCallback(() => {
@@ -460,7 +462,7 @@ export default function App() {
       assets,
       mode,
       stageId: selectedStage,
-      graphicMode,
+      cpuDifficulty,
       p1Fighter,
       p2Fighter,
       input,
@@ -513,7 +515,7 @@ export default function App() {
     };
   }, [
     assets,
-    graphicMode,
+    cpuDifficulty,
     matchSessionId,
     mode,
     net,
@@ -840,8 +842,8 @@ export default function App() {
               <>
                 <TitleScreen
                   assets={assets}
-                  graphicMode={graphicMode}
-                  onChangeGraphicMode={handleChangeGraphicMode}
+                  cpuDifficulty={cpuDifficulty}
+                  onChangeCpuDifficulty={handleChangeCpuDifficulty}
                   onSelectMode={handleSelectMode}
                   onOpenOnlineLobby={handleOpenOnlineLobby}
                   onOpenCommandList={() => setTitleCommandListOpen(true)}
@@ -869,7 +871,6 @@ export default function App() {
             {screen === 'ONLINE_LOBBY' && assets && (
               <OnlineLobbyScreen
                 assets={assets}
-                graphicMode={graphicMode}
                 net={net}
                 initialJoinCode={pendingInviteCode}
                 onConnected={handleOnlineConnected}
@@ -889,7 +890,7 @@ export default function App() {
               <SelectScreen
                 mode={mode}
                 assets={assets}
-                graphicMode={graphicMode}
+                cpuDifficulty={cpuDifficulty}
                 onConfirm={handleConfirmFighters}
                 onBack={onlineRole ? exitOnlineToTitle : () => setScreen('TITLE')}
                 isFullscreen={isFullscreen}
@@ -910,7 +911,7 @@ export default function App() {
                 p1Fighter={p1Fighter}
                 p2Fighter={p2Fighter}
                 assets={assets}
-                graphicMode={graphicMode}
+                cpuDifficulty={cpuDifficulty}
                 onConfirmStage={handleConfirmStage}
                 onBack={
                   onlineRole === 'guest'
@@ -943,7 +944,7 @@ export default function App() {
                   <CombatHud
                     hud={hudState}
                     assets={assets}
-                    graphicMode={graphicMode}
+                    cpuDifficulty={cpuDifficulty}
                     isFullscreen={isFullscreen}
                     onToggleFullscreen={toggleFullscreen}
                     isMuted={isMuted}
@@ -986,7 +987,6 @@ export default function App() {
               <VictoryScreen
                 result={matchResult}
                 assets={assets}
-                graphicMode={graphicMode}
                 isOnline={Boolean(onlineRole)}
                 onRematch={handleRematch}
                 onPlayBonus={handlePlayBonusFromVictory}

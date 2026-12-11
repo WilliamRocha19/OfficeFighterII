@@ -1,8 +1,9 @@
 import React from 'react';
 import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import {
+  CPU_DIFFICULTY_LABELS,
+  CpuDifficulty,
   GameAssets,
-  GraphicMode,
   MatchHudState,
   OnlineRole,
 } from '../game/types';
@@ -10,7 +11,7 @@ import {
 interface CombatHudProps {
   hud: MatchHudState;
   assets: GameAssets;
-  graphicMode: GraphicMode;
+  cpuDifficulty: CpuDifficulty;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   isMuted: boolean;
@@ -34,8 +35,7 @@ const SpecialMeterBar: React.FC<{
   label: string;
   meter: number;
   align: 'left' | 'right';
-  is16Bit: boolean;
-}> = ({ label, meter, align, is16Bit }) => {
+}> = ({ label, meter, align }) => {
   const isSuper = meter >= 100;
   const isSp1 = meter >= 50 && meter < 100;
   const statusText = isSuper
@@ -44,17 +44,11 @@ const SpecialMeterBar: React.FC<{
       ? 'ESP 1 PRONTO'
       : `${meter}%`;
 
-  const fillClass = is16Bit
-    ? isSuper
-      ? 'bg-[#facc15]'
-      : isSp1
-        ? 'bg-[#38bdf8]'
-        : 'bg-[#0284c7]'
-    : isSuper
-      ? 'pixel-bar-super'
-      : isSp1
-        ? 'pixel-bar-sp1'
-        : 'pixel-bar-sp-charge';
+  const fillClass = isSuper
+    ? 'pixel-bar-super'
+    : isSp1
+      ? 'pixel-bar-sp1'
+      : 'pixel-bar-sp-charge';
 
   return (
     <div
@@ -82,22 +76,12 @@ const SpecialMeterBar: React.FC<{
       </div>
 
       <div
-        className={`relative w-full h-[18px] bg-[#070b18] overflow-hidden ${
-          is16Bit
-            ? `border-2 shadow-[3px_3px_0_#000] ${
-                isSuper
-                  ? 'border-yellow-300'
-                  : isSp1
-                    ? 'border-cyan-300'
-                    : 'border-white'
-              }`
-            : `pixel-bevel-bar ${
-                isSuper
-                  ? '!border-yellow-300 animate-super-meter'
-                  : isSp1
-                    ? '!border-cyan-300 animate-cyan-meter'
-                    : ''
-              }`
+        className={`relative w-full h-[18px] bg-[#070b18] overflow-hidden pixel-bevel-bar ${
+          isSuper
+            ? '!border-yellow-300 animate-super-meter'
+            : isSp1
+              ? '!border-cyan-300 animate-cyan-meter'
+              : ''
         }`}
       >
         {/* 50% divider tick */}
@@ -116,7 +100,7 @@ const SpecialMeterBar: React.FC<{
 export const CombatHud: React.FC<CombatHudProps> = ({
   hud,
   assets,
-  graphicMode,
+  cpuDifficulty,
   isFullscreen,
   onToggleFullscreen,
   isMuted,
@@ -128,7 +112,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onlineRole,
   onlinePingMs,
 }) => {
-  const is16Bit = graphicMode === '16bit';
+  const cpuDiffLabel = CPU_DIFFICULTY_LABELS[cpuDifficulty];
   const isOnline = Boolean(onlineRole);
   const pingBadgeClass =
     onlinePingMs === null || onlinePingMs === undefined
@@ -159,35 +143,15 @@ export const CombatHud: React.FC<CombatHudProps> = ({
     Math.min(100, (hud.kwid.displayHp / Math.max(1, hud.kwid.maxHp)) * 100)
   );
 
-  const p1HpFill = is16Bit
-    ? hud.p1.hp <= 25
-      ? 'bg-[#ef4444]'
-      : 'bg-[#facc15]'
-    : hud.p1.hp <= 25
-      ? 'pixel-bar-hp-low'
-      : 'pixel-bar-hp';
-
+  const p1HpFill = hud.p1.hp <= 25 ? 'pixel-bar-hp-low' : 'pixel-bar-hp';
   const p2HpFill =
-    hud.p2 && is16Bit
-      ? hud.p2.hp <= 25
-        ? 'bg-[#ef4444]'
-        : 'bg-[#facc15]'
-      : hud.p2 && hud.p2.hp <= 25
-        ? 'pixel-bar-hp-low'
-        : 'pixel-bar-hp';
-
-  const hpFrameClass = is16Bit
-    ? 'border-2 border-white shadow-[3px_3px_0_#000]'
-    : 'pixel-bevel-bar';
+    hud.p2 && hud.p2.hp <= 25 ? 'pixel-bar-hp-low' : 'pixel-bar-hp';
+  const hpFrameClass = 'pixel-bevel-bar';
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between px-5 pt-3 pb-1.5 select-none">
-      {/* Subtle CRT Scanline Overlay */}
-      <div
-        className={`pointer-events-none absolute inset-0 z-0 ${
-          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
-        }`}
-      />
+      {/* Subtle 32-BIT CRT Scanline Overlay */}
+      <div className="pointer-events-none absolute inset-0 z-0 crt-scanlines-32bit" />
 
       {/* TOP HUD CLUSTER */}
       <div className="relative z-10 w-full">
@@ -321,11 +285,15 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 <div className="flex items-center justify-between gap-2 mb-1 flex-row-reverse">
                   <span className="font-arcade text-xs text-white arcade-text-shadow-sm truncate">
                     {hud.p2.name}{' '}
-                    {hud.p2.isCpu
-                      ? '(CPU)'
-                      : onlineRole === 'guest'
-                        ? '(VOCE)'
-                        : ''}
+                    {hud.p2.isCpu ? (
+                      <span className="text-[9px] text-amber-300">
+                        (CPU • {cpuDiffLabel})
+                      </span>
+                    ) : onlineRole === 'guest' ? (
+                      '(VOCE)'
+                    ) : (
+                      ''
+                    )}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {[0, 1].map((idx) => (
@@ -474,13 +442,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 />
                 <div
                   className={`absolute left-0 top-0 bottom-0 ${
-                    is16Bit
-                      ? kwidPct <= 35
-                        ? 'bg-[#ef4444]'
-                        : 'bg-[#facc15]'
-                      : kwidPct <= 35
-                        ? 'pixel-bar-hp-low'
-                        : 'pixel-bar-kwid'
+                    kwidPct <= 35 ? 'pixel-bar-hp-low' : 'pixel-bar-kwid'
                   }`}
                   style={{ width: `${kwidPct}%` }}
                 />
@@ -519,14 +481,12 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             label="ESPECIAL / CAFEINA (1P)"
             meter={hud.p1.meter}
             align="left"
-            is16Bit={is16Bit}
           />
           {hud.p2 && (
             <SpecialMeterBar
-              label={`ESPECIAL / CAFEINA (${hud.p2.isCpu ? 'CPU' : '2P'})`}
+              label={`ESPECIAL / CAFEINA (${hud.p2.isCpu ? `CPU • ${cpuDiffLabel}` : '2P'})`}
               meter={hud.p2.meter}
               align="right"
-              is16Bit={is16Bit}
             />
           )}
         </div>
@@ -547,10 +507,6 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           >
             [SHIFT] LISTA DE ESPECIAIS
           </button>
-          <span aria-hidden="true">|</span>
-          <span className={is16Bit ? 'text-yellow-300' : 'text-sky-300'}>
-            {is16Bit ? '16-BIT' : '32-BIT'}
-          </span>
         </div>
       </div>
     </div>

@@ -3,7 +3,6 @@ import { getFighterConfig } from '../game/roster';
 import { sound } from '../game/sound';
 import {
   GameAssets,
-  GraphicMode,
   MatchResult,
   VirtualUiInputHandler,
 } from '../game/types';
@@ -11,7 +10,6 @@ import {
 interface VictoryScreenProps {
   result: MatchResult;
   assets: GameAssets;
-  graphicMode: GraphicMode;
   onRematch: () => void;
   onPlayBonus: () => void;
   onChangeFighters: () => void;
@@ -23,7 +21,6 @@ interface VictoryScreenProps {
 export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   result,
   assets,
-  graphicMode,
   onRematch,
   onPlayBonus,
   onChangeFighters,
@@ -32,9 +29,8 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   virtualInputRef,
 }) => {
   const isBonus = result.mode === 'BONUS_1P' || result.mode === 'BONUS_2P';
-  const is16Bit = graphicMode === '16bit';
-  const arenaUrls = is16Bit ? assets.arenaUrls16 : assets.arenaUrls32;
-  const kwidPreviews = is16Bit ? assets.kwidUrls16 : assets.kwidUrls32;
+  const arenaUrls = assets.arenaUrls32;
+  const kwidPreviews = assets.kwidUrls32;
 
   const actions = isBonus
     ? [
@@ -135,11 +131,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
           className="absolute inset-0 w-full h-full object-cover pixelated opacity-40"
         />
         <div className="absolute inset-0 bg-[#050814]/82" />
-        <div
-          className={`pointer-events-none absolute inset-0 z-20 ${
-            is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
-          }`}
-        />
+        <div className="pointer-events-none absolute inset-0 z-20 crt-scanlines-32bit" />
 
         {/* Header */}
         <div className="relative z-10 text-center">
@@ -293,11 +285,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
         className="absolute inset-0 w-full h-full object-cover pixelated opacity-40"
       />
       <div className="absolute inset-0 bg-[#050814]/82" />
-      <div
-        className={`pointer-events-none absolute inset-0 z-20 ${
-          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
-        }`}
-      />
+      <div className="pointer-events-none absolute inset-0 z-20 crt-scanlines-32bit" />
 
       {/* Top Winner Banner */}
       <div className="relative z-10 text-center">

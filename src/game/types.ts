@@ -36,7 +36,15 @@ export type GameMode =
   | 'BONUS_1P'
   | 'BONUS_2P';
 
-export type GraphicMode = '16bit' | '32bit';
+export type GraphicMode = '32bit';
+
+export type CpuDifficulty = 'facil' | 'medio' | 'dificil';
+
+export const CPU_DIFFICULTY_LABELS: Record<CpuDifficulty, string> = {
+  facil: 'FACIL',
+  medio: 'MEDIO',
+  dificil: 'DIFICIL',
+};
 
 export type OnlineRole = 'host' | 'guest';
 export type OnlineSubMode = 'PVP' | 'BONUS_2P';
@@ -322,6 +330,7 @@ export interface FighterConfig {
   walkSpeed: number;
   jumpVelocity: number;
   maxHp: number;
+  scale: number; // Proportional visual height/width multiplier anchored at feet (1.0 standard, 1.13 taller)
   sheetUrl: string;
   bigPortraitUrl?: string;
   special1: SpecialMoveMeta;

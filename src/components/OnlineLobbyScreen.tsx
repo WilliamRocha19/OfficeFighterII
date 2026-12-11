@@ -19,7 +19,6 @@ import {
 import { sound } from '../game/sound';
 import {
   GameAssets,
-  GraphicMode,
   OnlineRole,
   OnlineSubMode,
   VirtualUiInputHandler,
@@ -27,7 +26,6 @@ import {
 
 interface OnlineLobbyScreenProps {
   assets: GameAssets;
-  graphicMode: GraphicMode;
   net: NetworkManager;
   initialJoinCode?: string | null;
   onConnected: (role: OnlineRole, subMode: OnlineSubMode) => void;
@@ -45,7 +43,6 @@ type LobbyTab = 'CREATE' | 'JOIN';
 
 export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   assets,
-  graphicMode,
   net,
   initialJoinCode,
   onConnected,
@@ -79,10 +76,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
 
   subModeRef.current = subMode;
 
-  const is16Bit = graphicMode === '16bit';
-  const backdropUrl = is16Bit
-    ? assets.arenaUrls16.escritorio
-    : assets.arenaUrls32.escritorio;
+  const backdropUrl = assets.arenaUrls32.escritorio;
 
   const startHostRoom = useCallback(
     (targetMode: OnlineSubMode) => {
@@ -318,12 +312,8 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             'linear-gradient(180deg, rgba(3,6,16,0.82) 0%, rgba(4,8,20,0.78) 50%, rgba(2,4,12,0.92) 100%)',
         }}
       />
-      {/* Subtle CRT Scanlines */}
-      <div
-        className={`pointer-events-none absolute inset-0 z-20 ${
-          is16Bit ? 'crt-scanlines-16bit' : 'crt-scanlines-32bit'
-        }`}
-      />
+      {/* Subtle 32-BIT CRT Scanlines */}
+      <div className="pointer-events-none absolute inset-0 z-20 crt-scanlines-32bit" />
 
       {/* TOP UTILITY BAR (52px) — Large touch-friendly 32-bit arcade buttons */}
       <div className="relative z-40 h-[52px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">
