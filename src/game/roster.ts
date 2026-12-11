@@ -9,8 +9,8 @@ import {
 
 export const ASSET_URLS = {
   willSheet: '/assets/aistudio/will_sheet_24f74324.jpg',
-  gabrielSheet: '/assets/aistudio/gabriel_sheet_2c2adddc.jpg',
-  caioSheet: '/assets/aistudio/caio_sheet_3ab682e1.jpg',
+  gabrielSheet: '/assets/aistudio/gabriel_sheet_daf9fc20.jpg',
+  caioSheet: '/assets/aistudio/caio_sheet_0732dafc.jpg',
   pauloSheet: '/assets/aistudio/paulo_sheet_35791af0.jpg',
   edgarSheet: '/assets/aistudio/edgar_sheet_b4b6f5f9.jpg',
   willPortrait: '/assets/aistudio/will_portrait_c1199bd9.jpg',
