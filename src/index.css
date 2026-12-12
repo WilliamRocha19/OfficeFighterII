@@ -162,37 +162,6 @@
   animation: sfa3ConfirmFlash 0.32s ease-out forwards;
 }
 
-@keyframes secretRowReveal {
-  0% {
-    opacity: 0;
-    transform: translateY(-10px) scaleY(0.85);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scaleY(1);
-  }
-}
-
-@keyframes secretGoldFlash {
-  0% {
-    opacity: 0.9;
-  }
-  50% {
-    opacity: 0.45;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
-.animate-secret-reveal {
-  animation: secretRowReveal 0.28s steps(6, end) forwards;
-}
-
-.animate-secret-flash {
-  animation: secretGoldFlash 0.55s ease-out forwards;
-}
-
 .crt-scanlines-16bit {
   background-image: repeating-linear-gradient(
     0deg,
@@ -332,9 +301,7 @@
   .animate-sfa3-marquee-right,
   .animate-sfa3-slide-left,
   .animate-sfa3-slide-right,
-  .animate-sfa3-flash,
-  .animate-secret-reveal,
-  .animate-secret-flash {
+  .animate-sfa3-flash {
     animation: none;
   }
 }

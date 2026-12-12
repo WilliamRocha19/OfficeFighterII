@@ -367,6 +367,26 @@ class RetroSoundEngine {
     this.playNoise(0.35, 0.24, 'bandpass', 1900, 420, 0.1, 1.3);
   }
 
+  public toFracoScream(): void {
+    // Iconic 2-tone shrill guinea-fowl "tô-fraco!" cry + sonic wave resonance (Angolek Especial 1)
+    this.playTone(1380, 1860, 0.085, 'square', 0.17, 0);
+    this.playTone(1720, 2180, 0.06, 'sawtooth', 0.11, 0.01);
+    this.playTone(2180, 1420, 0.11, 'square', 0.19, 0.1);
+    this.playTone(1460, 2320, 0.14, 'sawtooth', 0.16, 0.19);
+    // Sonic ring pulse sweep
+    this.playTone(980, 420, 0.24, 'triangle', 0.16, 0.08);
+    this.playNoise(0.2, 0.16, 'bandpass', 3200, 1100, 0.08, 2.2);
+  }
+
+  public vooRasanteDive(): void {
+    // High-speed aerodynamic turbine wind rush + sharp wing burst (Angolek Super)
+    this.playNoise(0.32, 0.26, 'bandpass', 620, 2900, 0, 1.4);
+    this.playNoise(0.45, 0.28, 'bandpass', 2700, 780, 0.24, 1.3);
+    this.playTone(420, 1180, 0.22, 'sawtooth', 0.16, 0.02);
+    this.playTone(1120, 520, 0.34, 'triangle', 0.15, 0.22);
+    this.playTone(1650, 2150, 0.07, 'square', 0.12, 0.04);
+  }
+
   public playByName(name: SfxEventName): void {
     switch (name) {
       case 'whiff':
@@ -449,6 +469,12 @@ class RetroSoundEngine {
         break;
       case 'caramelo':
         this.carameloCharge();
+        break;
+      case 'toFraco':
+        this.toFracoScream();
+        break;
+      case 'vooRasante':
+        this.vooRasanteDive();
         break;
     }
   }

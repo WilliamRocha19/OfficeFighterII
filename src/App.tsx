@@ -105,6 +105,7 @@ export default function App() {
   const [hudState, setHudState] = useState<MatchHudState | null>(null);
   const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
   const [titleCommandListOpen, setTitleCommandListOpen] = useState(false);
+  const [angolekDiscovered, setAngolekDiscovered] = useState(false);
 
   // Online P2P WebRTC state (PeerJS)
   const net = useMemo(() => new NetworkManager(), []);
@@ -299,6 +300,9 @@ export default function App() {
           setMode(pkt.mode);
           setP1Fighter(pkt.p1FighterId);
           setP2Fighter(pkt.p2FighterId);
+          if (pkt.p1FighterId === 'angolek' || pkt.p2FighterId === 'angolek') {
+            setAngolekDiscovered(true);
+          }
           if (pkt.stageId) {
             setSelectedStage(pkt.stageId);
           }
@@ -563,6 +567,9 @@ export default function App() {
     (p1: FighterId, p2: FighterId | null) => {
       setP1Fighter(p1);
       setP2Fighter(p2);
+      if (p1 === 'angolek' || p2 === 'angolek') {
+        setAngolekDiscovered(true);
+      }
       setMatchResult(null);
       setHudState(null);
       // Bonus Kwid modes skip Stage Select and go straight to arena_kwid.jpg
@@ -859,6 +866,7 @@ export default function App() {
                 {titleCommandListOpen && (
                   <CommandListOverlay
                     closeOnShift
+                    showSecretAngolek={angolekDiscovered}
                     assets={assets}
                     onClose={() => setTitleCommandListOpen(false)}
                     virtualInputRef={uiVirtualInputRef}
@@ -901,6 +909,7 @@ export default function App() {
                 onToggleTouchControls={toggleTouchControls}
                 virtualInputRef={uiVirtualInputRef}
                 onlineSession={onlineSelectSession}
+                onSecretUnlocked={() => setAngolekDiscovered(true)}
               />
             )}
 

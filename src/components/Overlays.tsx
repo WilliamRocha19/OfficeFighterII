@@ -155,6 +155,7 @@ interface CommandListOverlayProps {
   onClose: () => void;
   closeOnShift?: boolean;
   activeFighters?: FighterId[];
+  showSecretAngolek?: boolean;
   assets?: GameAssets;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
@@ -163,12 +164,21 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
   onClose,
   closeOnShift = false,
   activeFighters,
+  showSecretAngolek = false,
   assets,
   virtualInputRef,
 }) => {
   const virtualPrevRef = useRef<Record<string, boolean>>({});
   const isCombatFiltered = Boolean(activeFighters && activeFighters.length > 0);
   const [selectedRosterIdx, setSelectedRosterIdx] = useState(0);
+
+  const visibleRoster = useMemo(
+    () =>
+      FIGHTERS_ROSTER.filter(
+        (f) => showSecretAngolek || f.id !== 'angolek'
+      ),
+    [showSecretAngolek]
+  );
 
   const combatRoster = useMemo(() => {
     if (!activeFighters || activeFighters.length === 0) return [];
@@ -189,13 +199,13 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
       if (!isCombatFiltered && action === 'left') {
         sound.menuMove();
         setSelectedRosterIdx(
-          (idx) => (idx - 1 + FIGHTERS_ROSTER.length) % FIGHTERS_ROSTER.length
+          (idx) => (idx - 1 + visibleRoster.length) % visibleRoster.length
         );
         return;
       }
       if (!isCombatFiltered && action === 'right') {
         sound.menuMove();
-        setSelectedRosterIdx((idx) => (idx + 1) % FIGHTERS_ROSTER.length);
+        setSelectedRosterIdx((idx) => (idx + 1) % visibleRoster.length);
         return;
       }
 
@@ -213,7 +223,7 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
     return () => {
       virtualInputRef.current = null;
     };
-  }, [isCombatFiltered, onClose, virtualInputRef]);
+  }, [isCombatFiltered, onClose, virtualInputRef, visibleRoster.length]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -221,14 +231,14 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
         e.preventDefault();
         sound.menuMove();
         setSelectedRosterIdx(
-          (idx) => (idx - 1 + FIGHTERS_ROSTER.length) % FIGHTERS_ROSTER.length
+          (idx) => (idx - 1 + visibleRoster.length) % visibleRoster.length
         );
         return;
       }
       if (!isCombatFiltered && (e.code === 'ArrowRight' || e.code === 'KeyD')) {
         e.preventDefault();
         sound.menuMove();
-        setSelectedRosterIdx((idx) => (idx + 1) % FIGHTERS_ROSTER.length);
+        setSelectedRosterIdx((idx) => (idx + 1) % visibleRoster.length);
         return;
       }
       if (
@@ -242,10 +252,10 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeOnShift, isCombatFiltered, onClose]);
+  }, [closeOnShift, isCombatFiltered, onClose, visibleRoster.length]);
 
   const selectedFighter =
-    FIGHTERS_ROSTER[selectedRosterIdx] ?? FIGHTERS_ROSTER[0];
+    visibleRoster[selectedRosterIdx] ?? visibleRoster[0];
 
   return (
     <div className="absolute inset-0 z-50 bg-black/88 flex items-center justify-center p-4 select-none">
@@ -258,7 +268,7 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
             <p className="font-arcade text-[8px] text-slate-300 mt-1.5 arcade-text-shadow-sm">
               {isCombatFiltered
                 ? 'GOLPES DOS LUTADORES EM COMBATE · A BARRA ENCHE AO ATACAR OU DEFENDER.'
-                : 'USE ◀ / ▶ OU CLIQUE PARA VER OS ESPECIAIS DE CADA UM DOS 5 LUTADORES.'}
+                : `USE ◀ / ▶ OU CLIQUE PARA VER OS ESPECIAIS DE CADA UM DOS ${visibleRoster.length} LUTADORES.`}
             </p>
           </div>
           <button
@@ -387,9 +397,13 @@ export const CommandListOverlay: React.FC<CommandListOverlayProps> = ({
           </div>
         ) : (
           <div className="flex flex-col gap-3">
-            {/* 5-Fighter Arcade Selector Tabs */}
-            <div className="grid grid-cols-5 gap-2">
-              {FIGHTERS_ROSTER.map((f, idx) => {
+            {/* Arcade Fighter Selector Tabs */}
+            <div
+              className={`grid gap-2 ${
+                visibleRoster.length >= 6 ? 'grid-cols-6' : 'grid-cols-5'
+              }`}
+            >
+              {visibleRoster.map((f, idx) => {
                 const active = idx === selectedRosterIdx;
                 const portraitUrl = assets?.fighters[f.id]?.portraitUrl;
                 return (

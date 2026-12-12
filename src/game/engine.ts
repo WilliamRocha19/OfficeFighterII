@@ -65,6 +65,12 @@ interface RuntimeFighter {
   stampDashDir: 1 | -1;
   stampSoundPlayed: boolean;
 
+  // Angolek Voo Rasante dive state (Angolek Super)
+  diveDir: 1 | -1;
+  diveHitCooldown: number;
+  diveHitsLanded: number;
+  diveBaseY: number;
+
   // Hit & combo tracking
   hitFlashTimer: number;
   comboCount: number;
@@ -268,6 +274,44 @@ interface CarameloEntity {
   maxLife: number;
 }
 
+interface SonicWaveEntity {
+  id: number;
+  kind: 'SONIC_WAVE';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  vx: number;
+  facing: 1 | -1;
+  width: number;
+  height: number;
+  damage: number;
+  hitDone: boolean;
+  life: number;
+}
+
+interface WindConeEntity {
+  id: number;
+  kind: 'WIND_CONE';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  age: number;
+  duration: number;
+}
+
+interface FeatherBurstEntity {
+  id: number;
+  kind: 'FEATHER_BURST';
+  x: number;
+  y: number;
+  age: number;
+  duration: number;
+  scale: number;
+  rotation: number;
+  vRot: number;
+}
+
 interface GuestInterpolatedVfx extends NetVfxState {
   renderX: number;
   renderY: number;
@@ -285,7 +329,10 @@ type VfxEntity =
   | StampMarkEntity
   | CctvCameraEntity
   | LaserShotEntity
-  | CarameloEntity;
+  | CarameloEntity
+  | SonicWaveEntity
+  | WindConeEntity
+  | FeatherBurstEntity;
 
 interface Particle {
   x: number;
@@ -569,6 +616,10 @@ export class OfficeFighterEngine {
       broomDir: 1,
       stampDashDir: 1,
       stampSoundPlayed: false,
+      diveDir: 1,
+      diveHitCooldown: 0,
+      diveHitsLanded: 0,
+      diveBaseY: groundY,
       hitFlashTimer: 0,
       comboCount: 0,
       comboResetTimer: 0,
@@ -697,6 +748,10 @@ export class OfficeFighterEngine {
     f.scaleY = 1;
     f.spinAngle = 0;
     f.stampSoundPlayed = false;
+    f.diveDir = facing;
+    f.diveHitCooldown = 0;
+    f.diveHitsLanded = 0;
+    f.diveBaseY = this.getGroundY();
   }
 
   public start(): void {
@@ -968,6 +1023,39 @@ export class OfficeFighterEngine {
           y: Math.round(v.y),
           facing: v.facing,
           scale: v.phase === 'BELT_CHARGE' ? 1.24 : 1,
+        });
+      } else if (v.kind === 'SONIC_WAVE') {
+        out.push({
+          id: v.id,
+          t: 15,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: 1,
+          w: v.width,
+          h: v.height,
+        });
+      } else if (v.kind === 'WIND_CONE') {
+        const pulse = 1 + Math.sin(v.age * 42) * 0.08;
+        out.push({
+          id: v.id,
+          t: 16,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: Math.round(pulse * 100) / 100,
+        });
+      } else if (v.kind === 'FEATHER_BURST') {
+        const p = Math.min(1, v.age / Math.max(0.01, v.duration));
+        out.push({
+          id: v.id,
+          t: 17,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: 1,
+          scale: Math.round(v.scale * (0.75 + p * 0.65) * 100) / 100,
+          rot: Math.round(v.rotation * 100) / 100,
+          alpha: Math.round(Math.max(0, 1 - p * 0.85) * 100) / 100,
         });
       }
     }
@@ -1367,6 +1455,12 @@ export class OfficeFighterEngine {
       if (v.kind === 'CARAMELO' && v.ownerSlot !== slot && v.hitsRemaining > 0) {
         if (Math.abs(v.x - f.x) < 320) return true;
       }
+      if (v.kind === 'SONIC_WAVE' && v.ownerSlot !== slot && !v.hitDone) {
+        if (Math.abs(v.x - f.x) < 280) return true;
+      }
+      if (v.kind === 'WIND_CONE' && v.ownerSlot !== slot) {
+        if (Math.abs(v.x - f.x) < 340) return true;
+      }
     }
     return false;
   }
@@ -1469,6 +1563,56 @@ export class OfficeFighterEngine {
         f.vx = 0;
         f.action = 'IDLE';
         f.actionTimer = 0;
+      }
+      return;
+    }
+
+    // Super (Special 2): Angolek's "VOO RASANTE" — airborne horizontal dive across the arena!
+    if (f.action === 'SPECIAL_2' && f.config.id === 'angolek') {
+      f.diveHitCooldown = Math.max(0, f.diveHitCooldown - dt);
+      const speed = 1160;
+      f.vx = f.diveDir * speed;
+      f.x += f.vx * dt;
+      f.y = f.diveBaseY - 54 + Math.sin(f.actionTimer * 32) * 4;
+      f.grounded = false;
+
+      // Spotted feathers & speed wind stream trailing behind Angolek
+      if (Math.random() < 0.8) {
+        this.particles.push({
+          x: f.x - f.diveDir * 44,
+          y: f.y - 68 + (Math.random() - 0.5) * 48,
+          vx: -f.diveDir * (140 + Math.random() * 160),
+          vy: (Math.random() - 0.5) * 140,
+          size: 7 + Math.random() * 5,
+          color:
+            Math.random() < 0.55
+              ? '#334155'
+              : Math.random() < 0.6
+                ? '#f8fafc'
+                : '#facc15',
+          alpha: 0.95,
+          life: 0,
+          maxLife: 0.42,
+          gravity: 160,
+          shape: 'feather',
+        });
+      }
+
+      const hitWall =
+        (f.diveDir === 1 && f.x >= STAGE_RIGHT - 20) ||
+        (f.diveDir === -1 && f.x <= STAGE_LEFT + 20);
+      f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x));
+
+      if (hitWall || f.actionTimer >= f.actionDuration) {
+        f.vx = 0;
+        f.vy = 0;
+        f.y = this.getGroundY();
+        f.grounded = true;
+        f.scaleX = 1.12;
+        f.scaleY = 0.88;
+        f.action = 'IDLE';
+        f.actionTimer = 0;
+        this.playSfx('land');
       }
       return;
     }
@@ -1607,6 +1751,13 @@ export class OfficeFighterEngine {
   }
 
   private resolveFighterPushbox(a: RuntimeFighter, b: RuntimeFighter): void {
+    // Allow Angolek's VOO RASANTE super dive to sweep cleanly without pushbox snag
+    if (
+      (a.action === 'SPECIAL_2' && a.config.id === 'angolek') ||
+      (b.action === 'SPECIAL_2' && b.config.id === 'angolek')
+    ) {
+      return;
+    }
     // Only separate when both are near ground level so jump-overs work cleanly
     if (Math.abs(a.y - b.y) > 105) return;
     const minDist = 82;
@@ -1737,6 +1888,29 @@ export class OfficeFighterEngine {
       }
       this.playSfx('cctvBeep');
       this.triggerShake(0.15, 4);
+    } else if (f.config.id === 'angolek') {
+      // ANGOLEK — Especial 1: "TÔ FRACO!"
+      // Holds wide-open beak pose [8] and fires high-speed sonic wave across arena
+      f.actionDuration = 0.48;
+      f.scaleX = 1.1;
+      f.scaleY = 0.94;
+      const gy = this.getGroundY();
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'SONIC_WAVE',
+        ownerSlot: f.slot,
+        x: f.x + f.facing * 58,
+        y: Math.min(gy - 92, f.y - 102),
+        vx: f.facing * 1080,
+        facing: f.facing,
+        width: 128,
+        height: 128,
+        damage: this.kwid.active ? 18 : 15,
+        hitDone: false,
+        life: 1.8,
+      });
+      this.playSfx('toFraco');
+      this.triggerShake(0.16, 5);
     } else {
       // PAULO — Especial 1: "PPT"
       f.actionDuration = 0.62;
@@ -1915,6 +2089,39 @@ export class OfficeFighterEngine {
         age: 0,
         maxLife: 1.9,
       });
+    } else if (f.config.id === 'angolek') {
+      // ANGOLEK — Super: "VOO RASANTE"
+      // Lifts ~54px above GROUND_Y in horizontal flying dive pose [9] with Wind Cone ahead & Feather Bursts!
+      f.actionDuration = 0.82;
+      f.diveDir = f.facing;
+      f.diveHitCooldown = 0;
+      f.diveHitsLanded = 0;
+      f.diveBaseY = gy;
+      f.y = gy - 54;
+      f.grounded = false;
+      this.playSfx('vooRasante');
+
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'WIND_CONE',
+        ownerSlot: f.slot,
+        x: f.x + f.facing * 76,
+        y: f.y - 64,
+        facing: f.facing,
+        age: 0,
+        duration: 0.9,
+      });
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'FEATHER_BURST',
+        x: f.x - f.facing * 24,
+        y: f.y - 72,
+        age: 0,
+        duration: 0.42,
+        scale: 1.05,
+        rotation: 0,
+        vRot: 5.5,
+      });
     } else {
       // PAULO — Super: "CHURRAS"
       f.actionDuration = 1.05;
@@ -2040,6 +2247,46 @@ export class OfficeFighterEngine {
       return;
     }
 
+    // 1C. Angolek's "VOO RASANTE" multi-hit airborne dive (5-6 fast hits)
+    if (attacker.action === 'SPECIAL_2' && attacker.config.id === 'angolek') {
+      if (attacker.diveHitCooldown <= 0 && attacker.diveHitsLanded < 6) {
+        const box = {
+          left: attacker.diveDir === 1 ? attacker.x - 45 : attacker.x - 135,
+          right: attacker.diveDir === 1 ? attacker.x + 135 : attacker.x + 45,
+          top: attacker.y - 165,
+          bottom: attacker.y + 35,
+        };
+        const isFinal = attacker.diveHitsLanded >= 5;
+        const hit = this.applyAttackBoxToTargets(attacker, box, {
+          damage: this.kwid.active ? 7 : isFinal ? 8 : 5,
+          knockbackX: isFinal ? 540 : 175,
+          knockbackY: isFinal ? -320 : -110,
+          hitstop: isFinal ? 0.08 : 0.032,
+          hitstun: isFinal ? 0.48 : 0.32,
+          isHeavy: isFinal,
+          isSpecial: true,
+          hitType: 'vooRasante',
+        });
+        if (hit) {
+          attacker.diveHitsLanded += 1;
+          attacker.diveHitCooldown = 0.075;
+          this.triggerShake(isFinal ? 0.28 : 0.12, isFinal ? 12 : 7);
+          this.vfxList.push({
+            id: this.nextVfxId++,
+            kind: 'FEATHER_BURST',
+            x: attacker.x + attacker.diveDir * 55,
+            y: attacker.y - 78,
+            age: 0,
+            duration: 0.45,
+            scale: isFinal ? 1.35 : 0.95,
+            rotation: Math.random() * Math.PI * 2,
+            vRot: (Math.random() < 0.5 ? 1 : -1) * 7,
+          });
+        }
+      }
+      return;
+    }
+
     // 2. Standard melee moves (PUNCH, KICK, HEAVY)
     if (
       attacker.action !== 'PUNCH' &&
@@ -2122,7 +2369,9 @@ export class OfficeFighterEngine {
         | 'stamp'
         | 'whirlpool'
         | 'laser'
-        | 'caramelo';
+        | 'caramelo'
+        | 'toFraco'
+        | 'vooRasante';
     }
   ): boolean {
     if (this.kwid.active) {
@@ -2149,10 +2398,11 @@ export class OfficeFighterEngine {
     const defender = attacker.slot === 1 ? this.p2 : this.p1;
     if (!defender || defender.action === 'KO') return false;
 
+    const scaleFactor = 1 + (defender.config.scale - 1) * 0.45;
     const defHeight =
       defender.action === 'CROUCH'
-        ? 145
-        : Math.round(220 * (1 + (defender.config.scale - 1) * 0.45));
+        ? Math.round(145 * scaleFactor)
+        : Math.round(220 * scaleFactor);
     const defBox = {
       left: defender.x - 48,
       right: defender.x + 48,
@@ -2219,7 +2469,9 @@ export class OfficeFighterEngine {
         | 'stamp'
         | 'whirlpool'
         | 'laser'
-        | 'caramelo';
+        | 'caramelo'
+        | 'toFraco'
+        | 'vooRasante';
     },
     sparkX: number,
     sparkY: number
@@ -2320,13 +2572,18 @@ export class OfficeFighterEngine {
       hitInfo.hitType === 'heavy' ||
       hitInfo.hitType === 'fire' ||
       hitInfo.hitType === 'miguel' ||
-      hitInfo.hitType === 'caramelo'
+      hitInfo.hitType === 'caramelo' ||
+      hitInfo.hitType === 'toFraco'
     ) {
       this.playSfx('heavy');
     } else if (hitInfo.hitType === 'stamp') {
       // Dedicated stamp slam SFX plays from Caio Special 1
       this.playSfx('heavy');
-    } else if (hitInfo.hitType === 'kick' || hitInfo.hitType === 'laser') {
+    } else if (
+      hitInfo.hitType === 'kick' ||
+      hitInfo.hitType === 'laser' ||
+      hitInfo.hitType === 'vooRasante'
+    ) {
       this.playSfx('kick');
     } else {
       this.playSfx('punch');
@@ -2370,7 +2627,9 @@ export class OfficeFighterEngine {
         | 'stamp'
         | 'whirlpool'
         | 'laser'
-        | 'caramelo';
+        | 'caramelo'
+        | 'toFraco'
+        | 'vooRasante';
     },
     sparkX: number,
     sparkY: number
@@ -3145,6 +3404,84 @@ export class OfficeFighterEngine {
         if (!offScreen && v.age < v.maxLife) {
           next.push(v);
         }
+        continue;
+      }
+
+      if (v.kind === 'SONIC_WAVE') {
+        v.x += v.vx * dt;
+        v.life -= dt;
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+
+        if (Math.random() < 0.65) {
+          this.particles.push({
+            x: v.x - v.facing * 24,
+            y: v.y + (Math.random() - 0.5) * 76,
+            vx: -v.facing * (90 + Math.random() * 120),
+            vy: (Math.random() - 0.5) * 90,
+            size: 5 + Math.random() * 4,
+            color: Math.random() < 0.55 ? '#38bdf8' : '#facc15',
+            alpha: 0.9,
+            life: 0,
+            maxLife: 0.24,
+            gravity: 0,
+            shape: 'square',
+          });
+        }
+
+        if (!v.hitDone && owner) {
+          const box = {
+            left: v.x - v.width * 0.44,
+            right: v.x + v.width * 0.44,
+            top: v.y - v.height * 0.44,
+            bottom: v.y + v.height * 0.44,
+          };
+          const hit = this.applyAttackBoxToTargets(owner, box, {
+            damage: v.damage,
+            knockbackX: 340,
+            knockbackY: -120,
+            hitstop: 0.055,
+            hitstun: 0.34,
+            isHeavy: true,
+            isSpecial: true,
+            hitType: 'toFraco',
+          });
+          if (hit) {
+            v.hitDone = true;
+            this.triggerShake(0.2, 8);
+          }
+        }
+
+        const offScreen =
+          (v.facing === 1 && v.x > CANVAS_WIDTH + 180) ||
+          (v.facing === -1 && v.x < -180);
+        if (!v.hitDone && !offScreen && v.life > 0) {
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'WIND_CONE') {
+        v.age += dt;
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+        if (
+          owner &&
+          owner.action === 'SPECIAL_2' &&
+          owner.config.id === 'angolek'
+        ) {
+          v.facing = owner.diveDir;
+          v.x = owner.x + owner.diveDir * 76;
+          v.y = owner.y - 64;
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'FEATHER_BURST') {
+        v.age += dt;
+        v.rotation += v.vRot * dt;
+        if (v.age < v.duration) {
+          next.push(v);
+        }
       }
     }
 
@@ -3359,7 +3696,9 @@ export class OfficeFighterEngine {
       hitType === 'fire' ||
       hitType === 'stamp' ||
       hitType === 'caramelo' ||
-      hitType === 'miguel'
+      hitType === 'miguel' ||
+      hitType === 'toFraco' ||
+      hitType === 'vooRasante'
         ? 14
         : 8;
     const colors =
@@ -3375,7 +3714,11 @@ export class OfficeFighterEngine {
                 ? ['#ef4444', '#fca5a5', '#fde047']
                 : hitType === 'caramelo' || hitType === 'miguel'
                   ? ['#fde047', '#f59e0b', '#ffffff']
-                  : ['#fef08a', '#fb923c', '#ffffff'];
+                  : hitType === 'toFraco'
+                    ? ['#38bdf8', '#facc15', '#ffffff']
+                    : hitType === 'vooRasante'
+                      ? ['#334155', '#f8fafc', '#facc15']
+                      : ['#fef08a', '#fb923c', '#ffffff'];
 
     for (let i = 0; i < count; i++) {
       this.particles.push({
@@ -3390,7 +3733,7 @@ export class OfficeFighterEngine {
         maxLife: 0.35 + Math.random() * 0.25,
         gravity: hitType === 'whirlpool' ? 200 : 720,
         shape:
-          hitType === 'pigeon'
+          hitType === 'pigeon' || hitType === 'vooRasante'
             ? 'feather'
             : hitType === 'whirlpool'
               ? 'bubble'
@@ -4024,6 +4367,52 @@ export class OfficeFighterEngine {
           ctx.scale(v.facing, 1);
           ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
           ctx.restore();
+          continue;
+        }
+        if (v.t === 15) {
+          // Angolek Sonic Wave ("Tô Fraco!")
+          const cell = this.assets.angolekVfx[0];
+          if (!cell) continue;
+          const w = v.w ?? 128;
+          const h = Math.round((cell.height / cell.width) * w);
+          ctx.save();
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, 1);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 16) {
+          // Angolek High-Speed Wind Cone ("Voo Rasante")
+          const cell = this.assets.angolekVfx[1];
+          if (!cell) continue;
+          const w = Math.round(168 * v.scale);
+          const h = Math.round((cell.height / cell.width) * w);
+          ctx.save();
+          ctx.globalAlpha = 0.92;
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, 1);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 17) {
+          // Angolek Spotted Feathers Burst
+          const cell = this.assets.angolekVfx[2];
+          if (!cell) continue;
+          const size = Math.round(126 * v.scale);
+          ctx.save();
+          ctx.globalAlpha = v.alpha ?? 1;
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.rotate(v.rot ?? 0);
+          ctx.drawImage(
+            cell.canvas,
+            Math.round(-size / 2),
+            Math.round(-size / 2),
+            size,
+            size
+          );
+          ctx.restore();
         }
       }
       return;
@@ -4278,6 +4667,54 @@ export class OfficeFighterEngine {
         ctx.translate(Math.round(v.x), Math.round(v.y));
         ctx.scale(v.facing, 1);
         ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'SONIC_WAVE') {
+        const cell = this.assets.angolekVfx[0];
+        if (!cell) continue;
+        const w = v.width;
+        const h = Math.round((cell.height / cell.width) * w);
+        ctx.save();
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.scale(v.facing, 1);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'WIND_CONE') {
+        const cell = this.assets.angolekVfx[1];
+        if (!cell) continue;
+        const pulse = 1 + Math.sin(v.age * 42) * 0.08;
+        const w = Math.round(168 * pulse);
+        const h = Math.round((cell.height / cell.width) * w);
+        ctx.save();
+        ctx.globalAlpha = 0.92;
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.scale(v.facing, 1);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'FEATHER_BURST') {
+        const cell = this.assets.angolekVfx[2];
+        if (!cell) continue;
+        const p = Math.min(1, v.age / Math.max(0.01, v.duration));
+        const size = Math.round(126 * v.scale * (0.75 + p * 0.65));
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - p * 0.85);
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.rotate(v.rotation);
+        ctx.drawImage(
+          cell.canvas,
+          Math.round(-size / 2),
+          Math.round(-size / 2),
+          size,
+          size
+        );
         ctx.restore();
       }
     }

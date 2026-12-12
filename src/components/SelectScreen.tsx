@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Gamepad2,
@@ -12,7 +12,7 @@ import { NetworkManager } from '../game/networkManager';
 import {
   BASE_ROSTER_SLOTS,
   getFighterConfig,
-  SECRET_ROSTER_SLOTS,
+  getRosterFighterAt,
 } from '../game/roster';
 import { sound } from '../game/sound';
 import {
@@ -48,27 +48,24 @@ interface SelectScreenProps {
   onToggleTouchControls: () => void;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
   onlineSession?: OnlineSelectSession | null;
+  onSecretUnlocked?: () => void;
 }
 
-const GRID_COLS = 4;
-const BASE_ROWS = 3;
-const SECRET_ROWS = 4;
-const SECRET_TRIGGER_COUNT = 5;
+interface SelectCoord {
+  col: number; // -1 (left secret), 0..3 (main 4x3 grid), 4 (right secret)
+  row: number; // 0..2
+}
 
-/**
- * Strictly clamped grid movement (NO wrap-around on any edge).
- */
-function moveGridClamped(
-  current: number,
-  dx: number,
-  dy: number,
-  maxRows: number
-): number {
-  const col = current % GRID_COLS;
-  const row = Math.floor(current / GRID_COLS);
-  const nextCol = Math.max(0, Math.min(GRID_COLS - 1, col + dx));
-  const nextRow = Math.max(0, Math.min(maxRows - 1, row + dy));
-  return nextRow * GRID_COLS + nextCol;
+type EdgeStreak = { dir: 'left' | 'right' | null; count: number };
+
+const GRID_COLS = 4;
+const GRID_ROWS = 3;
+const SECRET_TRIGGER_COUNT = 3;
+const LATERAL_COLUMNS: ReadonlyArray<-1 | 4> = [-1, 4];
+const LATERAL_ROWS: ReadonlyArray<0 | 1 | 2> = [0, 1, 2];
+
+function isSameCoord(a: SelectCoord | null, b: SelectCoord | null): boolean {
+  return Boolean(a && b && a.col === b.col && a.row === b.row);
 }
 
 const MiniFighterStage: React.FC<{
@@ -180,6 +177,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   onToggleTouchControls,
   virtualInputRef,
   onlineSession,
+  onSecretUnlocked,
 }) => {
   const isOnline = Boolean(onlineSession);
   const isOnlineHost = onlineSession?.role === 'host';
@@ -190,40 +188,33 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const isBonus1P = !isOnline && mode === 'BONUS_1P';
   const cpuDiffLabel = CPU_DIFFICULTY_LABELS[cpuDifficulty];
 
-  // Cursors: P1 starts on slot 0 (Will), P2 starts on slot 3 (Paulo) in 2P modes
-  const [p1Slot, setP1Slot] = useState<number>(0);
-  const [p2Slot, setP2Slot] = useState<number>(isTwoPlayer ? 3 : -1);
+  // Cursors: P1 starts on (0,0) (Will), P2 starts on (3,0) (Paulo) in 2P modes
+  const [p1Coord, setP1Coord] = useState<SelectCoord>({ col: 0, row: 0 });
+  const [p2Coord, setP2Coord] = useState<SelectCoord | null>(
+    isTwoPlayer ? { col: 3, row: 0 } : null
+  );
   const [p1Locked, setP1Locked] = useState(false);
   const [p2Locked, setP2Locked] = useState(false);
   const [p1FlashKey, setP1FlashKey] = useState(0);
   const [p2FlashKey, setP2FlashKey] = useState(0);
-  const [deniedSlot, setDeniedSlot] = useState<number | null>(null);
+  const [deniedCoord, setDeniedCoord] = useState<SelectCoord | null>(null);
   const [cpuSelecting, setCpuSelecting] = useState(false);
-
-  // Secret Row (Row 3: indices 12, 13, 14, 15) state
-  const [secretUnlocked, setSecretUnlocked] = useState(false);
-  const [secretFlashKey, setSecretFlashKey] = useState(0);
-  const [secretBannerVisible, setSecretBannerVisible] = useState(false);
 
   const launchingRef = useRef(false);
   const deniedTimerRef = useRef<number | null>(null);
-  const secretBannerTimerRef = useRef<number | null>(null);
-  const p1DownStreakRef = useRef(0);
-  const p2DownStreakRef = useRef(0);
-  const hotspotTapCountRef = useRef(0);
+  const p1EdgeStreakRef = useRef<EdgeStreak>({ dir: null, count: 0 });
+  const p2EdgeStreakRef = useRef<EdgeStreak>({ dir: null, count: 0 });
+  const lateralTapRef = useRef<{
+    player: 1 | 2;
+    col: number;
+    row: number;
+    count: number;
+  }>({ player: 1, col: -1, row: 0, count: 0 });
 
-  const visibleSlots = useMemo(
-    () =>
-      secretUnlocked
-        ? [...BASE_ROSTER_SLOTS, ...SECRET_ROSTER_SLOTS]
-        : BASE_ROSTER_SLOTS,
-    [secretUnlocked]
-  );
-
-  const maxRows = secretUnlocked ? SECRET_ROWS : BASE_ROWS;
-
-  const p1FighterId = visibleSlots[p1Slot] ?? null;
-  const p2FighterId = p2Slot >= 0 ? visibleSlots[p2Slot] ?? null : null;
+  const p1FighterId = getRosterFighterAt(p1Coord.col, p1Coord.row);
+  const p2FighterId = p2Coord
+    ? getRosterFighterAt(p2Coord.col, p2Coord.row)
+    : null;
 
   const p1Config = p1FighterId ? getFighterConfig(p1FighterId) : null;
   const p2Config = p2FighterId ? getFighterConfig(p2FighterId) : null;
@@ -232,33 +223,26 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     p1FighterId && p2FighterId && p1FighterId === p2FighterId
   );
 
-  const unlockSecretRow = useCallback(() => {
-    setSecretUnlocked((prev) => {
-      if (prev) return prev;
-      sound.secretUnlock();
-      setSecretFlashKey((k) => k + 1);
-      setSecretBannerVisible(true);
-      if (secretBannerTimerRef.current !== null) {
-        window.clearTimeout(secretBannerTimerRef.current);
-      }
-      secretBannerTimerRef.current = window.setTimeout(() => {
-        setSecretBannerVisible(false);
-      }, 2400);
-      return true;
-    });
-    p1DownStreakRef.current = 0;
-    p2DownStreakRef.current = 0;
-    hotspotTapCountRef.current = 0;
+  // Silently unlock Angolek's command-list entry once discovered
+  useEffect(() => {
+    if (p1FighterId === 'angolek' || p2FighterId === 'angolek') {
+      onSecretUnlocked?.();
+    }
+  }, [onSecretUnlocked, p1FighterId, p2FighterId]);
+
+  const setPlayerCoord = useCallback((player: 1 | 2, coord: SelectCoord) => {
+    if (player === 1) setP1Coord(coord);
+    else setP2Coord(coord);
   }, []);
 
-  const triggerDenied = useCallback((slotIdx: number) => {
+  const triggerDenied = useCallback((coord: SelectCoord) => {
     sound.selectLocked();
-    setDeniedSlot(slotIdx);
+    setDeniedCoord(coord);
     if (deniedTimerRef.current !== null) {
       window.clearTimeout(deniedTimerRef.current);
     }
     deniedTimerRef.current = window.setTimeout(() => {
-      setDeniedSlot(null);
+      setDeniedCoord(null);
     }, 260);
   }, []);
 
@@ -267,50 +251,52 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       if (deniedTimerRef.current !== null) {
         window.clearTimeout(deniedTimerRef.current);
       }
-      if (secretBannerTimerRef.current !== null) {
-        window.clearTimeout(secretBannerTimerRef.current);
-      }
     };
   }, []);
 
   // Reset state if mode changes
   useEffect(() => {
-    setP1Slot(0);
-    setP2Slot(isTwoPlayer ? 3 : -1);
+    setP1Coord({ col: 0, row: 0 });
+    setP2Coord(isTwoPlayer ? { col: 3, row: 0 } : null);
     setP1Locked(false);
     setP2Locked(false);
     setCpuSelecting(false);
-    setSecretUnlocked(false);
-    setSecretBannerVisible(false);
-    p1DownStreakRef.current = 0;
-    p2DownStreakRef.current = 0;
-    hotspotTapCountRef.current = 0;
+    p1EdgeStreakRef.current = { dir: null, count: 0 };
+    p2EdgeStreakRef.current = { dir: null, count: 0 };
+    lateralTapRef.current = { player: 1, col: -1, row: 0, count: 0 };
     launchingRef.current = false;
   }, [isTwoPlayer, mode]);
 
   const confirmP1 = useCallback(() => {
     if (p1Locked || launchingRef.current) return;
-    const fighter = visibleSlots[p1Slot];
+    const fighter = getRosterFighterAt(p1Coord.col, p1Coord.row);
     if (!fighter) {
-      triggerDenied(p1Slot);
+      // Empty lateral secret slots fail silently without sound or visual cue
+      if (p1Coord.col === -1 || p1Coord.col === 4) {
+        return;
+      }
+      triggerDenied(p1Coord);
       return;
     }
     sound.selectConfirm();
     setP1Locked(true);
     setP1FlashKey((k) => k + 1);
-  }, [p1Locked, p1Slot, triggerDenied, visibleSlots]);
+  }, [p1Coord, p1Locked, triggerDenied]);
 
   const confirmP2 = useCallback(() => {
-    if (!isTwoPlayer || p2Locked || launchingRef.current) return;
-    const fighter = p2Slot >= 0 ? visibleSlots[p2Slot] : null;
+    if (!isTwoPlayer || p2Locked || launchingRef.current || !p2Coord) return;
+    const fighter = getRosterFighterAt(p2Coord.col, p2Coord.row);
     if (!fighter) {
-      triggerDenied(p2Slot);
+      if (p2Coord.col === -1 || p2Coord.col === 4) {
+        return;
+      }
+      triggerDenied(p2Coord);
       return;
     }
     sound.selectConfirm();
     setP2Locked(true);
     setP2FlashKey((k) => k + 1);
-  }, [isTwoPlayer, p2Locked, p2Slot, triggerDenied, visibleSlots]);
+  }, [isTwoPlayer, p2Coord, p2Locked, triggerDenied]);
 
   const cancelOrBackP1 = useCallback(() => {
     if (launchingRef.current) return;
@@ -333,7 +319,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     }
   }, [isTwoPlayer, p1Locked, p2Locked]);
 
-  // ARCADE_CPU: automatic red CPU roulette after P1 confirms (picks randomly among all other 4 fighters)
+  // ARCADE_CPU: automatic red CPU roulette after P1 confirms (picks randomly among the visible base fighters)
   useEffect(() => {
     if (!isArcadeCpu || !p1Locked || !p1FighterId) return;
 
@@ -366,7 +352,10 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     const timers: number[] = [];
     sequence.forEach((slotIdx, step) => {
       const t = window.setTimeout(() => {
-        setP2Slot(slotIdx);
+        setP2Coord({
+          col: slotIdx % GRID_COLS,
+          row: Math.floor(slotIdx / GRID_COLS),
+        });
         if (step < sequence.length - 1) {
           sound.menuMove();
         } else {
@@ -447,39 +436,39 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     p2Locked,
   ]);
 
-  // ONLINE: Emit local cursor / confirmation / secret-unlock state to opponent
+  // ONLINE: Emit local (col, row) cursor / confirmation state to opponent
   useEffect(() => {
     if (!onlineSession) return;
     if (isOnlineHost) {
       onlineSession.net.send({
         type: 'select_state',
         role: 'p1',
-        cursor: p1Slot,
+        col: p1Coord.col,
+        row: p1Coord.row,
         confirmed: p1Locked,
         fighterId: p1FighterId,
-        secretUnlocked,
       });
     } else if (isOnlineGuest) {
+      const coord = p2Coord ?? { col: 3, row: 0 };
       onlineSession.net.send({
         type: 'select_state',
         role: 'p2',
-        cursor: p2Slot < 0 ? 3 : p2Slot,
+        col: coord.col,
+        row: coord.row,
         confirmed: p2Locked,
         fighterId: p2FighterId,
-        secretUnlocked,
       });
     }
   }, [
     isOnlineGuest,
     isOnlineHost,
     onlineSession,
+    p1Coord,
     p1FighterId,
     p1Locked,
-    p1Slot,
+    p2Coord,
     p2FighterId,
     p2Locked,
-    p2Slot,
-    secretUnlocked,
   ]);
 
   // ONLINE: Listen for opponent select_state updates & Host start_match
@@ -487,13 +476,17 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     if (!onlineSession) return;
     const off = onlineSession.net.onPacket((pkt) => {
       if (pkt.type === 'select_state') {
-        if (pkt.secretUnlocked) {
-          unlockSecretRow();
-        }
+        const nextCoord: SelectCoord = { col: pkt.col, row: pkt.row };
+        const isNextLateral = pkt.col === -1 || pkt.col === 4;
         if (pkt.role === 'p1' && isOnlineGuest) {
-          setP1Slot((prev) => {
-            if (prev !== pkt.cursor) sound.menuMove();
-            return pkt.cursor;
+          setP1Coord((prev) => {
+            const changed =
+              prev.col !== nextCoord.col || prev.row !== nextCoord.row;
+            const wasLateral = prev.col === -1 || prev.col === 4;
+            if (changed && !(!wasLateral && isNextLateral)) {
+              sound.menuMove();
+            }
+            return nextCoord;
           });
           setP1Locked((prev) => {
             if (!prev && pkt.confirmed) {
@@ -505,9 +498,14 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             return pkt.confirmed;
           });
         } else if (pkt.role === 'p2' && isOnlineHost) {
-          setP2Slot((prev) => {
-            if (prev !== pkt.cursor) sound.menuMove();
-            return pkt.cursor;
+          setP2Coord((prev) => {
+            const changed =
+              !prev || prev.col !== nextCoord.col || prev.row !== nextCoord.row;
+            const wasLateral = prev ? prev.col === -1 || prev.col === 4 : false;
+            if (changed && !(!wasLateral && isNextLateral)) {
+              sound.menuMove();
+            }
+            return nextCoord;
           });
           setP2Locked((prev) => {
             if (!prev && pkt.confirmed) {
@@ -529,42 +527,78 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       }
     });
     return off;
-  }, [isOnlineGuest, isOnlineHost, onConfirm, onlineSession, unlockSecretRow]);
+  }, [isOnlineGuest, isOnlineHost, onConfirm, onlineSession]);
 
-  // Shared clamped grid movement + 5x consecutive DOWN on Row 2 unlocks Secret Row!
+  // Shared clamped grid navigation + silent 3-tap lateral edge entry (no wrap-around)
   const movePlayerClamped = useCallback(
     (player: 1 | 2, dx: number, dy: number) => {
-      const cur = player === 1 ? p1Slot : p2Slot < 0 ? 3 : p2Slot;
-      const curRow = Math.floor(cur / GRID_COLS);
-      const streakRef = player === 1 ? p1DownStreakRef : p2DownStreakRef;
+      const cur = player === 1 ? p1Coord : (p2Coord ?? { col: 3, row: 0 });
+      const streakRef = player === 1 ? p1EdgeStreakRef : p2EdgeStreakRef;
 
-      // Secret trigger: pressing DOWN 5 consecutive times while already on Row 2
-      if (!secretUnlocked && dy === 1 && dx === 0 && curRow === BASE_ROWS - 1) {
-        streakRef.current += 1;
-        if (streakRef.current >= SECRET_TRIGGER_COUNT) {
-          unlockSecretRow();
-          // Immediately step cursor into the newly revealed secret row directly below!
-          const nextSlot = BASE_ROWS * GRID_COLS + (cur % GRID_COLS);
-          if (player === 1) setP1Slot(nextSlot);
-          else setP2Slot(nextSlot);
+      // Inside left (-1) or right (4) invisible lateral columns
+      if (cur.col === -1 || cur.col === 4) {
+        streakRef.current = { dir: null, count: 0 };
+
+        if (cur.col === -1 && dx === 1 && dy === 0) {
+          sound.menuMove();
+          setPlayerCoord(player, { col: 0, row: cur.row });
+          return;
+        }
+        if (cur.col === 4 && dx === -1 && dy === 0) {
+          sound.menuMove();
+          setPlayerCoord(player, { col: GRID_COLS - 1, row: cur.row });
+          return;
+        }
+
+        if (dy !== 0 && dx === 0) {
+          const nextRow = Math.max(0, Math.min(GRID_ROWS - 1, cur.row + dy));
+          if (nextRow !== cur.row) {
+            sound.menuMove();
+            setPlayerCoord(player, { col: cur.col, row: nextRow });
+          }
         }
         return;
       }
 
-      // Any non-bottom-down move resets the consecutive DOWN counter
-      streakRef.current = 0;
+      // Left edge (col === 0): 3 consecutive LEFT inputs jump silently to col = -1
+      if (cur.col === 0 && dx === -1 && dy === 0) {
+        const nextCount =
+          streakRef.current.dir === 'left' ? streakRef.current.count + 1 : 1;
+        if (nextCount >= SECRET_TRIGGER_COUNT) {
+          streakRef.current = { dir: null, count: 0 };
+          setPlayerCoord(player, { col: -1, row: cur.row });
+        } else {
+          streakRef.current = { dir: 'left', count: nextCount };
+        }
+        return;
+      }
 
-      const next = moveGridClamped(cur, dx, dy, maxRows);
-      if (next !== cur) {
+      // Right edge (col === 3): 3 consecutive RIGHT inputs jump silently to col = 4
+      if (cur.col === GRID_COLS - 1 && dx === 1 && dy === 0) {
+        const nextCount =
+          streakRef.current.dir === 'right' ? streakRef.current.count + 1 : 1;
+        if (nextCount >= SECRET_TRIGGER_COUNT) {
+          streakRef.current = { dir: null, count: 0 };
+          setPlayerCoord(player, { col: 4, row: cur.row });
+        } else {
+          streakRef.current = { dir: 'right', count: nextCount };
+        }
+        return;
+      }
+
+      // Normal clamped movement inside 4x3 grid (resets edge counter)
+      streakRef.current = { dir: null, count: 0 };
+      const nextCol = Math.max(0, Math.min(GRID_COLS - 1, cur.col + dx));
+      const nextRow = Math.max(0, Math.min(GRID_ROWS - 1, cur.row + dy));
+      if (nextCol !== cur.col || nextRow !== cur.row) {
         sound.menuMove();
-        if (player === 1) setP1Slot(next);
-        else setP2Slot(next);
+        setPlayerCoord(player, { col: nextCol, row: nextRow });
       }
     },
-    [maxRows, p1Slot, p2Slot, secretUnlocked, unlockSecretRow]
+    [p1Coord, p2Coord, setPlayerCoord]
   );
 
-  // Keyboard controls: strictly clamped boundaries + 5x DOWN on Row 2 unlocks Secret Row!
+  // Keyboard controls: strictly clamped boundaries + 3x edge tap enters lateral void silently
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -620,10 +654,10 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             e.code === 'Numpad3'
           ) {
             if (myPlayer === 1) {
-              p1DownStreakRef.current = 0;
+              p1EdgeStreakRef.current = { dir: null, count: 0 };
               confirmP1();
             } else {
-              p2DownStreakRef.current = 0;
+              p2EdgeStreakRef.current = { dir: null, count: 0 };
               confirmP2();
             }
           }
@@ -661,7 +695,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           e.code === 'Enter' ||
           (!isTwoPlayer && e.code === 'Space')
         ) {
-          p1DownStreakRef.current = 0;
+          p1EdgeStreakRef.current = { dir: null, count: 0 };
           confirmP1();
         }
       }
@@ -682,7 +716,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           } else if (e.code === 'ArrowDown') {
             movePlayerClamped(2, 0, 1);
           } else if (e.code === 'Numpad1' || e.code === 'Numpad3') {
-            p2DownStreakRef.current = 0;
+            p2EdgeStreakRef.current = { dir: null, count: 0 };
             confirmP2();
           }
         }
@@ -757,10 +791,10 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         action === 'start'
       ) {
         if (activePlayer === 1) {
-          p1DownStreakRef.current = 0;
+          p1EdgeStreakRef.current = { dir: null, count: 0 };
           confirmP1();
         } else {
-          p2DownStreakRef.current = 0;
+          p2EdgeStreakRef.current = { dir: null, count: 0 };
           confirmP2();
         }
       }
@@ -788,60 +822,102 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     virtualInputRef,
   ]);
 
-  // Mouse / Direct Touch handler on grid slots
+  // Mouse / Direct Touch handler on main 4x3 grid slots
   const handleSlotClick = (slotIdx: number) => {
     if (launchingRef.current) return;
     sound.unlock();
-    p1DownStreakRef.current = 0;
-    p2DownStreakRef.current = 0;
-    const fighter = visibleSlots[slotIdx];
+    p1EdgeStreakRef.current = { dir: null, count: 0 };
+    p2EdgeStreakRef.current = { dir: null, count: 0 };
+    lateralTapRef.current = { player: 1, col: -1, row: 0, count: 0 };
+
+    const targetCoord: SelectCoord = {
+      col: slotIdx % GRID_COLS,
+      row: Math.floor(slotIdx / GRID_COLS),
+    };
+    const fighter = BASE_ROSTER_SLOTS[slotIdx];
 
     const editingP2 = isOnline
       ? isOnlineGuest && !p2Locked
       : isTwoPlayer && p1Locked && !p2Locked;
-    const editingP1 = isOnline ? isOnlineHost && !p1Locked : !p1Locked && !editingP2;
+    const editingP1 = isOnline
+      ? isOnlineHost && !p1Locked
+      : !p1Locked && !editingP2;
 
     if (!fighter) {
       if (editingP2) {
-        setP2Slot(slotIdx);
+        setP2Coord(targetCoord);
       } else if (editingP1) {
-        setP1Slot(slotIdx);
+        setP1Coord(targetCoord);
       }
-      triggerDenied(slotIdx);
+      triggerDenied(targetCoord);
       return;
     }
 
     if (editingP2) {
-      if (p2Slot === slotIdx) {
+      if (isSameCoord(p2Coord, targetCoord)) {
         sound.selectConfirm();
         setP2Locked(true);
         setP2FlashKey((k) => k + 1);
       } else {
         sound.menuMove();
-        setP2Slot(slotIdx);
+        setP2Coord(targetCoord);
       }
       return;
     }
 
     if (editingP1) {
-      if (p1Slot === slotIdx) {
+      if (isSameCoord(p1Coord, targetCoord)) {
         sound.selectConfirm();
         setP1Locked(true);
         setP1FlashKey((k) => k + 1);
       } else {
         sound.menuMove();
-        setP1Slot(slotIdx);
+        setP1Coord(targetCoord);
       }
     }
   };
 
-  // Invisible hotspot beneath Row 2 for mouse/touch secret unlock (5 taps)
-  const handleSecretHotspotTap = () => {
-    if (secretUnlocked || launchingRef.current) return;
+  // Mouse / Direct Touch handler on the 6 completely invisible lateral hitboxes (3 taps enters)
+  const handleLateralSlotClick = (col: -1 | 4, row: number) => {
+    if (launchingRef.current) return;
     sound.unlock();
-    hotspotTapCountRef.current += 1;
-    if (hotspotTapCountRef.current >= SECRET_TRIGGER_COUNT) {
-      unlockSecretRow();
+    p1EdgeStreakRef.current = { dir: null, count: 0 };
+    p2EdgeStreakRef.current = { dir: null, count: 0 };
+
+    const editingP2 = isOnline
+      ? isOnlineGuest && !p2Locked
+      : isTwoPlayer && p1Locked && !p2Locked;
+    const editingP1 = isOnline
+      ? isOnlineHost && !p1Locked
+      : !p1Locked && !editingP2;
+
+    const activePlayer: 1 | 2 | null = editingP2 ? 2 : editingP1 ? 1 : null;
+    if (!activePlayer) return;
+
+    const currentCoord = activePlayer === 1 ? p1Coord : p2Coord;
+    if (currentCoord && currentCoord.col === col && currentCoord.row === row) {
+      lateralTapRef.current = { player: activePlayer, col, row, count: 0 };
+      if (activePlayer === 1) confirmP1();
+      else confirmP2();
+      return;
+    }
+
+    const prev = lateralTapRef.current;
+    const nextCount =
+      prev.player === activePlayer && prev.col === col && prev.row === row
+        ? prev.count + 1
+        : 1;
+
+    if (nextCount >= SECRET_TRIGGER_COUNT) {
+      lateralTapRef.current = { player: activePlayer, col, row, count: 0 };
+      setPlayerCoord(activePlayer, { col, row });
+    } else {
+      lateralTapRef.current = {
+        player: activePlayer,
+        col,
+        row,
+        count: nextCount,
+      };
     }
   };
 
@@ -1154,31 +1230,14 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 }}
               />
               <div className="relative z-10 flex flex-col items-center text-center">
-                <div
-                  className={`w-24 h-24 border-2 bg-[#090d1c] flex items-center justify-center mb-4 shadow-[4px_4px_0_#000] ${
-                    p1Slot >= 12 ? 'border-amber-400' : 'border-slate-600'
-                  }`}
-                >
-                  <Lock
-                    size={34}
-                    className={
-                      p1Slot >= 12 ? 'text-amber-300' : 'text-slate-500'
-                    }
-                  />
+                <div className="w-24 h-24 border-2 border-slate-600 bg-[#090d1c] flex items-center justify-center mb-4 shadow-[4px_4px_0_#000]">
+                  <Lock size={34} className="text-slate-500" />
                 </div>
-                <div
-                  className={`font-arcade text-[26px] tracking-widest arcade-text-shadow-sm ${
-                    p1Slot >= 12 ? 'text-amber-300' : 'text-slate-500'
-                  }`}
-                >
+                <div className="font-arcade text-[26px] tracking-widest arcade-text-shadow-sm text-slate-500">
                   ???
                 </div>
-                <div
-                  className={`mt-2 font-arcade text-[9px] tracking-wider ${
-                    p1Slot >= 12 ? 'text-purple-300' : 'text-slate-400'
-                  }`}
-                >
-                  {p1Slot >= 12 ? 'LUTADOR SECRETO' : 'SLOT BLOQUEADO'}
+                <div className="mt-2 font-arcade text-[9px] tracking-wider text-slate-400">
+                  SLOT BLOQUEADO
                 </div>
               </div>
             </div>
@@ -1380,95 +1439,61 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 }}
               />
               <div className="relative z-10 flex flex-col items-center text-center">
-                <div
-                  className={`w-24 h-24 border-2 bg-[#090d1c] flex items-center justify-center mb-4 shadow-[4px_4px_0_#000] ${
-                    p2Slot >= 12 ? 'border-amber-400' : 'border-slate-600'
-                  }`}
-                >
+                <div className="w-24 h-24 border-2 border-slate-600 bg-[#090d1c] flex items-center justify-center mb-4 shadow-[4px_4px_0_#000]">
                   {isArcadeCpu && !cpuSelecting ? (
                     <span className="font-arcade text-[16px] text-red-500 animate-arcade-blink">
                       CPU
                     </span>
                   ) : (
-                    <Lock
-                      size={34}
-                      className={
-                        p2Slot >= 12 ? 'text-amber-300' : 'text-slate-500'
-                      }
-                    />
+                    <Lock size={34} className="text-slate-500" />
                   )}
                 </div>
-                <div
-                  className={`font-arcade text-[26px] tracking-widest arcade-text-shadow-sm ${
-                    p2Slot >= 12 ? 'text-amber-300' : 'text-slate-500'
-                  }`}
-                >
+                <div className="font-arcade text-[26px] tracking-widest arcade-text-shadow-sm text-slate-500">
                   ???
                 </div>
-                <div
-                  className={`mt-2 font-arcade text-[9px] tracking-wider ${
-                    p2Slot >= 12 ? 'text-purple-300' : 'text-slate-400'
-                  }`}
-                >
+                <div className="mt-2 font-arcade text-[9px] tracking-wider text-slate-400">
                   {isArcadeCpu
                     ? cpuSelecting
                       ? 'SELECIONANDO...'
                       : 'AGUARDANDO 1P'
-                    : p2Slot >= 12
-                      ? 'LUTADOR SECRETO'
-                      : 'SLOT BLOQUEADO'}
+                    : 'SLOT BLOQUEADO'}
                 </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* ================= CENTER OVERLAPPING 4x3 (+ SECRET ROW 3) ROSTER GRID ================= */}
+        {/* ================= CENTER FIXED 4x3 ROSTER GRID + 6 INVISIBLE LATERAL SLOTS ================= */}
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
-          {/* VS Badge / Secret Unlocked Notification above grid */}
-          <div className="mb-2 flex flex-col items-center">
-            {secretBannerVisible ? (
-              <div className="px-3 py-1 bg-[#2a0c4a] border-2 border-amber-300 font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm shadow-[3px_3px_0_#000]">
-                ★ LINHA SECRETA DESBLOQUEADA! ★
-              </div>
-            ) : (
-              <div className="flex items-center gap-3">
-                <div className="h-[3px] w-14 bg-[#0099FF]" />
-                <span
-                  className="font-arcade text-[17px] text-amber-300 italic tracking-widest"
-                  style={{
-                    textShadow: '3px 3px 0 #000, -1px -1px 0 #000',
-                  }}
-                >
-                  VS
-                </span>
-                <div className="h-[3px] w-14 bg-[#FF2222]" />
-              </div>
-            )}
+          {/* VS Badge above grid */}
+          <div className="mb-2 flex items-center gap-3">
+            <div className="h-[3px] w-14 bg-[#0099FF]" />
+            <span
+              className="font-arcade text-[17px] text-amber-300 italic tracking-widest"
+              style={{
+                textShadow: '3px 3px 0 #000, -1px -1px 0 #000',
+              }}
+            >
+              VS
+            </span>
+            <div className="h-[3px] w-14 bg-[#FF2222]" />
           </div>
 
-          {/* Grid Frame (4x3 base -> expands dynamically to 4x4 when secret unlocked) */}
+          {/* Strictly fixed 4x3 Grid Frame (never shifts or resizes) */}
           <div className="relative pointer-events-auto p-2 bg-[#070a14] border-2 border-slate-400 shadow-[0_10px_0_#000]">
-            {/* Golden / Purple Secret Unlock Flash Overlay */}
-            {secretFlashKey > 0 && (
-              <div
-                key={`secret-flash-${secretFlashKey}`}
-                className="pointer-events-none absolute inset-0 z-30 animate-secret-flash"
-                style={{
-                  background:
-                    'linear-gradient(135deg, rgba(250,204,21,0.92) 0%, rgba(168,85,247,0.88) 100%)',
-                }}
-              />
-            )}
-
-            <div className="grid grid-cols-4 gap-1.5">
-              {visibleSlots.map((slotFighterId, idx) => {
-                const isSecretRowSlot = idx >= 12;
-                const isP1Here = p1Slot === idx;
+            <div className="relative grid grid-cols-4 gap-1.5">
+              {BASE_ROSTER_SLOTS.map((slotFighterId, idx) => {
+                const cellCoord: SelectCoord = {
+                  col: idx % GRID_COLS,
+                  row: Math.floor(idx / GRID_COLS),
+                };
+                const isP1Here = isSameCoord(p1Coord, cellCoord);
                 const isP2Here =
-                  !isBonus1P && p2Slot === idx && (isTwoPlayer || isArcadeCpu);
+                  !isBonus1P &&
+                  isSameCoord(p2Coord, cellCoord) &&
+                  (isTwoPlayer || isArcadeCpu);
                 const isBothHere = isP1Here && isP2Here;
-                const isDenied = deniedSlot === idx;
+                const isDenied = isSameCoord(deniedCoord, cellCoord);
                 const fighterCfg = slotFighterId
                   ? getFighterConfig(slotFighterId)
                   : null;
@@ -1482,20 +1507,10 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                     type="button"
                     onClick={() => handleSlotClick(idx)}
                     aria-label={
-                      fighterCfg
-                        ? fighterCfg.name
-                        : isSecretRowSlot
-                          ? `Slot secreto ${idx - 11}`
-                          : `Slot bloqueado ${idx + 1}`
+                      fighterCfg ? fighterCfg.name : `Slot bloqueado ${idx + 1}`
                     }
                     className={`relative w-[84px] h-[84px] overflow-hidden flex items-center justify-center cursor-pointer transition-transform duration-100 ${
-                      isSecretRowSlot ? 'animate-secret-reveal' : ''
-                    } ${
-                      slotFighterId
-                        ? 'bg-[#12192e]'
-                        : isSecretRowSlot
-                          ? 'bg-gradient-to-b from-[#2e104d] via-[#1c0a33] to-[#0f061c]'
-                          : 'bg-[#111520]'
+                      slotFighterId ? 'bg-[#12192e]' : 'bg-[#111520]'
                     } ${
                       isDenied
                         ? 'scale-95 ring-2 ring-red-500'
@@ -1504,18 +1519,12 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                           : 'hover:brightness-115'
                     }`}
                   >
-                    {/* Base inner metallic/secret frame */}
                     <div
                       className={`pointer-events-none absolute inset-0 border-2 ${
-                        isSecretRowSlot
-                          ? 'border-amber-400/90 shadow-[inset_0_0_12px_rgba(192,132,252,0.55)]'
-                          : slotFighterId
-                            ? 'border-slate-500'
-                            : 'border-slate-700'
+                        slotFighterId ? 'border-slate-500' : 'border-slate-700'
                       }`}
                     />
 
-                    {/* Slot Content: Fighter Thumbnail OR Classic '?' / Secret '?' */}
                     {thumbUrl && fighterCfg ? (
                       <>
                         <img
@@ -1530,23 +1539,6 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                           </span>
                         </div>
                       </>
-                    ) : isSecretRowSlot ? (
-                      <div className="relative w-full h-full flex flex-col items-center justify-center">
-                        <span
-                          className={`font-arcade text-[26px] leading-none select-none ${
-                            isDenied ? 'text-red-400' : 'text-amber-300'
-                          }`}
-                          style={{
-                            textShadow:
-                              '2px 2px 0 #000, 0 0 10px rgba(192,132,252,0.85)',
-                          }}
-                        >
-                          ?
-                        </span>
-                        <span className="mt-1.5 px-1 py-0.5 bg-[#3b0764] border border-amber-300/80 font-arcade text-[6px] text-amber-200 tracking-wider leading-none">
-                          SECRETO
-                        </span>
-                      </div>
                     ) : (
                       <div className="relative w-full h-full flex items-center justify-center">
                         <div
@@ -1611,14 +1603,12 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                       />
                     ) : null}
 
-                    {/* 1P Corner Tag */}
                     {isP1Here && (
                       <span className="pointer-events-none absolute top-0 left-0 z-20 px-1.5 py-0.5 bg-[#0099FF] text-black font-arcade text-[7px] leading-none shadow-[1px_1px_0_#000]">
                         1P
                       </span>
                     )}
 
-                    {/* 2P / CPU Corner Tag */}
                     {isP2Here && (
                       <span className="pointer-events-none absolute top-0 right-0 z-20 px-1.5 py-0.5 bg-[#FF2222] text-white font-arcade text-[7px] leading-none shadow-[-1px_1px_0_#000]">
                         {isArcadeCpu ? 'CPU' : '2P'}
@@ -1627,26 +1617,89 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   </button>
                 );
               })}
+
+              {/* 6 COMPLETELY INVISIBLE LATERAL SLOTS (col = -1 on left, col = 4 on right) */}
+              {LATERAL_COLUMNS.map((latCol) =>
+                LATERAL_ROWS.map((latRow) => {
+                  const latCoord: SelectCoord = { col: latCol, row: latRow };
+                  const isP1Here = isSameCoord(p1Coord, latCoord);
+                  const isP2Here =
+                    !isBonus1P &&
+                    isSameCoord(p2Coord, latCoord) &&
+                    (isTwoPlayer || isArcadeCpu);
+                  const isBothHere = isP1Here && isP2Here;
+
+                  return (
+                    <button
+                      key={`lat-${latCol}-${latRow}`}
+                      type="button"
+                      tabIndex={-1}
+                      aria-hidden={!isP1Here && !isP2Here}
+                      onClick={() => handleLateralSlotClick(latCol, latRow)}
+                      style={{
+                        position: 'absolute',
+                        top: `${latRow * 90}px`,
+                        right: latCol === -1 ? 'calc(100% + 18px)' : undefined,
+                        left: latCol === 4 ? 'calc(100% + 18px)' : undefined,
+                        width: '84px',
+                        height: '84px',
+                      }}
+                      className="bg-transparent border-0 outline-none p-0 m-0 cursor-default z-20 select-none"
+                    >
+                      {/* Render ONLY floating selection cursor frame with 100% transparent interior */}
+                      {isBothHere ? (
+                        <>
+                          <div
+                            className="pointer-events-none absolute inset-y-0 left-0 w-1/2 border-l-[4px] border-t-[4px] border-b-[4px] border-[#0099FF]"
+                            style={{
+                              boxShadow: 'inset 4px 0 10px rgba(0,153,255,0.6)',
+                            }}
+                          />
+                          <div
+                            className="pointer-events-none absolute inset-y-0 right-0 w-1/2 border-r-[4px] border-t-[4px] border-b-[4px] border-[#FF2222]"
+                            style={{
+                              boxShadow: 'inset -4px 0 10px rgba(255,34,34,0.6)',
+                            }}
+                          />
+                        </>
+                      ) : isP1Here ? (
+                        <div
+                          className="pointer-events-none absolute inset-0 border-[4px] border-[#0099FF]"
+                          style={{
+                            boxShadow:
+                              '0 0 14px rgba(0,153,255,0.9), inset 0 0 10px rgba(0,170,255,0.5)',
+                          }}
+                        />
+                      ) : isP2Here ? (
+                        <div
+                          className="pointer-events-none absolute inset-0 border-[4px] border-[#FF2222]"
+                          style={{
+                            boxShadow:
+                              '0 0 14px rgba(255,34,34,0.9), inset 0 0 10px rgba(255,60,60,0.5)',
+                          }}
+                        />
+                      ) : null}
+
+                      {isP1Here && (
+                        <span className="pointer-events-none absolute top-0 left-0 z-20 px-1.5 py-0.5 bg-[#0099FF] text-black font-arcade text-[7px] leading-none shadow-[1px_1px_0_#000]">
+                          1P
+                        </span>
+                      )}
+
+                      {isP2Here && (
+                        <span className="pointer-events-none absolute top-0 right-0 z-20 px-1.5 py-0.5 bg-[#FF2222] text-white font-arcade text-[7px] leading-none shadow-[-1px_1px_0_#000]">
+                          {isArcadeCpu ? 'CPU' : '2P'}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 
-          {/* INVISIBLE SECRET HOTSPOT DIRECTLY BELOW LAST ROW (5 clicks/taps reveals Row 3!) */}
-          {!secretUnlocked && (
-            <button
-              type="button"
-              onClick={handleSecretHotspotTap}
-              tabIndex={-1}
-              aria-hidden="true"
-              className="pointer-events-auto w-[356px] h-[34px] bg-transparent border-0 outline-none cursor-default"
-            />
-          )}
-
           {/* Compact Retro Bitmap Controls Legend Under Grid */}
-          <div
-            className={`${
-              secretUnlocked ? 'mt-2.5' : 'mt-0.5'
-            } px-3.5 py-1.5 bg-[#070b18] border-2 border-slate-500 font-arcade text-[8px] text-slate-100 tracking-wide text-center shadow-[3px_3px_0_#000]`}
-          >
+          <div className="mt-3 px-3.5 py-1.5 bg-[#070b18] border-2 border-slate-500 font-arcade text-[8px] text-slate-100 tracking-wide text-center shadow-[3px_3px_0_#000]">
             {isOnline
               ? isOnlineHost
                 ? 'VOCE E 1P (AZUL) · WASD/SETAS OU D-PAD · CONFIRME PARA LUTAR'

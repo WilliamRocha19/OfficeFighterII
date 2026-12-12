@@ -292,15 +292,18 @@ export async function loadAndProcessAssets(
     caioImg,
     pauloImg,
     edgarImg,
+    angolekImg,
     willPortraitImg,
     gabrielPortraitImg,
     caioPortraitImg,
     pauloPortraitImg,
     edgarPortraitImg,
+    angolekPortraitImg,
     vfxImg,
     gabrielVfxImg,
     caioVfxImg,
     edgarVfxImg,
+    angolekVfxImg,
     kwidImg,
     arenaEscritorio,
     arenaToriiDia,
@@ -312,15 +315,18 @@ export async function loadAndProcessAssets(
     loadImage(ASSET_URLS.caioSheet),
     loadImage(ASSET_URLS.pauloSheet),
     loadImage(ASSET_URLS.edgarSheet),
+    loadImage(ASSET_URLS.angolekSheet),
     tryLoadImage(ASSET_URLS.willPortrait),
     tryLoadImage(ASSET_URLS.gabrielPortrait),
     tryLoadImage(ASSET_URLS.caioPortrait),
     tryLoadImage(ASSET_URLS.pauloPortrait),
     tryLoadImage(ASSET_URLS.edgarPortrait),
+    tryLoadImage(ASSET_URLS.angolekPortrait),
     loadImage(ASSET_URLS.vfxSheet),
     loadImage(ASSET_URLS.gabrielVfxSheet),
     loadImage(ASSET_URLS.caioVfxSheet),
     loadImage(ASSET_URLS.edgarVfxSheet),
+    loadImage(ASSET_URLS.angolekVfxSheet),
     loadImage(ASSET_URLS.kwidSheet),
     loadImage(ASSET_URLS.arenaEscritorio),
     loadImage(ASSET_URLS.arenaToriiDia),
@@ -348,7 +354,11 @@ export async function loadAndProcessAssets(
   const edgarCells = sliceAndTrimGrid(chromaKeyImage(edgarImg), 5, 3, 2);
   const edgarAlt = createAltPaletteCells(edgarCells);
 
-  onProgress?.(78, 'Processando Big Portraits 32-BIT...');
+  onProgress?.(74, 'Aplicando Chroma Key em Angolek...');
+  const angolekCells = sliceAndTrimGrid(chromaKeyImage(angolekImg), 5, 3, 2);
+  const angolekAlt = createAltPaletteCells(angolekCells);
+
+  onProgress?.(80, 'Processando Big Portraits 32-BIT...');
   const processPortraitPair = (img: HTMLImageElement | null) => {
     const big = img ? processStandalonePortrait(img) : null;
     const alt = big ? createAltPaletteCells([big])[0] : null;
@@ -359,12 +369,14 @@ export async function loadAndProcessAssets(
   const caioBig = processPortraitPair(caioPortraitImg);
   const pauloBig = processPortraitPair(pauloPortraitImg);
   const edgarBig = processPortraitPair(edgarPortraitImg);
+  const angolekBig = processPortraitPair(angolekPortraitImg);
 
   onProgress?.(88, 'Recortando VFX dos Lutadores e Kwid...');
   const vfxCells = sliceAndTrimGrid(chromaKeyImage(vfxImg), 5, 1, 2);
   const gabrielVfxCells = sliceAndTrimGrid(chromaKeyImage(gabrielVfxImg), 3, 1, 2);
   const caioVfxCells = sliceAndTrimGrid(chromaKeyImage(caioVfxImg), 3, 1, 2);
   const edgarVfxCells = sliceAndTrimGrid(chromaKeyImage(edgarVfxImg), 4, 1, 2);
+  const angolekVfxCells = sliceAndTrimGrid(chromaKeyImage(angolekVfxImg), 3, 1, 2);
 
   const kwidKeyed = chromaKeyImage(kwidImg);
   const kwidCells = sliceAndTrimGrid(kwidKeyed, 4, 1, 1);
@@ -447,6 +459,13 @@ export async function loadAndProcessAssets(
       edgarBig.big,
       edgarBig.alt
     ),
+    angolek: buildFighterSprites(
+      'angolek',
+      angolekCells,
+      angolekAlt,
+      angolekBig.big,
+      angolekBig.alt
+    ),
   };
 
   // Validate roster ids exist
@@ -478,6 +497,7 @@ export async function loadAndProcessAssets(
     gabrielVfx: gabrielVfxCells,
     caioVfx: caioVfxCells,
     edgarVfx: edgarVfxCells,
+    angolekVfx: angolekVfxCells,
     kwid: kwidCells,
     kwidUrls,
     kwidUrls16,

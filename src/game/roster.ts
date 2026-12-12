@@ -13,15 +13,18 @@ export const ASSET_URLS = {
   caioSheet: '/assets/aistudio/caio_sheet_0732dafc.jpg',
   pauloSheet: '/assets/aistudio/paulo_sheet_35791af0.jpg',
   edgarSheet: '/assets/aistudio/edgar_sheet_b4b6f5f9.jpg',
+  angolekSheet: '/assets/aistudio/angolek_sheet_5fd07295.jpg',
   willPortrait: '/assets/aistudio/will_portrait_c1199bd9.jpg',
   gabrielPortrait: '/assets/aistudio/gabriel_portrait_b885daac.jpg',
   caioPortrait: '/assets/aistudio/caio_portrait_55647e4c.jpg',
   pauloPortrait: '/assets/aistudio/paulo_portrait_df463718.jpg',
   edgarPortrait: '/assets/aistudio/edgar_portrait_d901106c.jpg',
+  angolekPortrait: '/assets/aistudio/angolek_portrait_fbee72f1.jpg',
   vfxSheet: '/assets/aistudio/vfx_sheet_88f12aa8.jpg',
   gabrielVfxSheet: '/assets/aistudio/gabriel_vfx_122cdf9e.jpg',
   caioVfxSheet: '/assets/aistudio/caio_vfx_f02a2b33.jpg',
   edgarVfxSheet: '/assets/aistudio/edgar_vfx_cbea396a.jpg',
+  angolekVfxSheet: '/assets/aistudio/angolek_vfx_6fdeb074.jpg',
   kwidSheet: '/assets/aistudio/kwid_sheet_64d0cd41.jpg',
   arenaEscritorio: '/assets/aistudio/arena_escritorio_aa0f07fa.jpg',
   arenaToriiDia: '/assets/aistudio/arena_torii_dia_3f052589.jpg',
@@ -465,6 +468,83 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
       },
     },
   },
+  {
+    id: 'angolek',
+    name: 'ANGOLEK',
+    shortName: 'ANGOLEK',
+    archetype: 'O Mascote Clandestino',
+    victoryQuote: '“Tô fraco nada... fraco é esse teu combo!”',
+    accentColor: '#facc15',
+    secondaryColor: '#ef4444',
+    walkSpeed: 390,
+    jumpVelocity: -870,
+    maxHp: 100,
+    scale: 0.82,
+    sheetUrl: ASSET_URLS.angolekSheet,
+    bigPortraitUrl: ASSET_URLS.angolekPortrait,
+    special1: {
+      name: 'TÔ FRACO!',
+      cost: 50,
+      commandP1: 'J',
+      commandP2: 'Num 3',
+      summary: 'Grita "Tô Fraco!" e dispara uma onda sônica de alta velocidade que corta toda a arena.',
+    },
+    special2: {
+      name: 'VOO RASANTE',
+      cost: 100,
+      commandP1: 'S + J  ou  Y + J',
+      commandP2: '↓ + Num 3  ou  Num 5 + Num 3',
+      summary: 'Super! Mergulha horizontalmente no ar com cone de vento e explosão de penas pintadas em até 6 hits!',
+    },
+    moves: {
+      punch: {
+        startup: 0.05,
+        active: 0.11,
+        recovery: 0.105,
+        damage: 6,
+        rangeX: 118,
+        reachYTop: 175,
+        reachYBottom: 70,
+        knockbackX: 145,
+        knockbackY: 0,
+        hitstop: 0.045,
+        hitstun: 0.22,
+        meterGainHit: 9,
+        meterGainBlock: 4,
+      },
+      kick: {
+        startup: 0.085,
+        active: 0.13,
+        recovery: 0.15,
+        damage: 9,
+        rangeX: 144,
+        reachYTop: 155,
+        reachYBottom: 50,
+        knockbackX: 235,
+        knockbackY: 0,
+        hitstop: 0.06,
+        hitstun: 0.28,
+        meterGainHit: 12,
+        meterGainBlock: 6,
+      },
+      heavy: {
+        startup: 0.135,
+        active: 0.14,
+        recovery: 0.225,
+        damage: 15,
+        rangeX: 135,
+        reachYTop: 215,
+        reachYBottom: 55,
+        knockbackX: 415,
+        knockbackY: -225,
+        hitstop: 0.095,
+        hitstun: 0.4,
+        meterGainHit: 16,
+        meterGainBlock: 8,
+        isHeavy: true,
+      },
+    },
+  },
 ];
 
 // Standard 12-slot roster layout (4 columns x 3 rows: indices 0..11)
@@ -483,14 +563,30 @@ export const BASE_ROSTER_SLOTS: Array<FighterId | null> = [
   null,
 ];
 
-// Dedicated hidden row (Row 3: indices 12, 13, 14, 15).
-// To make future hidden fighters immediately playable, simply register their FighterId here!
-export const SECRET_ROSTER_SLOTS: Array<FighterId | null> = [
+// Hidden lateral secret slots aligned with rows 0..2:
+// Left side (col = -1): row 0 = 'angolek' (next to Will Rocha), rows 1..2 = null
+export const LEFT_SECRET_SLOTS: Array<FighterId | null> = [
+  'angolek',
   null,
+  null,
+];
+
+// Right side (col = 4): rows 0..2 = null
+export const RIGHT_SECRET_SLOTS: Array<FighterId | null> = [
   null,
   null,
   null,
 ];
+
+export function getRosterFighterAt(col: number, row: number): FighterId | null {
+  if (row < 0 || row > 2) return null;
+  if (col === -1) return LEFT_SECRET_SLOTS[row] ?? null;
+  if (col === 4) return RIGHT_SECRET_SLOTS[row] ?? null;
+  if (col >= 0 && col < 4) {
+    return BASE_ROSTER_SLOTS[row * 4 + col] ?? null;
+  }
+  return null;
+}
 
 export function getFighterConfig(id: FighterId): FighterConfig {
   return FIGHTERS_ROSTER.find((f) => f.id === id) ?? FIGHTERS_ROSTER[0];

@@ -76,7 +76,9 @@ export type SfxEventName =
   | 'whirlpool'
   | 'cctvBeep'
   | 'laser'
-  | 'caramelo';
+  | 'caramelo'
+  | 'toFraco'
+  | 'vooRasante';
 
 export interface NetP2InputPacket {
   type: 'p2_input';
@@ -93,10 +95,10 @@ export interface NetP2InputPacket {
 export interface NetSelectStatePacket {
   type: 'select_state';
   role: 'p1' | 'p2';
-  cursor: number;
+  col: number;
+  row: number;
   confirmed: boolean;
   fighterId: FighterId | null;
-  secretUnlocked?: boolean;
 }
 
 export interface NetStageSelectStatePacket {
@@ -149,8 +151,9 @@ export interface NetVfxState {
   // 0: pigeon, 1: ppt1, 2: ppt2, 3: fire pillar, 4: hit spark,
   // 5: gabriel rat, 6: gabriel miguel run, 7: gabriel miguel jump,
   // 8: caio washing machine, 9: caio whirlpool, 10: caio stamp mark,
-  // 11: edgar cctv camera, 12: edgar laser shot, 13: edgar caramelo run, 14: edgar caramelo belt
-  t: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
+  // 11: edgar cctv camera, 12: edgar laser shot, 13: edgar caramelo run, 14: edgar caramelo belt,
+  // 15: angolek sonic wave, 16: angolek wind cone, 17: angolek spotted feathers
+  t: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17;
   x: number;
   y: number;
   facing: 1 | -1;
@@ -224,7 +227,7 @@ export type VirtualUiInputHandler = (
   pressed: boolean
 ) => void;
 
-export type FighterId = 'will' | 'gabriel' | 'caio' | 'paulo' | 'edgar';
+export type FighterId = 'will' | 'gabriel' | 'caio' | 'paulo' | 'edgar' | 'angolek';
 
 export type FighterAction =
   | 'IDLE'
@@ -270,6 +273,7 @@ export interface GameAssets {
   gabrielVfx: SpriteCell[]; // 3 cells: [0] rat, [1] miguel run, [2] miguel jump
   caioVfx: SpriteCell[]; // 3 cells: [0] washing machine, [1] whirlpool, [2] stamp mark
   edgarVfx: SpriteCell[]; // 4 cells: [0] cctv camera, [1] laser shot, [2] caramelo run, [3] caramelo belt
+  angolekVfx: SpriteCell[]; // 3 cells: [0] sonic wave, [1] wind cone, [2] spotted feathers
   kwid: SpriteCell[]; // 4 cells: [0] intact, [1] light, [2] heavy, [3] burning wreck
   kwidUrls: string[];
   kwidUrls16: string[];
