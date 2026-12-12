@@ -877,7 +877,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     }
   };
 
-  // Mouse / Direct Touch handler on the 6 completely invisible lateral hitboxes (3 taps enters)
+  // Mouse / Direct Touch handler on the 6 completely invisible lateral hitboxes:
+  // - From the main 4x3 grid: requires 3 consecutive clicks/taps on a lateral slot to enter.
+  // - While already inside any lateral secret slot (col -1 or 4): 1 click/tap switches to any other secret slot;
+  //   clicking the already-selected slot confirms it (or silently blocks if empty).
+  // - Passing back through any main 4x3 grid slot automatically requires 3 clicks/taps again.
   const handleLateralSlotClick = (col: -1 | 4, row: number) => {
     if (launchingRef.current) return;
     sound.unlock();
@@ -899,6 +903,16 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       lateralTapRef.current = { player: activePlayer, col, row, count: 0 };
       if (activePlayer === 1) confirmP1();
       else confirmP2();
+      return;
+    }
+
+    const isAlreadyInSecretMode = Boolean(
+      currentCoord && (currentCoord.col === -1 || currentCoord.col === 4)
+    );
+    if (isAlreadyInSecretMode) {
+      lateralTapRef.current = { player: activePlayer, col, row, count: 0 };
+      sound.menuMove();
+      setPlayerCoord(activePlayer, { col, row });
       return;
     }
 
