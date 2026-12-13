@@ -267,8 +267,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             'linear-gradient(180deg, rgba(3,5,14,0.74) 0%, rgba(4,7,18,0.62) 48%, rgba(2,4,12,0.88) 100%)',
         }}
       />
-      {/* Subtle 32-BIT CRT Scanline Layer */}
-      <div className="pointer-events-none absolute inset-0 z-20 crt-scanlines-32bit" />
 
       {/* TOP ARCADE CABINET BAR — Large Touch-Friendly 32-BIT Buttons */}
       <div className="relative z-30 flex items-center justify-between px-5 pt-3">

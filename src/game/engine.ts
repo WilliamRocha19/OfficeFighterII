@@ -30,8 +30,8 @@ import {
 const GRAVITY = 2250;
 const ROUND_TIME_NORMAL = 99;
 const ROUND_TIME_BONUS = 40;
-
-const RES_32BIT = { w: 512, h: 288 } as const;
+const COMBO_CANCEL_WINDOW = 0.26;
+const MAX_FIGHTER_SEPARATION = 1120;
 
 interface RuntimeFighter {
   slot: 1 | 2;
@@ -54,6 +54,9 @@ interface RuntimeFighter {
   actionTimer: number;
   actionDuration: number;
   moveHasHit: boolean;
+  canCancelWindow: number;
+  chainPunchCount: number;
+  crouchKickActive: boolean;
   walkAnimTime: number;
 
   // Broom dash state (Will Especial 1)
@@ -387,8 +390,6 @@ export interface EngineInitOptions {
 
 export class OfficeFighterEngine {
   private canvas: HTMLCanvasElement;
-  private mainCtx: CanvasRenderingContext2D;
-  private offscreenCanvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private assets: GameAssets;
   private mode: GameMode;
@@ -435,6 +436,11 @@ export class OfficeFighterEngine {
   private matchFinishedEmitted = false;
   private perfectFlag = false;
 
+  // Wide-arena horizontal camera (16:9 stages keep stageWorldWidth = 1280 & cameraX = 0)
+  private stageWorldWidth = CANVAS_WIDTH;
+  private cameraX = 0;
+  private targetCameraX = 0;
+
   // Online Host-Authoritative / Guest Interpolation state
   private online: { role: OnlineRole; net: NetworkManager } | null = null;
   private unsubscribeNet: (() => void) | null = null;
@@ -450,21 +456,12 @@ export class OfficeFighterEngine {
 
   constructor(opts: EngineInitOptions) {
     this.canvas = opts.canvas;
-    const mainCtx = opts.canvas.getContext('2d');
-    if (!mainCtx) {
+    const ctx = opts.canvas.getContext('2d');
+    if (!ctx) {
       throw new Error('Contexto 2D indisponível no canvas.');
     }
-    this.mainCtx = mainCtx;
-
-    // Dedicated offscreen 32-BIT pixel-grid canvas (512x288)
-    this.offscreenCanvas = document.createElement('canvas');
-    this.offscreenCanvas.width = RES_32BIT.w;
-    this.offscreenCanvas.height = RES_32BIT.h;
-    const offCtx = this.offscreenCanvas.getContext('2d');
-    if (!offCtx) {
-      throw new Error('Contexto offscreen indisponível.');
-    }
-    this.ctx = offCtx;
+    ctx.imageSmoothingEnabled = false;
+    this.ctx = ctx;
 
     this.assets = opts.assets;
     this.mode = opts.mode;
@@ -579,6 +576,46 @@ export class OfficeFighterEngine {
     return getStageConfig(this.stageId).groundY;
   }
 
+  private computeStageWorldWidth(): number {
+    if (this.kwid?.active) return CANVAS_WIDTH;
+    const bg =
+      this.assets.arenas[this.stageId] ?? this.assets.arenas.escritorio;
+    if (!bg || !bg.naturalWidth || !bg.naturalHeight) return CANVAS_WIDTH;
+    const aspect = bg.naturalWidth / bg.naturalHeight;
+    if (aspect <= 1.85) return CANVAS_WIDTH;
+    return Math.round(CANVAS_HEIGHT * aspect);
+  }
+
+  private getStageLeftBound(): number {
+    return this.stageWorldWidth > CANVAS_WIDTH ? 40 : STAGE_LEFT;
+  }
+
+  private getStageRightBound(): number {
+    return this.stageWorldWidth > CANVAS_WIDTH
+      ? this.stageWorldWidth - 40
+      : STAGE_RIGHT;
+  }
+
+  private updateCamera(dt: number, immediate = false): void {
+    if (this.stageWorldWidth <= CANVAS_WIDTH || this.kwid?.active) {
+      this.cameraX = 0;
+      this.targetCameraX = 0;
+      return;
+    }
+    const midX = this.p2 ? (this.p1.x + this.p2.x) * 0.5 : this.p1.x;
+    const maxCamX = Math.max(0, this.stageWorldWidth - CANVAS_WIDTH);
+    this.targetCameraX = Math.max(
+      0,
+      Math.min(maxCamX, midX - CANVAS_WIDTH * 0.5)
+    );
+    if (immediate) {
+      this.cameraX = this.targetCameraX;
+    } else {
+      const smooth = 1 - Math.exp(-10 * dt);
+      this.cameraX += (this.targetCameraX - this.cameraX) * smooth;
+    }
+  }
+
   private createFighter(
     slot: 1 | 2,
     id: FighterId,
@@ -610,6 +647,9 @@ export class OfficeFighterEngine {
       actionTimer: 0,
       actionDuration: 0,
       moveHasHit: false,
+      canCancelWindow: 0,
+      chainPunchCount: 0,
+      crouchKickActive: false,
       walkAnimTime: 0,
       broomHitCooldown: 0,
       broomHitsLanded: 0,
@@ -665,6 +705,7 @@ export class OfficeFighterEngine {
       smokeTimer: 0,
     };
 
+    this.stageWorldWidth = this.computeStageWorldWidth();
     this.roundNumber = 1;
     this.matchFinishedEmitted = false;
     this.startRound();
@@ -672,6 +713,7 @@ export class OfficeFighterEngine {
 
   private startRound(): void {
     const isBonus = this.kwid.active;
+    this.stageWorldWidth = this.computeStageWorldWidth();
     this.vfxList = [];
     this.particles = [];
     this.ai.reset();
@@ -682,11 +724,13 @@ export class OfficeFighterEngine {
     this.slowMoTimer = 0;
     this.fightBannerTimer = 0;
 
-    // Reset fighters
-    this.resetFighterForRound(this.p1, isBonus ? 250 : 330, 1);
+    // Reset fighters centered in world (for 1280px arenas: 330 & 950)
+    const center = this.stageWorldWidth * 0.5;
+    this.resetFighterForRound(this.p1, isBonus ? 250 : center - 310, 1);
     if (this.p2) {
-      this.resetFighterForRound(this.p2, isBonus ? 1030 : 950, -1);
+      this.resetFighterForRound(this.p2, isBonus ? 1030 : center + 310, -1);
     }
+    this.updateCamera(0, true);
 
     this.timer = isBonus ? ROUND_TIME_BONUS : ROUND_TIME_NORMAL;
     this.roundPhase = 'INTRO';
@@ -741,6 +785,9 @@ export class OfficeFighterEngine {
     f.actionTimer = 0;
     f.actionDuration = 0;
     f.moveHasHit = false;
+    f.canCancelWindow = 0;
+    f.chainPunchCount = 0;
+    f.crouchKickActive = false;
     f.hitFlashTimer = 0;
     f.comboCount = 0;
     f.comboResetTimer = 0;
@@ -1109,6 +1156,7 @@ export class OfficeFighterEngine {
       screenFlashColor: this.screenFlashColor,
       winner,
       sfxQueue,
+      cameraX: Math.round(this.cameraX * 10) / 10,
     };
 
     this.online.net.send(packet);
@@ -1179,6 +1227,12 @@ export class OfficeFighterEngine {
       this.shakeTimer = 0.14;
       this.shakeIntensity = pkt.screenShake;
     }
+    if (typeof pkt.cameraX === 'number') {
+      if (Math.abs(this.cameraX - pkt.cameraX) > 260) {
+        this.cameraX = pkt.cameraX;
+      }
+      this.targetCameraX = pkt.cameraX;
+    }
 
     // Reconcile VFX list preserving renderX/renderY for smooth 60 FPS lerp
     const prevById = new Map<number, GuestInterpolatedVfx>();
@@ -1223,6 +1277,7 @@ export class OfficeFighterEngine {
       this.p2.x += (this.remoteP2Target.x - this.p2.x) * lerpFactor;
       this.p2.y += (this.remoteP2Target.y - this.p2.y) * lerpFactor;
     }
+    this.cameraX += (this.targetCameraX - this.cameraX) * lerpFactor;
 
     for (const v of this.remoteVfx) {
       v.renderX += (v.x - v.renderX) * lerpFactor;
@@ -1349,10 +1404,11 @@ export class OfficeFighterEngine {
         this.checkFighterAttacks(this.p2, dt);
       }
 
-      // Update VFX & Kwid
+      // Update VFX & Kwid & Camera
       this.updateVfx(dt);
       this.updateKwid(dt);
       this.updateParticles(dt);
+      this.updateCamera(dt);
 
       // Check round end conditions
       this.checkRoundEnd();
@@ -1362,6 +1418,7 @@ export class OfficeFighterEngine {
       this.updateVfx(dt);
       this.updateKwid(dt);
       this.updateParticles(dt);
+      this.updateCamera(dt);
 
       this.phaseTimer -= rawDt;
       if (this.phaseTimer <= 0) {
@@ -1474,8 +1531,19 @@ export class OfficeFighterEngine {
     inp: PlayerInputState,
     dt: number
   ): void {
+    // Absolute K.O. invariant: hp <= 0 must NEVER stay standing/guarding
+    if (f.hp <= 0 && f.action !== 'KO') {
+      this.forceFighterKO(f, -f.facing as 1 | -1);
+    }
+
+    const leftBound = this.getStageLeftBound();
+    const rightBound = this.getStageRightBound();
+
     f.actionTimer += dt;
     if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
+    if (f.canCancelWindow > 0) {
+      f.canCancelWindow = Math.max(0, f.canCancelWindow - dt);
+    }
 
     // Recover squash & stretch smoothly
     f.scaleX += (1 - f.scaleX) * Math.min(1, dt * 16);
@@ -1518,9 +1586,9 @@ export class OfficeFighterEngine {
       }
 
       const hitWall =
-        (f.broomDir === 1 && f.x >= STAGE_RIGHT - 20) ||
-        (f.broomDir === -1 && f.x <= STAGE_LEFT + 20);
-      f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x));
+        (f.broomDir === 1 && f.x >= rightBound - 20) ||
+        (f.broomDir === -1 && f.x <= leftBound + 20);
+      f.x = Math.max(leftBound, Math.min(rightBound, f.x));
 
       if (hitWall || f.actionTimer >= f.actionDuration) {
         f.vx = 0;
@@ -1534,7 +1602,7 @@ export class OfficeFighterEngine {
     if (f.action === 'SPECIAL_1' && f.config.id === 'caio') {
       if (f.actionTimer <= 0.26) {
         f.vx = f.stampDashDir * 1000;
-        f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x + f.vx * dt));
+        f.x = Math.max(leftBound, Math.min(rightBound, f.x + f.vx * dt));
         if (Math.random() < 0.55) {
           this.particles.push({
             x: f.x - f.stampDashDir * 24,
@@ -1552,7 +1620,7 @@ export class OfficeFighterEngine {
         }
       } else {
         f.vx *= Math.max(0, 1 - dt * 14);
-        f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x + f.vx * dt));
+        f.x = Math.max(leftBound, Math.min(rightBound, f.x + f.vx * dt));
         if (!f.stampSoundPlayed && !f.moveHasHit) {
           f.stampSoundPlayed = true;
           this.playSfx('stamp');
@@ -1599,9 +1667,9 @@ export class OfficeFighterEngine {
       }
 
       const hitWall =
-        (f.diveDir === 1 && f.x >= STAGE_RIGHT - 20) ||
-        (f.diveDir === -1 && f.x <= STAGE_LEFT + 20);
-      f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x));
+        (f.diveDir === 1 && f.x >= rightBound - 20) ||
+        (f.diveDir === -1 && f.x <= leftBound + 20);
+      f.x = Math.max(leftBound, Math.min(rightBound, f.x));
 
       if (hitWall || f.actionTimer >= f.actionDuration) {
         f.vx = 0;
@@ -1633,10 +1701,47 @@ export class OfficeFighterEngine {
       // Apply knockback / air physics during busy state
       this.applyPhysics(f, dt, f.action === 'HURT' ? 1400 : 1900);
 
+      // Arcade Hit-Cancel & Special-Cancel window (~260ms after connecting a normal hit — NEVER on whiff!)
+      if (
+        (f.action === 'PUNCH' || f.action === 'KICK') &&
+        f.moveHasHit &&
+        f.canCancelWindow > 0
+      ) {
+        // 1. Special Cancel (PUNCH, KICK, or Agachado+KICK -> Special 1 / Super)
+        if (f.grounded && f.meter >= 100 && InputManager.isSuperRequested(inp)) {
+          this.triggerSuperSpecial(f);
+          return;
+        }
+        if (f.grounded && f.meter >= 50 && inp.justPressed.special) {
+          this.triggerSpecial1(f);
+          return;
+        }
+
+        // 2. Normal Target-Combo Chain Cancel
+        if (f.action === 'PUNCH') {
+          if (inp.justPressed.kick) {
+            this.startNormalMove(f, 'KICK', f.config.moves.kick, true, inp.held.down);
+            return;
+          }
+          if (inp.justPressed.punch && f.chainPunchCount < 2) {
+            this.startNormalMove(f, 'PUNCH', f.config.moves.punch, true, false);
+            return;
+          }
+        } else if (f.action === 'KICK') {
+          if (f.grounded && inp.justPressed.heavy) {
+            this.startNormalMove(f, 'HEAVY', f.config.moves.heavy, true, false);
+            return;
+          }
+        }
+      }
+
       if (f.action !== 'KO' && f.action !== 'VICTORY') {
         if (f.actionTimer >= f.actionDuration) {
           f.action = f.grounded ? 'IDLE' : 'JUMP';
           f.actionTimer = 0;
+          f.canCancelWindow = 0;
+          f.chainPunchCount = 0;
+          f.crouchKickActive = false;
           if (f.grounded) f.spinAngle = 0;
         }
       }
@@ -1657,15 +1762,15 @@ export class OfficeFighterEngine {
 
     // Normal Attacks (grounded or air)
     if (inp.justPressed.heavy && f.grounded) {
-      this.startNormalMove(f, 'HEAVY', f.config.moves.heavy);
+      this.startNormalMove(f, 'HEAVY', f.config.moves.heavy, false, false);
       return;
     }
     if (inp.justPressed.kick) {
-      this.startNormalMove(f, 'KICK', f.config.moves.kick);
+      this.startNormalMove(f, 'KICK', f.config.moves.kick, false, inp.held.down);
       return;
     }
     if (inp.justPressed.punch) {
-      this.startNormalMove(f, 'PUNCH', f.config.moves.punch);
+      this.startNormalMove(f, 'PUNCH', f.config.moves.punch, false, false);
       return;
     }
 
@@ -1704,7 +1809,7 @@ export class OfficeFighterEngine {
         f.vx = 0;
         f.action = 'IDLE';
       }
-      f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x + f.vx * dt));
+      f.x = Math.max(leftBound, Math.min(rightBound, f.x + f.vx * dt));
     } else {
       // Mid-air slight drift
       this.applyPhysics(f, dt, 0);
@@ -1713,6 +1818,11 @@ export class OfficeFighterEngine {
   }
 
   private updateFighterPhysicsOnly(f: RuntimeFighter, dt: number): void {
+    if (f.hp <= 0 && f.action !== 'KO') {
+      f.action = 'KO';
+      f.spinAngle = 0;
+      f.canCancelWindow = 0;
+    }
     f.actionTimer += dt;
     if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
     f.scaleX += (1 - f.scaleX) * Math.min(1, dt * 14);
@@ -1725,8 +1835,10 @@ export class OfficeFighterEngine {
     dt: number,
     groundFriction: number
   ): void {
+    const leftBound = this.getStageLeftBound();
+    const rightBound = this.getStageRightBound();
     f.x += f.vx * dt;
-    f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x));
+    f.x = Math.max(leftBound, Math.min(rightBound, f.x));
 
     if (!f.grounded) {
       f.vy += GRAVITY * dt;
@@ -1751,37 +1863,61 @@ export class OfficeFighterEngine {
   }
 
   private resolveFighterPushbox(a: RuntimeFighter, b: RuntimeFighter): void {
+    const leftBound = this.getStageLeftBound();
+    const rightBound = this.getStageRightBound();
+
     // Allow Angolek's VOO RASANTE super dive to sweep cleanly without pushbox snag
-    if (
+    const isAngolekDive =
       (a.action === 'SPECIAL_2' && a.config.id === 'angolek') ||
-      (b.action === 'SPECIAL_2' && b.config.id === 'angolek')
-    ) {
-      return;
-    }
+      (b.action === 'SPECIAL_2' && b.config.id === 'angolek');
+
     // Only separate when both are near ground level so jump-overs work cleanly
-    if (Math.abs(a.y - b.y) > 105) return;
-    const minDist = 82;
-    const dx = b.x - a.x;
-    const absDx = Math.abs(dx);
-    if (absDx < minDist) {
-      const push = (minDist - absDx) * 0.5;
-      const dir = dx >= 0 ? 1 : -1;
-      a.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, a.x - dir * push));
-      b.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, b.x + dir * push));
+    if (!isAngolekDive && Math.abs(a.y - b.y) <= 105) {
+      const minDist = 82;
+      const dx = b.x - a.x;
+      const absDx = Math.abs(dx);
+      if (absDx < minDist) {
+        const push = (minDist - absDx) * 0.5;
+        const dir = dx >= 0 ? 1 : -1;
+        a.x = Math.max(leftBound, Math.min(rightBound, a.x - dir * push));
+        b.x = Math.max(leftBound, Math.min(rightBound, b.x + dir * push));
+      }
+    }
+
+    // On wide arenas, cap maximum horizontal separation so neither fighter leaves the viewport
+    if (this.stageWorldWidth > CANVAS_WIDTH) {
+      const dxAfter = b.x - a.x;
+      const absAfter = Math.abs(dxAfter);
+      if (absAfter > MAX_FIGHTER_SEPARATION) {
+        const excess = (absAfter - MAX_FIGHTER_SEPARATION) * 0.5;
+        const dir = dxAfter >= 0 ? 1 : -1;
+        a.x = Math.max(leftBound, Math.min(rightBound, a.x + dir * excess));
+        b.x = Math.max(leftBound, Math.min(rightBound, b.x - dir * excess));
+      }
     }
   }
 
   private startNormalMove(
     f: RuntimeFighter,
     action: 'PUNCH' | 'KICK' | 'HEAVY',
-    spec: MoveSpec
+    spec: MoveSpec,
+    isCancel = false,
+    isCrouchKick = false
   ): void {
     f.action = action;
-    f.actionTimer = 0;
+    // Slightly snappier transition when chain-canceling on hit
+    f.actionTimer = isCancel ? spec.startup * 0.35 : 0;
     f.actionDuration = spec.startup + spec.active + spec.recovery;
     f.moveHasHit = false;
+    f.canCancelWindow = 0;
+    f.crouchKickActive = action === 'KICK' && isCrouchKick && f.grounded;
+    if (action === 'PUNCH') {
+      f.chainPunchCount = isCancel ? f.chainPunchCount + 1 : 1;
+    } else {
+      f.chainPunchCount = 0;
+    }
     if (f.grounded) {
-      f.vx = f.facing * (action === 'HEAVY' ? 120 : 45);
+      f.vx = f.facing * (action === 'HEAVY' ? 145 : isCancel ? 78 : 50);
     }
     this.playSfx('whiff');
   }
@@ -1795,7 +1931,13 @@ export class OfficeFighterEngine {
     f.action = 'SPECIAL_1';
     f.actionTimer = 0;
     f.moveHasHit = false;
+    f.canCancelWindow = 0;
+    f.chainPunchCount = 0;
+    f.crouchKickActive = false;
     f.vx = 0;
+
+    const camLeft = this.cameraX;
+    const camRight = this.cameraX + CANVAS_WIDTH;
 
     if (f.config.id === 'will') {
       // WILL ROCHA — Especial 1: "LIMPEZA DO CORREDOR"
@@ -1814,8 +1956,8 @@ export class OfficeFighterEngine {
       const gy = this.getGroundY();
       const originX =
         f.facing === 1
-          ? Math.max(-75, f.x - 140)
-          : Math.min(CANVAS_WIDTH + 75, f.x + 140);
+          ? Math.max(camLeft - 75, f.x - 140)
+          : Math.min(camRight + 75, f.x + 140);
       for (let i = 0; i < 5; i++) {
         this.vfxList.push({
           id: this.nextVfxId++,
@@ -1851,6 +1993,7 @@ export class OfficeFighterEngine {
       const tx = target.x;
       const ty = target.y - (this.kwid.active ? 95 : 115);
 
+      const camCenterX = camLeft + CANVAS_WIDTH / 2;
       const camConfigs: Array<{
         mount: 'left' | 'top' | 'right';
         x: number;
@@ -1858,15 +2001,15 @@ export class OfficeFighterEngine {
         facing: 1 | -1;
         aimDuration: number;
       }> = [
-        { mount: 'left', x: 76, y: 210, facing: 1, aimDuration: 0.34 },
+        { mount: 'left', x: camLeft + 76, y: 210, facing: 1, aimDuration: 0.34 },
         {
           mount: 'top',
-          x: CANVAS_WIDTH / 2,
+          x: camCenterX,
           y: 112,
-          facing: tx >= CANVAS_WIDTH / 2 ? 1 : -1,
+          facing: tx >= camCenterX ? 1 : -1,
           aimDuration: 0.4,
         },
-        { mount: 'right', x: CANVAS_WIDTH - 76, y: 210, facing: -1, aimDuration: 0.46 },
+        { mount: 'right', x: camRight - 76, y: 210, facing: -1, aimDuration: 0.46 },
       ];
 
       for (const cam of camConfigs) {
@@ -1914,7 +2057,7 @@ export class OfficeFighterEngine {
     } else {
       // PAULO — Especial 1: "PPT"
       f.actionDuration = 0.62;
-      const startX = f.facing === 1 ? -110 : CANVAS_WIDTH + 110;
+      const startX = f.facing === 1 ? camLeft - 110 : camRight + 110;
       const gy = this.getGroundY();
       const heights = [gy - 195, gy - 135, gy - 225, gy - 95, gy - 165];
       const layers: Array<'back' | 'front'> = ['back', 'front', 'back', 'front', 'front'];
@@ -1952,6 +2095,9 @@ export class OfficeFighterEngine {
     f.meter = 0;
     f.action = 'SPECIAL_2';
     f.actionTimer = 0;
+    f.canCancelWindow = 0;
+    f.chainPunchCount = 0;
+    f.crouchKickActive = false;
     f.vx = 0;
     f.scaleX = 1.15;
     f.scaleY = 1.08;
@@ -1967,6 +2113,10 @@ export class OfficeFighterEngine {
 
     const targetPos = this.getPrimaryTargetPosition(f);
     const gy = this.getGroundY();
+    const camLeft = this.cameraX;
+    const camRight = this.cameraX + CANVAS_WIDTH;
+    const leftBound = this.getStageLeftBound();
+    const rightBound = this.getStageRightBound();
 
     if (f.config.id === 'will') {
       // WILL ROCHA — Super: "POMPO CLOUD"
@@ -1977,7 +2127,7 @@ export class OfficeFighterEngine {
       for (let i = 0; i < totalPigeons; i++) {
         const angle = (i / totalPigeons) * Math.PI * 2;
         const fromLeft = i % 2 === 0;
-        const startX = fromLeft ? -90 - i * 40 : CANVAS_WIDTH + 90 + i * 40;
+        const startX = fromLeft ? camLeft - 90 - i * 40 : camRight + 90 + i * 40;
         const startY = 80 + (i % 4) * 70;
 
         this.vfxList.push({
@@ -2008,7 +2158,7 @@ export class OfficeFighterEngine {
       f.actionDuration = 1.05;
       this.playSfx('miguel');
 
-      const startX = f.facing === 1 ? -115 : CANVAS_WIDTH + 115;
+      const startX = f.facing === 1 ? camLeft - 115 : camRight + 115;
       this.vfxList.push({
         id: this.nextVfxId++,
         kind: 'MIGUEL',
@@ -2032,14 +2182,14 @@ export class OfficeFighterEngine {
       this.playSfx('whirlpool');
 
       const washerX = Math.max(
-        STAGE_LEFT + 20,
-        Math.min(STAGE_RIGHT - 20, f.x + f.facing * 125)
+        leftBound + 20,
+        Math.min(rightBound - 20, f.x + f.facing * 125)
       );
       const vortexX = this.kwid.active
         ? this.kwid.x
         : Math.max(
-            STAGE_LEFT + 70,
-            Math.min(STAGE_RIGHT - 70, f.x + f.facing * 310)
+            leftBound + 70,
+            Math.min(rightBound - 70, f.x + f.facing * 310)
           );
 
       this.vfxList.push({
@@ -2074,7 +2224,7 @@ export class OfficeFighterEngine {
       f.actionDuration = 1.0;
       this.playSfx('caramelo');
 
-      const startX = f.facing === 1 ? -125 : CANVAS_WIDTH + 125;
+      const startX = f.facing === 1 ? camLeft - 125 : camRight + 125;
       this.vfxList.push({
         id: this.nextVfxId++,
         kind: 'CARAMELO',
@@ -2130,8 +2280,8 @@ export class OfficeFighterEngine {
       const offsets = [0, -95, 95];
       offsets.forEach((off, idx) => {
         const pillarX = Math.max(
-          STAGE_LEFT + 30,
-          Math.min(STAGE_RIGHT - 30, targetPos.x + off)
+          leftBound + 30,
+          Math.min(rightBound - 30, targetPos.x + off)
         );
         this.vfxList.push({
           id: this.nextVfxId++,
@@ -2193,7 +2343,7 @@ export class OfficeFighterEngine {
           isSpecial: true,
           hitType: 'broom',
         });
-        if (hit) {
+        if (hit !== 'none') {
           attacker.broomHitsLanded += 1;
           attacker.broomHitCooldown = 0.13;
         }
@@ -2226,7 +2376,7 @@ export class OfficeFighterEngine {
           isSpecial: true,
           hitType: 'stamp',
         });
-        if (hit) {
+        if (hit !== 'none') {
           attacker.moveHasHit = true;
           attacker.stampSoundPlayed = true;
           this.playSfx('stamp');
@@ -2267,7 +2417,7 @@ export class OfficeFighterEngine {
           isSpecial: true,
           hitType: 'vooRasante',
         });
-        if (hit) {
+        if (hit !== 'none') {
           attacker.diveHitsLanded += 1;
           attacker.diveHitCooldown = 0.075;
           this.triggerShake(isFinal ? 0.28 : 0.12, isFinal ? 12 : 7);
@@ -2311,21 +2461,37 @@ export class OfficeFighterEngine {
       return;
     }
 
+    const isCrouchKick = attacker.action === 'KICK' && attacker.crouchKickActive;
+    const rangeX = isCrouchKick ? spec.rangeX + 12 : spec.rangeX;
     const box = {
-      left:
-        attacker.facing === 1 ? attacker.x + 10 : attacker.x - spec.rangeX,
-      right:
-        attacker.facing === 1 ? attacker.x + spec.rangeX : attacker.x - 10,
-      top: attacker.y - spec.reachYTop,
-      bottom: attacker.y - spec.reachYBottom + (attacker.grounded ? 35 : 65),
+      left: attacker.facing === 1 ? attacker.x + 10 : attacker.x - rangeX,
+      right: attacker.facing === 1 ? attacker.x + rangeX : attacker.x - 10,
+      top: isCrouchKick ? attacker.y - 122 : attacker.y - spec.reachYTop,
+      bottom: isCrouchKick
+        ? attacker.y + 4
+        : attacker.y - spec.reachYBottom + (attacker.grounded ? 35 : 65),
     };
 
-    const hit = this.applyAttackBoxToTargets(attacker, box, {
+    // Ensure enough hit-stun & controlled pushback on PUNCH/KICK so arcade chains connect as true combos!
+    const effectiveHitstun =
+      attacker.action === 'PUNCH'
+        ? Math.max(spec.hitstun, 0.32)
+        : attacker.action === 'KICK'
+          ? Math.max(spec.hitstun, 0.36)
+          : spec.hitstun;
+    const effectiveKnockbackX =
+      attacker.action === 'PUNCH'
+        ? Math.min(spec.knockbackX, 118)
+        : attacker.action === 'KICK'
+          ? Math.min(spec.knockbackX, 148)
+          : spec.knockbackX;
+
+    const outcome = this.applyAttackBoxToTargets(attacker, box, {
       damage: spec.damage,
-      knockbackX: spec.knockbackX,
+      knockbackX: effectiveKnockbackX,
       knockbackY: spec.knockbackY,
       hitstop: spec.hitstop,
-      hitstun: spec.hitstun,
+      hitstun: effectiveHitstun,
       isHeavy: !!spec.isHeavy,
       isSpecial: false,
       meterGainHit: spec.meterGainHit,
@@ -2338,9 +2504,45 @@ export class OfficeFighterEngine {
             : 'heavy',
     });
 
-    if (hit) {
+    if (outcome !== 'none') {
       attacker.moveHasHit = true;
+      // Open ~260ms hit-cancel window ONLY when PUNCH or KICK connects cleanly (never on whiff!)
+      if (
+        outcome === 'hit' &&
+        (attacker.action === 'PUNCH' || attacker.action === 'KICK')
+      ) {
+        attacker.canCancelWindow = COMBO_CANCEL_WINDOW;
+      }
     }
+  }
+
+  private getComboDamageScale(hitNumber: number): number {
+    if (hitNumber <= 1) return 1.0;
+    if (hitNumber === 2) return 0.85;
+    if (hitNumber === 3) return 0.7;
+    return 0.55;
+  }
+
+  private forceFighterKO(defender: RuntimeFighter, pushDir: 1 | -1): void {
+    defender.hp = 0;
+    defender.action = 'KO';
+    defender.actionTimer = 0;
+    defender.actionDuration = 0;
+    defender.canCancelWindow = 0;
+    defender.chainPunchCount = 0;
+    defender.crouchKickActive = false;
+    defender.spinAngle = 0;
+    defender.hitFlashTimer = 0.16;
+    defender.scaleX = 0.88;
+    defender.scaleY = 1.12;
+    defender.vx = pushDir * 310;
+    defender.vy = -340;
+    defender.grounded = false;
+    this.hitstopTimer = 0.14;
+    this.slowMoTimer = 0.9;
+    this.triggerShake(0.45, 13);
+    this.screenFlashAlpha = 0.7;
+    this.screenFlashColor = '#ffffff';
   }
 
   private applyAttackBoxToTargets(
@@ -2373,7 +2575,7 @@ export class OfficeFighterEngine {
         | 'toFraco'
         | 'vooRasante';
     }
-  ): boolean {
+  ): 'hit' | 'block' | 'none' {
     if (this.kwid.active) {
       const kwidHalfW = KWID_TARGET_WIDTH * 0.45;
       const kwidBox = {
@@ -2390,35 +2592,35 @@ export class OfficeFighterEngine {
           (Math.max(box.top, kwidBox.top) + Math.min(box.bottom, kwidBox.bottom)) *
           0.5;
         this.damageKwid(attacker, hitInfo, sparkX, sparkY);
-        return true;
+        return 'hit';
       }
-      return false;
+      return 'none';
     }
 
     const defender = attacker.slot === 1 ? this.p2 : this.p1;
-    if (!defender || defender.action === 'KO') return false;
+    if (!defender || defender.action === 'KO' || defender.hp <= 0) return 'none';
 
     const scaleFactor = 1 + (defender.config.scale - 1) * 0.45;
     const defHeight =
       defender.action === 'CROUCH'
         ? Math.round(145 * scaleFactor)
         : Math.round(220 * scaleFactor);
+    const defHalfW = Math.round(48 * Math.sqrt(scaleFactor));
     const defBox = {
-      left: defender.x - 48,
-      right: defender.x + 48,
+      left: defender.x - defHalfW,
+      right: defender.x + defHalfW,
       top: defender.y - defHeight,
       bottom: defender.y,
     };
 
-    if (!this.boxesOverlap(box, defBox)) return false;
+    if (!this.boxesOverlap(box, defBox)) return 'none';
 
     const sparkX =
       (Math.max(box.left, defBox.left) + Math.min(box.right, defBox.right)) * 0.5;
     const sparkY =
       (Math.max(box.top, defBox.top) + Math.min(box.bottom, defBox.bottom)) * 0.5;
 
-    this.applyHitToFighter(attacker, defender, hitInfo, sparkX, sparkY);
-    return true;
+    return this.applyHitToFighter(attacker, defender, hitInfo, sparkX, sparkY);
   }
 
   private boxesOverlap(
@@ -2475,7 +2677,7 @@ export class OfficeFighterEngine {
     },
     sparkX: number,
     sparkY: number
-  ): void {
+  ): 'hit' | 'block' {
     const canBlock =
       defender.grounded &&
       (defender.action === 'IDLE' ||
@@ -2484,15 +2686,33 @@ export class OfficeFighterEngine {
         defender.action === 'GUARD') &&
       this.isHoldingBack(defender);
 
-    const pushDir = attacker.x <= defender.x ? 1 : -1;
+    const pushDir: 1 | -1 = attacker.x <= defender.x ? 1 : -1;
 
     if (canBlock) {
-      // Defense: 75% damage reduction, blocks knockback!
+      // Defense: 75% damage reduction, blocks knockback — EXCEPT lethal chip ALWAYS breaks guard into K.O.!
       const chipDamage = Math.max(1, Math.round(hitInfo.damage * 0.25));
-      defender.hp = Math.max(1, defender.hp - chipDamage); // Normal chip doesn't cheap-KO unless already at 1
-      if (hitInfo.isSpecial && defender.hp <= 1) {
-        defender.hp = 0;
+      defender.hp = Math.max(0, defender.hp - chipDamage);
+
+      if (defender.hp <= 0) {
+        // Guard Break K.O. — immediately drop defender to KO (slot [12]) with knockback fall!
+        this.forceFighterKO(defender, pushDir);
+        this.playSfx('heavy');
+        this.vfxList.push({
+          id: this.nextVfxId++,
+          kind: 'HIT_SPARK',
+          x: sparkX,
+          y: sparkY,
+          age: 0,
+          duration: 0.24,
+          scale: 1.35,
+          rotation: Math.random() * Math.PI * 2,
+          isGuard: false,
+        });
+        this.spawnHitParticles(sparkX, sparkY, hitInfo.hitType, pushDir);
+        this.emitHud(true);
+        return 'hit';
       }
+
       defender.action = 'GUARD';
       defender.actionTimer = 0;
       defender.actionDuration = 0.22;
@@ -2520,14 +2740,30 @@ export class OfficeFighterEngine {
         isGuard: true,
       });
       this.emitHud(false);
-      return;
+      return 'block';
     }
 
-    // Clean hit!
-    defender.hp = Math.max(0, defender.hp - hitInfo.damage);
+    // Clean hit! Track true combo chain + progressive damage scaling (100% / 85% / 70% / 55%)
+    const continuingTrueCombo =
+      defender.action === 'HURT' || !defender.grounded;
+    if (!continuingTrueCombo) {
+      attacker.comboCount = 0;
+    }
+    attacker.comboCount += 1;
+    attacker.comboResetTimer = 1.25;
+
+    const scaledDamage = Math.max(
+      1,
+      Math.round(hitInfo.damage * this.getComboDamageScale(attacker.comboCount))
+    );
+
+    defender.hp = Math.max(0, defender.hp - scaledDamage);
     defender.hitFlashTimer = 0.14;
     defender.scaleX = 0.88;
     defender.scaleY = 1.12;
+    defender.canCancelWindow = 0;
+    defender.chainPunchCount = 0;
+    defender.crouchKickActive = false;
 
     if (!hitInfo.isSpecial) {
       attacker.meter = Math.min(
@@ -2535,23 +2771,12 @@ export class OfficeFighterEngine {
         attacker.meter + (hitInfo.meterGainHit ?? 9)
       );
     }
-    defender.meter = Math.min(100, defender.meter + Math.round(hitInfo.damage * 0.85));
+    defender.meter = Math.min(100, defender.meter + Math.round(scaledDamage * 0.85));
 
-    attacker.comboCount += 1;
-    attacker.comboResetTimer = 1.15;
-    attacker.score += hitInfo.damage * 30;
+    attacker.score += scaledDamage * 30;
 
     if (defender.hp <= 0) {
-      defender.action = 'KO';
-      defender.actionTimer = 0;
-      defender.vx = pushDir * 310;
-      defender.vy = -340;
-      defender.grounded = false;
-      this.hitstopTimer = 0.14;
-      this.slowMoTimer = 0.9;
-      this.triggerShake(0.45, 13);
-      this.screenFlashAlpha = 0.7;
-      this.screenFlashColor = '#ffffff';
+      this.forceFighterKO(defender, pushDir);
     } else {
       defender.action = 'HURT';
       defender.actionTimer = 0;
@@ -2604,6 +2829,7 @@ export class OfficeFighterEngine {
     // Impact particle burst
     this.spawnHitParticles(sparkX, sparkY, hitInfo.hitType, pushDir);
     this.emitHud(false);
+    return 'hit';
   }
 
   private damageKwid(
@@ -2636,8 +2862,19 @@ export class OfficeFighterEngine {
   ): void {
     if (this.kwid.hp <= 0) return;
 
+    if (attacker.comboResetTimer <= 0) {
+      attacker.comboCount = 0;
+    }
+    attacker.comboCount += 1;
+    attacker.comboResetTimer = 1.25;
+
+    const scaledDamage = Math.max(
+      1,
+      Math.round(hitInfo.damage * this.getComboDamageScale(attacker.comboCount))
+    );
+
     const prevStage = this.kwid.stage;
-    this.kwid.hp = Math.max(0, this.kwid.hp - hitInfo.damage);
+    this.kwid.hp = Math.max(0, this.kwid.hp - scaledDamage);
     this.kwid.hitFlashTimer = 0.11;
     this.kwid.shakeTimer = 0.15;
     this.kwid.shakeIntensity = hitInfo.isHeavy ? 9 : 5;
@@ -2655,9 +2892,7 @@ export class OfficeFighterEngine {
     }
 
     // Points + combo + meter
-    attacker.comboCount += 1;
-    attacker.comboResetTimer = 1.25;
-    let pts = hitInfo.damage * 25;
+    let pts = scaledDamage * 25;
     if (hitInfo.isHeavy) pts += 100;
     if (hitInfo.isSpecial) pts += 120;
     if (this.kwid.stage > prevStage) {
@@ -2754,7 +2989,7 @@ export class OfficeFighterEngine {
             isSpecial: true,
             hitType: 'ppt',
           });
-          if (hit) {
+          if (hit !== 'none') {
             v.hitDone = true;
             // Slide bursts into chart confetti
             this.spawnHitParticles(v.x, v.y, 'ppt', v.facing);
@@ -2762,7 +2997,7 @@ export class OfficeFighterEngine {
         }
 
         const offScreen =
-          (v.facing === 1 && v.x > CANVAS_WIDTH + 220) ||
+          (v.facing === 1 && v.x > this.stageWorldWidth + 220) ||
           (v.facing === -1 && v.x < -220);
         if (!v.hitDone && !offScreen && v.life > 0) {
           next.push(v);
@@ -2834,7 +3069,7 @@ export class OfficeFighterEngine {
               isSpecial: true,
               hitType: 'pigeon',
             });
-            if (hit) {
+            if (hit !== 'none') {
               this.triggerShake(0.14, 7);
             }
           }
@@ -2963,14 +3198,14 @@ export class OfficeFighterEngine {
             isSpecial: true,
             hitType: 'rat',
           });
-          if (hit) {
+          if (hit !== 'none') {
             v.hitDone = true;
             this.playSfx('rat');
           }
         }
 
         const offScreen =
-          (v.facing === 1 && v.x > CANVAS_WIDTH + 160) ||
+          (v.facing === 1 && v.x > this.stageWorldWidth + 160) ||
           (v.facing === -1 && v.x < -160);
         if (!v.hitDone && !offScreen && v.age < 2.4) {
           next.push(v);
@@ -3071,7 +3306,7 @@ export class OfficeFighterEngine {
             isSpecial: true,
             hitType: 'miguel',
           });
-          if (hit) {
+          if (hit !== 'none') {
             v.hitsRemaining -= 1;
             v.hitCooldown = 0.08;
             this.triggerShake(0.24, 11);
@@ -3079,7 +3314,7 @@ export class OfficeFighterEngine {
         }
 
         const offScreen =
-          v.x > CANVAS_WIDTH + 220 ||
+          v.x > this.stageWorldWidth + 220 ||
           v.x < -220 ||
           v.y < -180 ||
           v.y > CANVAS_HEIGHT + 160;
@@ -3114,10 +3349,12 @@ export class OfficeFighterEngine {
       }
 
       if (v.kind === 'WHIRLPOOL') {
+        const leftBound = this.getStageLeftBound();
+        const rightBound = this.getStageRightBound();
         v.age += dt;
         v.x = Math.max(
-          STAGE_LEFT + 60,
-          Math.min(STAGE_RIGHT - 60, v.x + v.vx * dt)
+          leftBound + 60,
+          Math.min(rightBound - 60, v.x + v.vx * dt)
         );
         const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
         const opp = v.ownerSlot === 1 ? this.p2 : this.p1;
@@ -3147,8 +3384,8 @@ export class OfficeFighterEngine {
           if (Math.abs(dx) < 350 && v.age < v.duration - 0.2) {
             const pullStrength = Math.abs(dx) < 145 ? 11 : 4.8;
             opp.x = Math.max(
-              STAGE_LEFT,
-              Math.min(STAGE_RIGHT, opp.x + dx * Math.min(1, dt * pullStrength))
+              leftBound,
+              Math.min(rightBound, opp.x + dx * Math.min(1, dt * pullStrength))
             );
             if (Math.abs(dx) < 150 && v.hitsLanded > 0) {
               // Lift into the air and spin inside the soap tornado!
@@ -3182,13 +3419,13 @@ export class OfficeFighterEngine {
               isSpecial: true,
               hitType: 'whirlpool',
             });
-            if (hit) {
+            if (hit !== 'none') {
               v.hitsLanded += 1;
               v.hitTimer = 0.2;
               this.triggerShake(isFinal ? 0.28 : 0.1, isFinal ? 12 : 5);
               if (isFinal) {
                 v.finishedThrow = true;
-                if (opp) {
+                if (opp && opp.action !== 'KO') {
                   opp.spinAngle = 0;
                   opp.vx = v.facing * 620;
                   opp.vy = -440;
@@ -3305,14 +3542,14 @@ export class OfficeFighterEngine {
             isSpecial: true,
             hitType: 'laser',
           });
-          if (hit) {
+          if (hit !== 'none') {
             v.hitDone = true;
           }
         }
 
         const offScreen =
           v.x < -140 ||
-          v.x > CANVAS_WIDTH + 140 ||
+          v.x > this.stageWorldWidth + 140 ||
           v.y < -140 ||
           v.y > CANVAS_HEIGHT + 140;
         if (!v.hitDone && !offScreen && v.life > 0) {
@@ -3391,7 +3628,7 @@ export class OfficeFighterEngine {
             isSpecial: true,
             hitType: 'caramelo',
           });
-          if (hit) {
+          if (hit !== 'none') {
             v.hitsRemaining -= 1;
             v.hitCooldown = 0.085;
             this.triggerShake(0.3, 13);
@@ -3399,7 +3636,7 @@ export class OfficeFighterEngine {
         }
 
         const offScreen =
-          (v.facing === 1 && v.x > CANVAS_WIDTH + 240) ||
+          (v.facing === 1 && v.x > this.stageWorldWidth + 240) ||
           (v.facing === -1 && v.x < -240);
         if (!offScreen && v.age < v.maxLife) {
           next.push(v);
@@ -3445,14 +3682,14 @@ export class OfficeFighterEngine {
             isSpecial: true,
             hitType: 'toFraco',
           });
-          if (hit) {
+          if (hit !== 'none') {
             v.hitDone = true;
             this.triggerShake(0.2, 8);
           }
         }
 
         const offScreen =
-          (v.facing === 1 && v.x > CANVAS_WIDTH + 180) ||
+          (v.facing === 1 && v.x > this.stageWorldWidth + 180) ||
           (v.facing === -1 && v.x < -180);
         if (!v.hitDone && !offScreen && v.life > 0) {
           next.push(v);
@@ -3555,6 +3792,18 @@ export class OfficeFighterEngine {
 
     if (!p1Dead && !p2Dead && !timeUp) return;
 
+    // Guarantee KO pose invariant on round end
+    if (p1Dead && this.p1.action !== 'KO') {
+      this.p1.action = 'KO';
+      this.p1.spinAngle = 0;
+      this.p1.canCancelWindow = 0;
+    }
+    if (p2Dead && this.p2.action !== 'KO') {
+      this.p2.action = 'KO';
+      this.p2.spinAngle = 0;
+      this.p2.canCancelWindow = 0;
+    }
+
     this.roundPhase = 'ROUND_END';
     this.phaseTimer = 2.4;
     this.perfectFlag = false;
@@ -3653,6 +3902,24 @@ export class OfficeFighterEngine {
     const winner =
       winnerSlot === 1 ? this.p1 : winnerSlot === 2 ? this.p2 : null;
 
+    const gy = this.getGroundY();
+    const p1Pose: 'VICTORY' | 'KO' =
+      winnerSlot === 1
+        ? 'VICTORY'
+        : winnerSlot === 2
+          ? 'KO'
+          : this.p1.hp > 0
+            ? 'VICTORY'
+            : 'KO';
+    const p2Pose: 'VICTORY' | 'KO' =
+      winnerSlot === 2
+        ? 'VICTORY'
+        : winnerSlot === 1
+          ? 'KO'
+          : (this.p2?.hp ?? 0) > 0
+            ? 'VICTORY'
+            : 'KO';
+
     this.playSfx('victory');
 
     emitResult({
@@ -3673,6 +3940,29 @@ export class OfficeFighterEngine {
       p1FighterId: this.p1.config.id,
       p2FighterId: this.p2?.config.id ?? null,
       grade: 'S',
+      finalScene: {
+        stageId: this.stageId,
+        cameraX: Math.round(this.cameraX),
+        groundY: gy,
+        p1: {
+          fighterId: this.p1.config.id,
+          x: Math.round(this.p1.x),
+          y: gy,
+          facing: this.p1.facing,
+          isAltPalette: this.p1.isAltPalette,
+          pose: p1Pose,
+        },
+        p2: this.p2
+          ? {
+              fighterId: this.p2.config.id,
+              x: Math.round(this.p2.x),
+              y: gy,
+              facing: this.p2.facing,
+              isAltPalette: this.p2.isAltPalette,
+              pose: p2Pose,
+            }
+          : null,
+      },
     });
   }
 
@@ -3834,17 +4124,15 @@ export class OfficeFighterEngine {
 
   private render(): void {
     const ctx = this.ctx;
-    const offW = this.offscreenCanvas.width;
-    const offH = this.offscreenCanvas.height;
 
-    ctx.clearRect(0, 0, offW, offH);
+    ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     ctx.imageSmoothingEnabled = false;
 
-    ctx.save();
-    // Scale logical 1280x720 world coordinates cleanly into the low-res pixel grid
-    ctx.scale(offW / CANVAS_WIDTH, offH / CANVAS_HEIGHT);
+    const camX = Math.round(this.cameraX);
 
-    // Camera Shake offset
+    ctx.save();
+
+    // Camera Shake offset (snapped to integer pixels to avoid sub-pixel jitter)
     if (this.shakeTimer > 0) {
       const mag = this.shakeIntensity * Math.min(1, this.shakeTimer * 4);
       const ox = Math.round((Math.random() - 0.5) * 2 * mag);
@@ -3852,11 +4140,16 @@ export class OfficeFighterEngine {
       ctx.translate(ox, oy);
     }
 
+    // Horizontal camera pan for wide stages (0 for standard 16:9 stages)
+    if (camX !== 0) {
+      ctx.translate(-camX, 0);
+    }
+
     // 1. Arena Background
     const bg = this.kwid.active
       ? this.assets.arenas.kwid
       : this.assets.arenas[this.stageId] ?? this.assets.arenas.escritorio;
-    ctx.drawImage(bg, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    ctx.drawImage(bg, 0, 0, this.stageWorldWidth, CANVAS_HEIGHT);
 
     // Subtle stage-specific pixel-art atmospheric particles
     if (!this.kwid.active) {
@@ -3902,10 +4195,10 @@ export class OfficeFighterEngine {
       }
     }
 
-    // Super Freeze dark dramatic backdrop
+    // Super Freeze dark dramatic backdrop (covers visible viewport at camX)
     if (this.superFreezeTimer > 0) {
       ctx.fillStyle = 'rgba(4, 8, 22, 0.72)';
-      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      ctx.fillRect(camX, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
       const caster =
         this.superCasterSlot === 1
@@ -3963,50 +4256,35 @@ export class OfficeFighterEngine {
     if (this.screenFlashAlpha > 0) {
       ctx.fillStyle = this.screenFlashColor;
       ctx.globalAlpha = this.screenFlashAlpha * 0.55;
-      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      ctx.fillRect(camX, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
       ctx.globalAlpha = 1;
     }
 
     ctx.restore();
 
-    // 8. Transfer 32-BIT pixel-grid world to main 1280x720 canvas with sharp nearest-neighbor pixels
-    const main = this.mainCtx;
-    main.imageSmoothingEnabled = false;
-    main.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-    main.drawImage(
-      this.offscreenCanvas,
-      0,
-      0,
-      offW,
-      offH,
-      0,
-      0,
-      CANVAS_WIDTH,
-      CANVAS_HEIGHT
-    );
-
-    // 10. Crisp readable UI labels on main canvas (Bonus 2P player badges stay razor sharp!)
+    // 8. Crisp readable UI labels on main canvas (Bonus 2P player badges)
     if (this.mode === 'BONUS_2P') {
-      this.renderSharpPlayerBadge(this.p1);
-      if (this.p2) this.renderSharpPlayerBadge(this.p2);
+      this.renderSharpPlayerBadge(this.p1, camX);
+      if (this.p2) this.renderSharpPlayerBadge(this.p2, camX);
     }
   }
 
-  private renderSharpPlayerBadge(f: RuntimeFighter): void {
-    const main = this.mainCtx;
+  private renderSharpPlayerBadge(f: RuntimeFighter, camX = 0): void {
+    const main = this.ctx;
     const sprites = this.assets.fighters[f.config.id];
     const cell = sprites.cells[this.getSpriteCellIndex(f)] ?? sprites.cells[0];
     const drawH = cell ? Math.round(cell.height * sprites.scale * f.scaleY) : 220;
     const drawBaseY = Math.round(f.y + 4);
+    const screenX = Math.round(f.x - camX);
     const label = f.slot === 1 ? '1P' : '2P';
 
     main.save();
     main.font = 'bold 13px "Press Start 2P", monospace';
     main.textAlign = 'center';
     main.fillStyle = '#000000';
-    main.fillText(label, Math.round(f.x) + 2, Math.round(drawBaseY - drawH - 12));
+    main.fillText(label, screenX + 2, Math.round(drawBaseY - drawH - 12));
     main.fillStyle = f.slot === 1 ? '#38bdf8' : '#facc15';
-    main.fillText(label, Math.round(f.x), Math.round(drawBaseY - drawH - 14));
+    main.fillText(label, screenX, Math.round(drawBaseY - drawH - 14));
     main.restore();
   }
 
@@ -4087,12 +4365,13 @@ export class OfficeFighterEngine {
       cell.height * sprites.scale * f.scaleY * idleBreathScaleY
     );
 
-    // Anchor bottom edge at f.y + 4 so shoes overlap center of ground shadow with zero gap
+    // Anchor bottom edge at f.y + 4 snapped to integer pixels so shoes overlap center of shadow cleanly
+    const drawBaseX = Math.round(f.x);
     const drawBaseY = Math.round(f.y + 4);
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    ctx.translate(Math.round(f.x), drawBaseY);
+    ctx.translate(drawBaseX, drawBaseY);
     ctx.scale(f.facing, 1);
 
     // Hit white flash feedback

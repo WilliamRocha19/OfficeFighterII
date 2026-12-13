@@ -24,6 +24,8 @@
 
   canvas {
     touch-action: none;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
   }
 
   input,
@@ -160,26 +162,6 @@
 
 .animate-sfa3-flash {
   animation: sfa3ConfirmFlash 0.32s ease-out forwards;
-}
-
-.crt-scanlines-16bit {
-  background-image: repeating-linear-gradient(
-    0deg,
-    rgba(0, 0, 0, 0.14) 0px,
-    rgba(0, 0, 0, 0.14) 1px,
-    transparent 1px,
-    transparent 3px
-  );
-}
-
-.crt-scanlines-32bit {
-  background-image: repeating-linear-gradient(
-    0deg,
-    rgba(0, 0, 0, 0.06) 0px,
-    rgba(0, 0, 0, 0.06) 1px,
-    transparent 1px,
-    transparent 3px
-  );
 }
 
 /* 32-BIT Stepped Pixel Color Bands (Zero Smooth CSS Gradients) */

@@ -83,9 +83,9 @@ const MiniFighterStage: React.FC<{
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Unified 32-BIT mini sprite pixel grid
-    const resW = 112;
-    const resH = 120;
+    // Render directly at native display dimensions with crisp Nearest Neighbor
+    const resW = 168;
+    const resH = 180;
     if (canvas.width !== resW || canvas.height !== resH) {
       canvas.width = resW;
       canvas.height = resH;
@@ -109,14 +109,14 @@ const MiniFighterStage: React.FC<{
         ctx.save();
         ctx.imageSmoothingEnabled = false;
 
-        const groundY = canvas.height - 9;
-        // Preserve individual proportional height (1.0 vs 1.13) derived from sprites.scale
-        const miniFactor = 90 / TARGET_IDLE_HEIGHT;
+        const groundY = canvas.height - 14;
+        // Preserve individual proportional height (0.82 vs 1.0 vs 1.25) derived from sprites.scale
+        const miniFactor = 124 / TARGET_IDLE_HEIGHT;
         const rawScale = sprites.scale * miniFactor;
         const scale = Math.min(
           rawScale,
-          (canvas.width - 6) / cell.width,
-          (groundY - 2) / cell.height
+          (canvas.width - 8) / cell.width,
+          (groundY - 4) / cell.height
         );
         // Strictly grounded micro-breathing via bottom-anchored scaleY only (zero vertical bob)
         const breathY = confirmed
@@ -132,7 +132,7 @@ const MiniFighterStage: React.FC<{
           Math.round(canvas.width / 2),
           groundY,
           Math.round(canvas.width * 0.24 * stanceScale),
-          5,
+          7,
           0,
           0,
           Math.PI * 2
@@ -140,7 +140,7 @@ const MiniFighterStage: React.FC<{
         ctx.fill();
 
         // Feet firmly anchored overlapping shadow center
-        ctx.translate(Math.round(canvas.width / 2), groundY + 2);
+        ctx.translate(Math.round(canvas.width / 2), groundY + 3);
         ctx.scale(facing, 1);
         ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
         ctx.restore();
@@ -156,8 +156,8 @@ const MiniFighterStage: React.FC<{
   return (
     <canvas
       ref={canvasRef}
-      width={112}
-      height={120}
+      width={168}
+      height={180}
       className="w-[168px] h-[180px] pixelated pointer-events-none select-none"
     />
   );
@@ -991,9 +991,6 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
   return (
     <div className="relative w-[1280px] h-[720px] overflow-hidden flex flex-col bg-[#04060d] select-none">
-      {/* Subtle 32-BIT CRT Scanline Layer */}
-      <div className="pointer-events-none absolute inset-0 z-30 crt-scanlines-32bit" />
-
       {/* DEDICATED TOP UTILITY BAR (52px) — Large touch-friendly 32-bit arcade buttons, ZERO overlap with marquee */}
       <div className="relative z-40 h-[52px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">
         <button

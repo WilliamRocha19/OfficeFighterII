@@ -188,6 +188,7 @@ export interface NetGameStatePacket {
   screenFlashColor: string;
   winner: 1 | 2 | 'DRAW' | null;
   sfxQueue: SfxEventName[];
+  cameraX?: number;
 }
 
 export type NetPacket =
@@ -337,6 +338,7 @@ export interface FighterConfig {
   scale: number; // Proportional visual height/width multiplier anchored at feet (1.0 standard, 1.13 taller)
   sheetUrl: string;
   bigPortraitUrl?: string;
+  altPaletteMap?: Record<string, string>;
   special1: SpecialMoveMeta;
   special2: SpecialMoveMeta;
   moves: {
@@ -384,6 +386,23 @@ export interface MatchHudState {
   showCommandList: boolean;
 }
 
+export interface VictoryFighterSnapshot {
+  fighterId: FighterId;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  isAltPalette: boolean;
+  pose: 'VICTORY' | 'KO';
+}
+
+export interface VictorySceneSnapshot {
+  stageId: StageId;
+  cameraX: number;
+  groundY: number;
+  p1: VictoryFighterSnapshot;
+  p2: VictoryFighterSnapshot | null;
+}
+
 export interface MatchResult {
   mode: GameMode;
   stageId?: StageId;
@@ -403,4 +422,5 @@ export interface MatchResult {
   p1FighterId: FighterId;
   p2FighterId: FighterId | null;
   grade: 'S' | 'A' | 'B' | 'C';
+  finalScene?: VictorySceneSnapshot;
 }

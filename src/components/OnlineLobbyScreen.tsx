@@ -312,8 +312,6 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
             'linear-gradient(180deg, rgba(3,6,16,0.82) 0%, rgba(4,8,20,0.78) 50%, rgba(2,4,12,0.92) 100%)',
         }}
       />
-      {/* Subtle 32-BIT CRT Scanlines */}
-      <div className="pointer-events-none absolute inset-0 z-20 crt-scanlines-32bit" />
 
       {/* TOP UTILITY BAR (52px) — Large touch-friendly 32-bit arcade buttons */}
       <div className="relative z-40 h-[52px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">

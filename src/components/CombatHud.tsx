@@ -150,8 +150,6 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between px-5 pt-3 pb-1.5 select-none">
-      {/* Subtle 32-BIT CRT Scanline Overlay */}
-      <div className="pointer-events-none absolute inset-0 z-0 crt-scanlines-32bit" />
 
       {/* TOP HUD CLUSTER */}
       <div className="relative z-10 w-full">

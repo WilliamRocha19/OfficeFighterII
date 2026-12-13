@@ -379,9 +379,6 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
       />
       <div className="pointer-events-none absolute inset-0 bg-[#050814]/82" />
 
-      {/* Subtle 32-BIT CRT Scanline Layer */}
-      <div className="pointer-events-none absolute inset-0 z-30 crt-scanlines-32bit" />
-
       {/* TOP UTILITY BAR (52px) */}
       <div className="relative z-40 h-[52px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">
         <button

@@ -1,4 +1,4 @@
-import { ASSET_URLS, FIGHTERS_ROSTER } from './roster';
+import { ASSET_URLS, FIGHTERS_ROSTER, getFighterConfig } from './roster';
 import {
   FighterId,
   FighterSprites,
@@ -6,6 +6,12 @@ import {
   SpriteCell,
   TARGET_IDLE_HEIGHT,
 } from './types';
+
+function yieldFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+}
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -17,27 +23,74 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   });
 }
 
+async function tryLoadImage(url?: string): Promise<HTMLImageElement | null> {
+  if (!url) return null;
+  try {
+    return await loadImage(url);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Smart Chroma Key + Green Spill Suppression on an offscreen canvas.
- * Removes neon green (#00FF00) and JPEG compression edge halos cleanly.
+ * Checks whether an already-drawn image natively has transparent corners (PNG alpha < 250).
+ * When true, chroma-keying and green-spill suppression MUST be skipped to preserve exact 32-color RGB values.
  */
-function chromaKeyImage(img: HTMLImageElement): HTMLCanvasElement {
+function detectNativeTransparency(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number
+): boolean {
+  if (w < 2 || h < 2) return false;
+  const corners: Array<[number, number]> = [
+    [0, 0],
+    [w - 1, 0],
+    [0, h - 1],
+    [w - 1, h - 1],
+  ];
+  let transparentCorners = 0;
+  for (const [cx, cy] of corners) {
+    const alpha = data[(cy * w + cx) * 4 + 3];
+    if (alpha < 250) {
+      transparentCorners += 1;
+    }
+  }
+  return transparentCorners >= 2;
+}
+
+interface PreparedCanvas {
+  canvas: HTMLCanvasElement;
+  isNativeTransparent: boolean;
+}
+
+/**
+ * Hybrid image preparation:
+ * - Native transparent PNG (corner alpha < 250): preserves 100% exact RGB & alpha values (zero chroma-key, zero green-spill).
+ * - Opaque JPG/image with #00FF00 background: applies smart chroma-key removal + green-spill suppression.
+ */
+function prepareSourceCanvas(img: HTMLImageElement): PreparedCanvas {
   const canvas = document.createElement('canvas');
   canvas.width = img.naturalWidth;
   canvas.height = img.naturalHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return canvas;
+  if (!ctx) {
+    return { canvas, isNativeTransparent: false };
+  }
 
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(img, 0, 0);
 
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const data = imageData.data;
   const w = canvas.width;
   const h = canvas.height;
-  const total = w * h;
+  const imageData = ctx.getImageData(0, 0, w, h);
+  const data = imageData.data;
 
-  // Track masked transparent pixels for 1-pass fringe cleanup
+  // Hybrid Detection: native transparent PNGs skip chroma-key & green spill completely!
+  if (detectNativeTransparency(data, w, h)) {
+    return { canvas, isNativeTransparent: true };
+  }
+
+  const total = w * h;
   const isBg = new Uint8Array(total);
 
   for (let i = 0; i < total; i++) {
@@ -46,8 +99,6 @@ function chromaKeyImage(img: HTMLImageElement): HTMLCanvasElement {
     const g = data[idx + 1];
     const b = data[idx + 2];
 
-    // Primary chroma key rule requested: g > 115 && g > r * 1.25 && g > b * 1.25
-    // Plus slightly wider tolerance for JPEG compressed neon green borders
     const maxRB = Math.max(r, b);
     const isNeonGreen =
       (g > 115 && g > r * 1.25 && g > b * 1.25) ||
@@ -60,7 +111,6 @@ function chromaKeyImage(img: HTMLImageElement): HTMLCanvasElement {
       // Green spill suppression: clamp green channel down to max(r, b)
       const spill = g - maxRB;
       data[idx + 1] = maxRB;
-      // If strong semi-green JPEG halo (e.g. bright green bleed), soften alpha slightly
       if (spill > 26 && g > 105) {
         const factor = Math.max(0, 1 - (spill - 26) / 38);
         data[idx + 3] = Math.round(data[idx + 3] * factor);
@@ -68,7 +118,7 @@ function chromaKeyImage(img: HTMLImageElement): HTMLCanvasElement {
     }
   }
 
-  // Soft edge pass: suppress any 1px residual dark/bright green fringe touching transparent background
+  // Soft edge pass: suppress any 1px residual green fringe touching transparent background
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
       const i = y * w + x;
@@ -81,7 +131,6 @@ function chromaKeyImage(img: HTMLImageElement): HTMLCanvasElement {
       const r = data[idx];
       const g = data[idx + 1];
       const b = data[idx + 2];
-      // If a border pixel was originally green-tinted and desaturated to gray-green, tone down very bright edge bleed
       if (data[idx + 3] < 200 && g >= r && g >= b) {
         data[idx + 3] = Math.round(data[idx + 3] * 0.6);
       }
@@ -89,22 +138,24 @@ function chromaKeyImage(img: HTMLImageElement): HTMLCanvasElement {
   }
 
   ctx.putImageData(imageData, 0, 0);
-  return canvas;
+  return { canvas, isNativeTransparent: false };
 }
 
 /**
- * Slices a chroma-keyed canvas into exact grid cells (cols x rows) and crops
- * each cell tightly to its non-transparent pixel bounding box.
+ * Slices a prepared canvas into exact grid cells (cols x rows) and trims each cell
+ * tightly to its non-transparent pixel bounding box (bottom anchored at feet/tires).
  */
 function sliceAndTrimGrid(
-  sourceCanvas: HTMLCanvasElement,
+  prepared: PreparedCanvas,
   cols: number,
   rows: number,
-  insetMarginPx = 2
+  opaqueInsetMarginPx = 2
 ): SpriteCell[] {
+  const { canvas: sourceCanvas, isNativeTransparent } = prepared;
   const srcCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
   if (!srcCtx) return [];
 
+  const insetMarginPx = isNativeTransparent ? 0 : opaqueInsetMarginPx;
   const cellW = sourceCanvas.width / cols;
   const cellH = sourceCanvas.height / rows;
   const cells: SpriteCell[] = [];
@@ -124,37 +175,50 @@ function sliceAndTrimGrid(
       let maxX = -1;
       let maxY = -1;
 
-      const alphaThreshold = 80;
-      const rowSolidCounts = new Int32Array(sh);
+      if (isNativeTransparent) {
+        // Native 1x pixel-art PNG: zero JPEG noise — preserve every crisp non-transparent pixel!
+        for (let y = 0; y < sh; y++) {
+          for (let x = 0; x < sw; x++) {
+            const a = d[(y * sw + x) * 4 + 3];
+            if (a <= 16) continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      } else {
+        const alphaThreshold = 80;
+        const rowSolidCounts = new Int32Array(sh);
 
-      // Require alpha > 80 and >= 2 opaque neighbors to eliminate stray JPEG chroma specks
-      for (let y = 0; y < sh; y++) {
-        for (let x = 0; x < sw; x++) {
-          const a = d[(y * sw + x) * 4 + 3];
-          if (a <= alphaThreshold) continue;
+        // Require alpha > 80 and >= 2 opaque neighbors to eliminate stray JPEG chroma specks
+        for (let y = 0; y < sh; y++) {
+          for (let x = 0; x < sw; x++) {
+            const a = d[(y * sw + x) * 4 + 3];
+            if (a <= alphaThreshold) continue;
 
-          let neighbors = 0;
-          if (x > 0 && d[(y * sw + (x - 1)) * 4 + 3] > alphaThreshold) neighbors++;
-          if (x < sw - 1 && d[(y * sw + (x + 1)) * 4 + 3] > alphaThreshold) neighbors++;
-          if (y > 0 && d[((y - 1) * sw + x) * 4 + 3] > alphaThreshold) neighbors++;
-          if (y < sh - 1 && d[((y + 1) * sw + x) * 4 + 3] > alphaThreshold) neighbors++;
-          if (neighbors < 2) continue;
+            let neighbors = 0;
+            if (x > 0 && d[(y * sw + (x - 1)) * 4 + 3] > alphaThreshold) neighbors++;
+            if (x < sw - 1 && d[(y * sw + (x + 1)) * 4 + 3] > alphaThreshold) neighbors++;
+            if (y > 0 && d[((y - 1) * sw + x) * 4 + 3] > alphaThreshold) neighbors++;
+            if (y < sh - 1 && d[((y + 1) * sw + x) * 4 + 3] > alphaThreshold) neighbors++;
+            if (neighbors < 2) continue;
 
-          rowSolidCounts[y]++;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
+            rowSolidCounts[y]++;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+
+        // Trim any wispy 1-2px residue rows at the bottom so maxY sits strictly on shoe soles / Kwid tires
+        while (maxY > minY && rowSolidCounts[maxY] < 3) {
+          maxY--;
         }
       }
 
-      // Trim any wispy 1-2px residue rows at the very bottom so maxY sits strictly on shoe soles / Kwid tires
-      while (maxY > minY && rowSolidCounts[maxY] < 3) {
-        maxY--;
-      }
-
       if (maxX < minX || maxY < minY) {
-        // Fallback empty 1x1 canvas
         const empty = document.createElement('canvas');
         empty.width = 1;
         empty.height = 1;
@@ -191,207 +255,420 @@ function sliceAndTrimGrid(
 }
 
 /**
- * Processes a standalone Big Portrait (no grid slicing): applies smart Chroma Key,
- * green spill suppression, and trims tightly to the character bounding box.
+ * Processes a standalone Big Portrait (no grid slicing): uses hybrid transparency/chroma-key
+ * detection and trims tightly to the character bounding box.
  */
 function processStandalonePortrait(img: HTMLImageElement): SpriteCell {
-  const keyed = chromaKeyImage(img);
-  const trimmed = sliceAndTrimGrid(keyed, 1, 1, 0);
-  return trimmed[0] ?? { canvas: keyed, width: keyed.width, height: keyed.height };
+  const prepared = prepareSourceCanvas(img);
+  const trimmed = sliceAndTrimGrid(prepared, 1, 1, 0);
+  return (
+    trimmed[0] ?? {
+      canvas: prepared.canvas,
+      width: prepared.canvas.width,
+      height: prepared.canvas.height,
+    }
+  );
+}
+
+// =========================================================================
+// MIRROR MATCH PALETTE SWAP (OPTION C: EXACT CPS-2 MAP + SKIN-SAFE FALLBACK)
+// =========================================================================
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const clean = hex.trim().replace(/^#/, '');
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+    return [r, g, b];
+  }
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+    return [r, g, b];
+  }
+  return null;
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) * 0.5;
+  const d = max - min;
+
+  if (d === 0) return [0, 0, l];
+
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === rn) {
+    h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+  } else if (max === gn) {
+    h = ((bn - rn) / d + 2) * 60;
+  } else {
+    h = ((rn - gn) / d + 4) * 60;
+  }
+  return [h, s, l];
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const hn = ((h % 360) + 360) % 360;
+  if (s <= 0) {
+    const v = Math.round(l * 255);
+    return [v, v, v];
+  }
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+  const m = l - c * 0.5;
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (hn < 60) {
+    r1 = c;
+    g1 = x;
+  } else if (hn < 120) {
+    r1 = x;
+    g1 = c;
+  } else if (hn < 180) {
+    g1 = c;
+    b1 = x;
+  } else if (hn < 240) {
+    g1 = x;
+    b1 = c;
+  } else if (hn < 300) {
+    r1 = x;
+    b1 = c;
+  } else {
+    r1 = c;
+    b1 = x;
+  }
+  return [
+    Math.max(0, Math.min(255, Math.round((r1 + m) * 255))),
+    Math.max(0, Math.min(255, Math.round((g1 + m) * 255))),
+    Math.max(0, Math.min(255, Math.round((b1 + m) * 255))),
+  ];
 }
 
 /**
- * Generates an alternate-palette variant for mirror matches (P1 vs P2 same fighter)
- * by applying a crisp hue/brightness shift to an offscreen copy of each sprite cell.
+ * Lock 1 — Total Skin & Warm Organic Tone Protection (including bright highlights & dark shadows):
+ * Protects ANY pixel where r >= g && g >= b && (r - b) > 12 with hue in [0°, 55°],
+ * regardless of lightness or saturation (bright cream/peach highlights on forehead,
+ * cheeks, hands, AND dark skin shadows, beard, brown hair, leather, wood).
  */
-function createAltPaletteCells(cells: SpriteCell[]): SpriteCell[] {
+function isSkinTonePixel(
+  r: number,
+  g: number,
+  b: number,
+  h: number
+): boolean {
+  return r >= g && g >= b && r - b > 12 && h >= 0 && h <= 55;
+}
+
+/**
+ * Generates clean P2 mirror-match alternate palette sprites:
+ * 1) Layer 1 (Option C — Exact CPS-2 Palette Swap): when fighter's altPaletteMap has entries,
+ *    replaces mapped hex colors (tolerance <= 6) while keeping skin & outlines 100% untouched.
+ * 2) Layer 2 (Smart Fallback with 3 strict locks):
+ *    - Lock 1: Protects dark outlines (l < 0.16) and ALL skin/warm organic tones (r >= g >= b, r - b > 12, hue 0°..55°).
+ *    - Lock 2: Tints strictly achromatic/neutral white & gray clothes (|r-g|<=12, |r-b|<=12, |g-b|<=12)
+ *              to a sober, balanced dark wine/burgundy-charcoal (monotonic shading, NEVER neon cyan).
+ *    - Lock 3: Shifts saturated colored clothes outside the skin band (58° < hue < 345°, s > 0.18)
+ *              to an elegant contrasting tone (e.g. blue -> deep burgundy/wine) preserving original lightness.
+ */
+function createAltPaletteCells(
+  cells: SpriteCell[],
+  altPaletteMap?: Record<string, string>
+): SpriteCell[] {
+  const exactPairs: Array<
+    [number, number, number, number, number, number]
+  > = [];
+
+  if (altPaletteMap) {
+    for (const [srcHex, dstHex] of Object.entries(altPaletteMap)) {
+      const src = parseHexRgb(srcHex);
+      const dst = parseHexRgb(dstHex);
+      if (src && dst) {
+        exactPairs.push([src[0], src[1], src[2], dst[0], dst[1], dst[2]]);
+      }
+    }
+  }
+
+  const useExactMap = exactPairs.length > 0;
+
   return cells.map((cell) => {
     const out = document.createElement('canvas');
     out.width = cell.width;
     out.height = cell.height;
-    const ctx = out.getContext('2d');
-    if (ctx) {
-      ctx.imageSmoothingEnabled = false;
-      ctx.filter = 'hue-rotate(155deg) saturate(1.18) brightness(1.06)';
-      ctx.drawImage(cell.canvas, 0, 0);
-      ctx.filter = 'none';
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return { canvas: out, width: cell.width, height: cell.height };
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(cell.canvas, 0, 0);
+
+    const imgData = ctx.getImageData(0, 0, out.width, out.height);
+    const d = imgData.data;
+
+    if (useExactMap) {
+      // Layer 1: Exact CPS-2 hex swap with tolerance <= 6
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] === 0) continue;
+        const r = d[i];
+        const g = d[i + 1];
+        const b = d[i + 2];
+
+        for (let p = 0; p < exactPairs.length; p++) {
+          const pair = exactPairs[p];
+          if (
+            Math.abs(r - pair[0]) <= 6 &&
+            Math.abs(g - pair[1]) <= 6 &&
+            Math.abs(b - pair[2]) <= 6
+          ) {
+            d[i] = pair[3];
+            d[i + 1] = pair[4];
+            d[i + 2] = pair[5];
+            break;
+          }
+        }
+      }
+    } else {
+      // Layer 2: 3-Lock Skin-Safe & Outline-Safe Smart Recolor
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] === 0) continue;
+        const r = d[i];
+        const g = d[i + 1];
+        const b = d[i + 2];
+
+        const [h, s, l] = rgbToHsl(r, g, b);
+
+        // Lock 1A: Protect dark outlines and deep blacks (luminance < 0.16)
+        if (l < 0.16 || (r <= 42 && g <= 42 && b <= 42)) continue;
+
+        // Lock 1B: Protect ALL warm skin tones, highlights, shadows, beard & brown hair
+        if (isSkinTonePixel(r, g, b, h)) continue;
+
+        // Lock 2: Strictly achromatic/neutral clothing (white/gray shirts like Caio & Paulo)
+        if (
+          Math.abs(r - g) <= 12 &&
+          Math.abs(r - b) <= 12 &&
+          Math.abs(g - b) <= 12
+        ) {
+          // Smooth monotonic lightness mapping [0.16..1.0] -> [0.16..0.52] in sober dark wine-charcoal
+          const t = Math.max(0, Math.min(1, (l - 0.16) / 0.84));
+          const newL = 0.16 + Math.pow(t, 0.85) * 0.36;
+          const newS = 0.2 + t * 0.08;
+          const [nr, ng, nb] = hslToRgb(346, newS, newL);
+          d[i] = nr;
+          d[i + 1] = ng;
+          d[i + 2] = nb;
+          continue;
+        }
+
+        // Lock 3: Saturated colored clothing strictly outside the warm skin band (58° < hue < 345°, s > 0.18)
+        if (h > 58 && h < 345 && s > 0.18) {
+          // +135° rotates blue (~215°) cleanly into deep burgundy/wine (~350°) and green (~120°) into royal indigo (~255°)
+          let shiftedHue = (h + 135) % 360;
+          if (shiftedHue >= 0 && shiftedHue <= 58) {
+            shiftedHue = (h + 195) % 360;
+          }
+          const balancedSat = Math.min(0.84, s * 0.98);
+          const [nr, ng, nb] = hslToRgb(shiftedHue, balancedSat, l);
+          d[i] = nr;
+          d[i + 1] = ng;
+          d[i + 2] = nb;
+        }
+      }
     }
+
+    ctx.putImageData(imgData, 0, 0);
     return { canvas: out, width: cell.width, height: cell.height };
   });
-}
-
-async function tryLoadImage(url?: string): Promise<HTMLImageElement | null> {
-  if (!url) return null;
-  try {
-    return await loadImage(url);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Downsamples a sprite/image onto a crisp target pixel width using nearest-neighbor
- * resampling and optional 16-bit SNES color palette quantization (5-bit/channel steps).
- */
-function pixelateCanvas(
-  source: HTMLCanvasElement | HTMLImageElement,
-  targetWidth: number,
-  quantize16Bit: boolean,
-  hardAlphaThreshold = true
-): string {
-  const srcW =
-    source instanceof HTMLImageElement ? source.naturalWidth : source.width;
-  const srcH =
-    source instanceof HTMLImageElement ? source.naturalHeight : source.height;
-  if (srcW <= 0 || srcH <= 0) return '';
-
-  const outW = Math.max(1, Math.min(srcW, Math.round(targetWidth)));
-  const outH = Math.max(1, Math.round((srcH / srcW) * outW));
-
-  const out = document.createElement('canvas');
-  out.width = outW;
-  out.height = outH;
-  const ctx = out.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return '';
-
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(source, 0, 0, outW, outH);
-
-  if (quantize16Bit) {
-    const imgData = ctx.getImageData(0, 0, outW, outH);
-    const d = imgData.data;
-    // Authentic 16-bit SNES RGB555-style quantization (~24 steps per channel)
-    const step = 12;
-    for (let i = 0; i < d.length; i += 4) {
-      const a = d[i + 3];
-      if (hardAlphaThreshold && a < 110) {
-        d[i + 3] = 0;
-        continue;
-      }
-      if (hardAlphaThreshold) {
-        d[i + 3] = 255;
-      }
-      d[i] = Math.min(255, Math.round(d[i] / step) * step);
-      d[i + 1] = Math.min(255, Math.round(d[i + 1] / step) * step);
-      d[i + 2] = Math.min(255, Math.round(d[i + 2] / step) * step);
-    }
-    ctx.putImageData(imgData, 0, 0);
-  }
-
-  return out.toDataURL('image/png');
 }
 
 export async function loadAndProcessAssets(
   onProgress?: (pct: number, label: string) => void
 ): Promise<GameAssets> {
-  onProgress?.(5, 'Carregando cenários, sprites e retratos...');
+  // 22 total image assets processed strictly 1 image per frame (non-blocking main thread)
+  const totalSteps = 23;
+  let completedSteps = 0;
 
-  const [
-    willImg,
-    gabrielImg,
-    caioImg,
-    pauloImg,
-    edgarImg,
-    angolekImg,
-    willPortraitImg,
-    gabrielPortraitImg,
-    caioPortraitImg,
-    pauloPortraitImg,
-    edgarPortraitImg,
-    angolekPortraitImg,
-    vfxImg,
-    gabrielVfxImg,
-    caioVfxImg,
-    edgarVfxImg,
-    angolekVfxImg,
-    kwidImg,
-    arenaEscritorio,
-    arenaToriiDia,
-    arenaToriiNoite,
-    arenaKwid,
-  ] = await Promise.all([
-    loadImage(ASSET_URLS.willSheet),
-    loadImage(ASSET_URLS.gabrielSheet),
-    loadImage(ASSET_URLS.caioSheet),
-    loadImage(ASSET_URLS.pauloSheet),
-    loadImage(ASSET_URLS.edgarSheet),
-    loadImage(ASSET_URLS.angolekSheet),
-    tryLoadImage(ASSET_URLS.willPortrait),
-    tryLoadImage(ASSET_URLS.gabrielPortrait),
-    tryLoadImage(ASSET_URLS.caioPortrait),
-    tryLoadImage(ASSET_URLS.pauloPortrait),
-    tryLoadImage(ASSET_URLS.edgarPortrait),
-    tryLoadImage(ASSET_URLS.angolekPortrait),
-    loadImage(ASSET_URLS.vfxSheet),
-    loadImage(ASSET_URLS.gabrielVfxSheet),
-    loadImage(ASSET_URLS.caioVfxSheet),
-    loadImage(ASSET_URLS.edgarVfxSheet),
-    loadImage(ASSET_URLS.angolekVfxSheet),
-    loadImage(ASSET_URLS.kwidSheet),
-    loadImage(ASSET_URLS.arenaEscritorio),
-    loadImage(ASSET_URLS.arenaToriiDia),
-    loadImage(ASSET_URLS.arenaToriiNoite),
-    loadImage(ASSET_URLS.arenaKwid),
-  ]);
-
-  onProgress?.(22, 'Aplicando Chroma Key em Will Rocha...');
-  const willCells = sliceAndTrimGrid(chromaKeyImage(willImg), 5, 3, 2);
-  const willAlt = createAltPaletteCells(willCells);
-
-  onProgress?.(34, 'Aplicando Chroma Key em Gabriel...');
-  const gabrielCells = sliceAndTrimGrid(chromaKeyImage(gabrielImg), 5, 3, 2);
-  const gabrielAlt = createAltPaletteCells(gabrielCells);
-
-  onProgress?.(46, 'Aplicando Chroma Key em Caio...');
-  const caioCells = sliceAndTrimGrid(chromaKeyImage(caioImg), 5, 3, 2);
-  const caioAlt = createAltPaletteCells(caioCells);
-
-  onProgress?.(58, 'Aplicando Chroma Key em Paulo...');
-  const pauloCells = sliceAndTrimGrid(chromaKeyImage(pauloImg), 5, 3, 2);
-  const pauloAlt = createAltPaletteCells(pauloCells);
-
-  onProgress?.(68, 'Aplicando Chroma Key em Edgar...');
-  const edgarCells = sliceAndTrimGrid(chromaKeyImage(edgarImg), 5, 3, 2);
-  const edgarAlt = createAltPaletteCells(edgarCells);
-
-  onProgress?.(74, 'Aplicando Chroma Key em Angolek...');
-  const angolekCells = sliceAndTrimGrid(chromaKeyImage(angolekImg), 5, 3, 2);
-  const angolekAlt = createAltPaletteCells(angolekCells);
-
-  onProgress?.(80, 'Processando Big Portraits 32-BIT...');
-  const processPortraitPair = (img: HTMLImageElement | null) => {
-    const big = img ? processStandalonePortrait(img) : null;
-    const alt = big ? createAltPaletteCells([big])[0] : null;
-    return { big, alt };
+  const reportStep = async (label: string) => {
+    const pct = Math.min(99, Math.round((completedSteps / totalSteps) * 100));
+    onProgress?.(pct, label);
+    await yieldFrame();
   };
-  const willBig = processPortraitPair(willPortraitImg);
-  const gabrielBig = processPortraitPair(gabrielPortraitImg);
-  const caioBig = processPortraitPair(caioPortraitImg);
-  const pauloBig = processPortraitPair(pauloPortraitImg);
-  const edgarBig = processPortraitPair(edgarPortraitImg);
-  const angolekBig = processPortraitPair(angolekPortraitImg);
 
-  onProgress?.(88, 'Recortando VFX dos Lutadores e Kwid...');
-  const vfxCells = sliceAndTrimGrid(chromaKeyImage(vfxImg), 5, 1, 2);
-  const gabrielVfxCells = sliceAndTrimGrid(chromaKeyImage(gabrielVfxImg), 3, 1, 2);
-  const caioVfxCells = sliceAndTrimGrid(chromaKeyImage(caioVfxImg), 3, 1, 2);
-  const edgarVfxCells = sliceAndTrimGrid(chromaKeyImage(edgarVfxImg), 4, 1, 2);
-  const angolekVfxCells = sliceAndTrimGrid(chromaKeyImage(angolekVfxImg), 3, 1, 2);
+  const finishStep = async (label: string) => {
+    completedSteps += 1;
+    const pct = Math.min(99, Math.round((completedSteps / totalSteps) * 100));
+    onProgress?.(pct, label);
+    await yieldFrame();
+  };
 
-  const kwidKeyed = chromaKeyImage(kwidImg);
-  const kwidCells = sliceAndTrimGrid(kwidKeyed, 4, 1, 1);
+  // Start network downloads in background while processing strictly 1 image per animation frame
+  const sheetSpecs: Array<{
+    id: FighterId;
+    label: string;
+    sheetUrl: string;
+    portraitUrl?: string;
+  }> = [
+    {
+      id: 'will',
+      label: 'Will Rocha',
+      sheetUrl: ASSET_URLS.willSheet,
+      portraitUrl: ASSET_URLS.willPortrait,
+    },
+    {
+      id: 'gabriel',
+      label: 'Gabriel',
+      sheetUrl: ASSET_URLS.gabrielSheet,
+      portraitUrl: ASSET_URLS.gabrielPortrait,
+    },
+    {
+      id: 'caio',
+      label: 'Caio',
+      sheetUrl: ASSET_URLS.caioSheet,
+      portraitUrl: ASSET_URLS.caioPortrait,
+    },
+    {
+      id: 'paulo',
+      label: 'Paulo',
+      sheetUrl: ASSET_URLS.pauloSheet,
+      portraitUrl: ASSET_URLS.pauloPortrait,
+    },
+    {
+      id: 'edgar',
+      label: 'Edgar',
+      sheetUrl: ASSET_URLS.edgarSheet,
+      portraitUrl: ASSET_URLS.edgarPortrait,
+    },
+    {
+      id: 'angolek',
+      label: 'Angolek',
+      sheetUrl: ASSET_URLS.angolekSheet,
+      portraitUrl: ASSET_URLS.angolekPortrait,
+    },
+  ];
+
+  const fighterCellsMap = new Map<
+    FighterId,
+    { cells: SpriteCell[]; altCells: SpriteCell[] }
+  >();
+  const fighterBigMap = new Map<
+    FighterId,
+    { big: SpriteCell | null; alt: SpriteCell | null }
+  >();
+
+  await reportStep('Iniciando pipeline 32-BIT...');
+
+  // 1) Fighter sprite sheets (1 image per frame)
+  for (const spec of sheetSpecs) {
+    await reportStep(`Processando sprites: ${spec.label}...`);
+    const img = await loadImage(spec.sheetUrl);
+    const prepared = prepareSourceCanvas(img);
+    const cells = sliceAndTrimGrid(prepared, 5, 3, 2);
+    const altMap = getFighterConfig(spec.id).altPaletteMap;
+    const altCells = createAltPaletteCells(cells, altMap);
+    fighterCellsMap.set(spec.id, { cells, altCells });
+    await finishStep(`Sprites prontos: ${spec.label}`);
+  }
+
+  // 2) Fighter Big Portraits (1 image per frame)
+  for (const spec of sheetSpecs) {
+    await reportStep(`Processando retrato: ${spec.label}...`);
+    const portraitImg = await tryLoadImage(spec.portraitUrl);
+    const big = portraitImg ? processStandalonePortrait(portraitImg) : null;
+    const altMap = getFighterConfig(spec.id).altPaletteMap;
+    const alt = big ? createAltPaletteCells([big], altMap)[0] : null;
+    fighterBigMap.set(spec.id, { big, alt });
+    await finishStep(`Retrato pronto: ${spec.label}`);
+  }
+
+  // 3) VFX Sheets + Kwid Sheet (1 image per frame)
+  await reportStep('Processando VFX: Will & Paulo...');
+  const vfxImg = await loadImage(ASSET_URLS.vfxSheet);
+  const vfxCells = sliceAndTrimGrid(prepareSourceCanvas(vfxImg), 5, 1, 2);
+  await finishStep('VFX prontos: Will & Paulo');
+
+  await reportStep('Processando VFX: Gabriel...');
+  const gabrielVfxImg = await loadImage(ASSET_URLS.gabrielVfxSheet);
+  const gabrielVfxCells = sliceAndTrimGrid(
+    prepareSourceCanvas(gabrielVfxImg),
+    3,
+    1,
+    2
+  );
+  await finishStep('VFX prontos: Gabriel');
+
+  await reportStep('Processando VFX: Caio...');
+  const caioVfxImg = await loadImage(ASSET_URLS.caioVfxSheet);
+  const caioVfxCells = sliceAndTrimGrid(
+    prepareSourceCanvas(caioVfxImg),
+    3,
+    1,
+    2
+  );
+  await finishStep('VFX prontos: Caio');
+
+  await reportStep('Processando VFX: Edgar...');
+  const edgarVfxImg = await loadImage(ASSET_URLS.edgarVfxSheet);
+  const edgarVfxCells = sliceAndTrimGrid(
+    prepareSourceCanvas(edgarVfxImg),
+    4,
+    1,
+    2
+  );
+  await finishStep('VFX prontos: Edgar');
+
+  await reportStep('Processando VFX: Angolek...');
+  const angolekVfxImg = await loadImage(ASSET_URLS.angolekVfxSheet);
+  const angolekVfxCells = sliceAndTrimGrid(
+    prepareSourceCanvas(angolekVfxImg),
+    3,
+    1,
+    2
+  );
+  await finishStep('VFX prontos: Angolek');
+
+  await reportStep('Processando Kwid Branco...');
+  const kwidImg = await loadImage(ASSET_URLS.kwidSheet);
+  const kwidCells = sliceAndTrimGrid(prepareSourceCanvas(kwidImg), 4, 1, 1);
+  await finishStep('Kwid Branco pronto');
+
+  // 4) Arenas (1 image per frame — native pixel-art fidelity, zero artificial downsampling)
+  await reportStep('Carregando arena: Mesa Congelada...');
+  const arenaEscritorio = await loadImage(ASSET_URLS.arenaEscritorio);
+  await finishStep('Arena pronta: Mesa Congelada');
+
+  await reportStep('Carregando arena: Portal Japonês (Dia)...');
+  const arenaToriiDia = await loadImage(ASSET_URLS.arenaToriiDia);
+  await finishStep('Arena pronta: Portal Japonês (Dia)');
+
+  await reportStep('Carregando arena: Portal Japonês (Noite)...');
+  const arenaToriiNoite = await loadImage(ASSET_URLS.arenaToriiNoite);
+  await finishStep('Arena pronta: Portal Japonês (Noite)');
+
+  await reportStep('Carregando arena: Estacionamento Kwid...');
+  const arenaKwid = await loadImage(ASSET_URLS.arenaKwid);
+  await finishStep('Arena pronta: Estacionamento Kwid');
+
+  // 5) Finalize fighter data URLs & Kwid previews (native resolution & faithful palette)
+  await reportStep('Finalizando sprites...');
 
   const fighterScaleMap = new Map<FighterId, number>(
     FIGHTERS_ROSTER.map((f) => [f.id, f.scale])
   );
 
-  const buildFighterSprites = (
-    fighterId: FighterId,
-    cells: SpriteCell[],
-    altCells: SpriteCell[],
-    bigCell: SpriteCell | null,
-    bigAltCell: SpriteCell | null
-  ): FighterSprites => {
+  const buildFighterSprites = (fighterId: FighterId): FighterSprites => {
+    const cellPair = fighterCellsMap.get(fighterId)!;
+    const bigPair = fighterBigMap.get(fighterId)!;
+    const { cells, altCells } = cellPair;
+    const { big: bigCell, alt: bigAltCell } = bigPair;
+
     const idleH = Math.max(1, cells[0]?.height ?? TARGET_IDLE_HEIGHT);
     const heightMultiplier = fighterScaleMap.get(fighterId) ?? 1.0;
     const scale = (TARGET_IDLE_HEIGHT * heightMultiplier) / idleH;
@@ -400,22 +677,11 @@ export async function loadAndProcessAssets(
     const portraitUrl = portraitCell?.canvas.toDataURL('image/png') ?? '';
     const portraitAltUrl = portraitAltCell?.canvas.toDataURL('image/png') ?? '';
 
-    const bigSource = bigCell?.canvas ?? portraitCell?.canvas;
-    const bigAltSource = bigAltCell?.canvas ?? portraitAltCell?.canvas;
-
     const bigPortraitUrl = bigCell
       ? bigCell.canvas.toDataURL('image/png')
       : portraitUrl;
     const bigPortraitAltUrl = bigAltCell
       ? bigAltCell.canvas.toDataURL('image/png')
-      : portraitAltUrl;
-
-    // 32-BIT pixelated big portrait (~240px wide, Alpha 3 crisp linework)
-    const bigPortrait32Url = bigSource
-      ? pixelateCanvas(bigSource, 240, false, false)
-      : portraitUrl;
-    const bigPortraitAlt32Url = bigAltSource
-      ? pixelateCanvas(bigAltSource, 240, false, false)
       : portraitAltUrl;
 
     return {
@@ -426,70 +692,42 @@ export async function loadAndProcessAssets(
       portraitAltUrl,
       bigPortraitUrl,
       bigPortraitAltUrl,
-      bigPortrait16Url: bigPortrait32Url,
-      bigPortraitAlt16Url: bigPortraitAlt32Url,
-      bigPortrait32Url,
-      bigPortraitAlt32Url,
+      bigPortrait16Url: bigPortraitUrl,
+      bigPortraitAlt16Url: bigPortraitAltUrl,
+      bigPortrait32Url: bigPortraitUrl,
+      bigPortraitAlt32Url: bigPortraitAltUrl,
       victoryUrl: cells[13]?.canvas.toDataURL('image/png') ?? '',
       victoryAltUrl: altCells[13]?.canvas.toDataURL('image/png') ?? '',
     };
   };
 
   const fighters: Record<FighterId, FighterSprites> = {
-    will: buildFighterSprites('will', willCells, willAlt, willBig.big, willBig.alt),
-    gabriel: buildFighterSprites(
-      'gabriel',
-      gabrielCells,
-      gabrielAlt,
-      gabrielBig.big,
-      gabrielBig.alt
-    ),
-    caio: buildFighterSprites('caio', caioCells, caioAlt, caioBig.big, caioBig.alt),
-    paulo: buildFighterSprites(
-      'paulo',
-      pauloCells,
-      pauloAlt,
-      pauloBig.big,
-      pauloBig.alt
-    ),
-    edgar: buildFighterSprites(
-      'edgar',
-      edgarCells,
-      edgarAlt,
-      edgarBig.big,
-      edgarBig.alt
-    ),
-    angolek: buildFighterSprites(
-      'angolek',
-      angolekCells,
-      angolekAlt,
-      angolekBig.big,
-      angolekBig.alt
-    ),
+    will: buildFighterSprites('will'),
+    gabriel: buildFighterSprites('gabriel'),
+    caio: buildFighterSprites('caio'),
+    paulo: buildFighterSprites('paulo'),
+    edgar: buildFighterSprites('edgar'),
+    angolek: buildFighterSprites('angolek'),
   };
 
-  // Validate roster ids exist
   for (const f of FIGHTERS_ROSTER) {
     if (!fighters[f.id]) {
       throw new Error(`Sprites ausentes para lutador: ${f.id}`);
     }
   }
 
-  onProgress?.(95, 'Equalizando malha de pixels 32-BIT...');
-
   const kwidUrls = kwidCells.map((c) => c.canvas.toDataURL('image/png'));
-  const kwidUrls32 = kwidCells.map((c) => pixelateCanvas(c.canvas, 224, false, false));
+  const kwidUrls32 = kwidUrls;
 
   const arenaUrls32 = {
-    escritorio: pixelateCanvas(arenaEscritorio, 512, false, false),
-    torii_dia: pixelateCanvas(arenaToriiDia, 512, false, false),
-    torii_noite: pixelateCanvas(arenaToriiNoite, 512, false, false),
-    kwid: pixelateCanvas(arenaKwid, 512, false, false),
+    escritorio: ASSET_URLS.arenaEscritorio,
+    torii_dia: ASSET_URLS.arenaToriiDia,
+    torii_noite: ASSET_URLS.arenaToriiNoite,
+    kwid: ASSET_URLS.arenaKwid,
   };
-  const kwidUrls16 = kwidUrls32;
-  const arenaUrls16 = arenaUrls32;
 
   onProgress?.(100, 'Pronto para a batalha!');
+  await yieldFrame();
 
   return {
     fighters,
@@ -500,7 +738,7 @@ export async function loadAndProcessAssets(
     angolekVfx: angolekVfxCells,
     kwid: kwidCells,
     kwidUrls,
-    kwidUrls16,
+    kwidUrls16: kwidUrls32,
     kwidUrls32,
     arenas: {
       escritorio: arenaEscritorio,
@@ -508,7 +746,7 @@ export async function loadAndProcessAssets(
       torii_noite: arenaToriiNoite,
       kwid: arenaKwid,
     },
-    arenaUrls16,
+    arenaUrls16: arenaUrls32,
     arenaUrls32,
   };
 }
