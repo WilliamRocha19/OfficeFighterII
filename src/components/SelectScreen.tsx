@@ -49,6 +49,7 @@ interface SelectScreenProps {
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
   onlineSession?: OnlineSelectSession | null;
   onSecretUnlocked?: () => void;
+  isOverlayOpen?: boolean;
 }
 
 interface SelectCoord {
@@ -178,6 +179,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   virtualInputRef,
   onlineSession,
   onSecretUnlocked,
+  isOverlayOpen = false,
 }) => {
   const isOnline = Boolean(onlineSession);
   const isOnlineHost = onlineSession?.role === 'host';
@@ -600,6 +602,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
   // Keyboard controls: strictly clamped boundaries + 3x edge tap enters lateral void silently
   useEffect(() => {
+    if (isOverlayOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.code === 'ArrowLeft' ||
@@ -732,6 +735,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     confirmP2,
     isOnline,
     isOnlineGuest,
+    isOverlayOpen,
     isTwoPlayer,
     movePlayerClamped,
     onBack,
@@ -741,7 +745,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
   // DuckStation Portrait virtual controller navigation on Character Select
   useEffect(() => {
-    if (!virtualInputRef) return;
+    if (!virtualInputRef || isOverlayOpen) return;
     const pressedState: Partial<Record<VirtualUiAction, boolean>> = {};
 
     const handler: VirtualUiInputHandler = (action, pressed) => {
@@ -752,7 +756,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
       sound.unlock();
 
-      if (action === 'kick' || action === 'select') {
+      if (action === 'kick') {
         if (isOnlineGuest) {
           if (p2Locked && !p1Locked) cancelP2();
           else if (!p2Locked) {
@@ -814,6 +818,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     isOnline,
     isOnlineGuest,
     isOnlineHost,
+    isOverlayOpen,
     isTwoPlayer,
     movePlayerClamped,
     onBack,

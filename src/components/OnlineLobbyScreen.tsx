@@ -36,6 +36,7 @@ interface OnlineLobbyScreenProps {
   onToggleMute: () => void;
   touchControlsEnabled: boolean;
   onToggleTouchControls: () => void;
+  isOverlayOpen?: boolean;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
@@ -53,6 +54,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
   onToggleMute,
   touchControlsEnabled,
   onToggleTouchControls,
+  isOverlayOpen = false,
   virtualInputRef,
 }) => {
   const initialCleanCode = initialJoinCode
@@ -246,8 +248,9 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     onBack();
   }, [net, onBack]);
 
-  // Keyboard Escape back (unless typing inside input)
+  // Keyboard Escape back (suspended while Controles overlay is open)
   useEffect(() => {
+    if (isOverlayOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
@@ -256,11 +259,11 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleBack]);
+  }, [handleBack, isOverlayOpen]);
 
   // Portrait DuckStation controller support on Online Lobby
   useEffect(() => {
-    if (!virtualInputRef) return;
+    if (!virtualInputRef || isOverlayOpen) return;
 
     virtualInputRef.current = (action, pressed) => {
       const prev = Boolean(virtualPrevRef.current[action]);
@@ -274,7 +277,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
       } else if (action === 'right') {
         if (tab === 'CREATE' && subMode === 'PVP') handleSubModeChange('BONUS_2P');
         else if (tab === 'CREATE') handleSwitchTab('JOIN');
-      } else if (action === 'kick' || action === 'select') {
+      } else if (action === 'kick') {
         handleBack();
       } else if (action === 'punch' || action === 'start') {
         if (status === 'error') {
@@ -290,7 +293,7 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
     return () => {
       if (virtualInputRef) virtualInputRef.current = null;
     };
-  });
+  }, [handleBack, isOverlayOpen, joinCode, roomCode, status, subMode, tab, virtualInputRef]);
 
   const invitePreview = roomCode
     ? `${window.location.origin}/?sala=${roomCode}`

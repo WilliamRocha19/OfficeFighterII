@@ -44,6 +44,7 @@ interface StageSelectScreenProps {
   onToggleTouchControls: () => void;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
   onlineSession?: OnlineSelectSession | null;
+  isOverlayOpen?: boolean;
 }
 
 export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
@@ -62,6 +63,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   onToggleTouchControls,
   virtualInputRef,
   onlineSession,
+  isOverlayOpen = false,
 }) => {
   const isOnline = Boolean(onlineSession);
   const isOnlineHost = onlineSession?.role === 'host';
@@ -240,8 +242,9 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
     onBack();
   }, [isOnlineHost, mode, onBack, onlineSession]);
 
-  // Keyboard navigation
+  // Keyboard navigation (suspended while Controles overlay is open)
   useEffect(() => {
+    if (isOverlayOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.code === 'ArrowLeft' ||
@@ -276,11 +279,11 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canControl, handleBackAction, handleConfirm, moveCursor]);
+  }, [canControl, handleBackAction, handleConfirm, isOverlayOpen, moveCursor]);
 
   // DuckStation virtual controller navigation (works seamlessly in mobile vertical!)
   useEffect(() => {
-    if (!virtualInputRef) return;
+    if (!virtualInputRef || isOverlayOpen) return;
     const pressedState: Partial<Record<VirtualUiAction, boolean>> = {};
 
     const handler: VirtualUiInputHandler = (action, pressed) => {
@@ -291,7 +294,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
 
       sound.unlock();
 
-      if (action === 'kick' || action === 'select') {
+      if (action === 'kick') {
         if (canControl) handleBackAction();
         return;
       }
@@ -318,7 +321,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         virtualInputRef.current = null;
       }
     };
-  }, [canControl, handleBackAction, handleConfirm, moveCursor, virtualInputRef]);
+  }, [canControl, handleBackAction, handleConfirm, isOverlayOpen, moveCursor, virtualInputRef]);
 
   const handleCardClick = (idx: number) => {
     if (!canControl || launchingRef.current) return;

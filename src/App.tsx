@@ -3,9 +3,10 @@ import { CombatHud } from './components/CombatHud';
 import { DuckStationControls } from './components/DuckStationControls';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
 import {
-  CommandListOverlay,
+  ControlsOverlay,
   OpponentDisconnectedOverlay,
   PauseOverlay,
+  SpecialsOverlay,
 } from './components/Overlays';
 import { SelectScreen } from './components/SelectScreen';
 import { StageSelectScreen } from './components/StageSelectScreen';
@@ -104,8 +105,8 @@ export default function App() {
 
   const [hudState, setHudState] = useState<MatchHudState | null>(null);
   const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
-  const [titleCommandListOpen, setTitleCommandListOpen] = useState(false);
-  const [angolekDiscovered, setAngolekDiscovered] = useState(false);
+  const [outsideControlsOpen, setOutsideControlsOpen] = useState(false);
+  const [pausedControlsOpen, setPausedControlsOpen] = useState(false);
 
   // Online P2P WebRTC state (PeerJS)
   const net = useMemo(() => new NetworkManager(), []);
@@ -153,6 +154,10 @@ export default function App() {
   p2FighterRef.current = p2Fighter;
   const selectedStageRef = useRef(selectedStage);
   selectedStageRef.current = selectedStage;
+  const pausedControlsOpenRef = useRef(pausedControlsOpen);
+  pausedControlsOpenRef.current = pausedControlsOpen;
+  const outsideControlsOpenRef = useRef(outsideControlsOpen);
+  outsideControlsOpenRef.current = outsideControlsOpen;
 
   // Cleanly destroy PeerJS on full app unmount
   useEffect(() => {
@@ -223,6 +228,42 @@ export default function App() {
       document.removeEventListener('dblclick', handleDblClick);
     };
   }, []);
+
+  // Context-sensitive SHIFT outside combat: opens/closes CONTROLES on Title, Lobby, Select, and Stage Select
+  useEffect(() => {
+    const isPreMatchScreen =
+      screen === 'TITLE' ||
+      screen === 'ONLINE_LOBBY' ||
+      screen === 'SELECT' ||
+      screen === 'STAGE_SELECT';
+    if (!isPreMatchScreen || opponentDisconnected) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') return;
+      const target = e.target;
+      if (
+        !outsideControlsOpenRef.current &&
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      sound.unlock();
+      setOutsideControlsOpen((prev) => {
+        const next = !prev;
+        if (next) sound.menuSelect();
+        else sound.menuBack();
+        return next;
+      });
+    };
+
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [opponentDisconnected, screen]);
 
   // Subscribe to Ping updates, Disconnect events, and Post-Match Sync packets
   useEffect(() => {
@@ -300,9 +341,6 @@ export default function App() {
           setMode(pkt.mode);
           setP1Fighter(pkt.p1FighterId);
           setP2Fighter(pkt.p2FighterId);
-          if (pkt.p1FighterId === 'angolek' || pkt.p2FighterId === 'angolek') {
-            setAngolekDiscovered(true);
-          }
           if (pkt.stageId) {
             setSelectedStage(pkt.stageId);
           }
@@ -445,12 +483,16 @@ export default function App() {
     clearInviteCodeFromUrl();
     setMatchResult(null);
     setHudState(null);
+    setOutsideControlsOpen(false);
+    setPausedControlsOpen(false);
     setScreen('TITLE');
   }, [net]);
 
   // Mount & run isolated 60fps Canvas combat engine when PLAYING
   useEffect(() => {
     if (screen !== 'PLAYING' || !assets || !canvasRef.current) return;
+    setOutsideControlsOpen(false);
+    setPausedControlsOpen(false);
 
     const routingMode =
       onlineRole === 'host'
@@ -484,6 +526,11 @@ export default function App() {
     input.attach({
       onPause: () => {
         sound.unlock();
+        if (pausedControlsOpenRef.current) {
+          setPausedControlsOpen(false);
+          sound.menuBack();
+          return;
+        }
         if (engine.isShowingCommandList()) {
           engine.setShowCommandList(false);
           sound.menuBack();
@@ -492,10 +539,18 @@ export default function App() {
         if (!engine.isPaused()) {
           engine.setPaused(true);
           sound.menuSelect();
+        } else {
+          engine.setPaused(false);
+          sound.menuBack();
         }
       },
       onCommandList: () => {
         sound.unlock();
+        if (pausedControlsOpenRef.current) {
+          setPausedControlsOpen(false);
+          sound.menuBack();
+          return;
+        }
         const nextShow = !engine.isShowingCommandList();
         engine.setShowCommandList(nextShow);
         if (nextShow) sound.menuSelect();
@@ -537,14 +592,14 @@ export default function App() {
       setOnlinePingMs(null);
       setOpponentDisconnected(false);
       setMode(selected);
-      setTitleCommandListOpen(false);
+      setOutsideControlsOpen(false);
       setScreen('SELECT');
     },
     [net]
   );
 
   const handleOpenOnlineLobby = useCallback(() => {
-    setTitleCommandListOpen(false);
+    setOutsideControlsOpen(false);
     setOpponentDisconnected(false);
     setOnlineRole(null);
     setOnlinePingMs(null);
@@ -567,9 +622,6 @@ export default function App() {
     (p1: FighterId, p2: FighterId | null) => {
       setP1Fighter(p1);
       setP2Fighter(p2);
-      if (p1 === 'angolek' || p2 === 'angolek') {
-        setAngolekDiscovered(true);
-      }
       setMatchResult(null);
       setHudState(null);
       // Bonus Kwid modes skip Stage Select and go straight to arena_kwid.jpg
@@ -678,9 +730,14 @@ export default function App() {
     }
   }, [isActiveCombat]);
 
-  // Direct Combat HUD buttons (always control engine pause/command list)
+  // Direct Combat HUD buttons (always control engine pause / ESPECIAIS)
   const handleHudSelect = useCallback(() => {
     sound.unlock();
+    if (pausedControlsOpenRef.current) {
+      setPausedControlsOpen(false);
+      sound.menuBack();
+      return;
+    }
     const eng = engineRef.current;
     if (!eng) return;
     const next = !eng.isShowingCommandList();
@@ -691,6 +748,11 @@ export default function App() {
 
   const handleHudPause = useCallback(() => {
     sound.unlock();
+    if (pausedControlsOpenRef.current) {
+      setPausedControlsOpen(false);
+      sound.menuBack();
+      return;
+    }
     const eng = engineRef.current;
     if (!eng) return;
     if (eng.isShowingCommandList()) {
@@ -706,7 +768,7 @@ export default function App() {
 
   // Unified DuckStation controller routing:
   // - During active unpaused combat -> drives fighter physics & combat inputs (1P local / 2P on Online Guest!)
-  // - On Title, Lobby, Select, Pause, Command List, Victory -> drives UI navigation/confirm/cancel
+  // - On Title, Lobby, Select, Pause, Especiais, Controles, Victory -> drives UI navigation/confirm/cancel
   const handleVirtualAction = useCallback(
     (action: PlayerActionKey, pressed: boolean) => {
       if (pressed) sound.unlock();
@@ -721,13 +783,28 @@ export default function App() {
 
   const handleVirtualSelect = useCallback(() => {
     sound.unlock();
-    if (isActiveCombat) {
+    if (screen === 'PLAYING' && !opponentDisconnected) {
       handleHudSelect();
-    } else {
-      uiVirtualInputRef.current?.('select', true);
-      uiVirtualInputRef.current?.('select', false);
+      return;
     }
-  }, [handleHudSelect, isActiveCombat]);
+    if (
+      (screen === 'TITLE' ||
+        screen === 'ONLINE_LOBBY' ||
+        screen === 'SELECT' ||
+        screen === 'STAGE_SELECT') &&
+      !opponentDisconnected
+    ) {
+      setOutsideControlsOpen((prev) => {
+        const next = !prev;
+        if (next) sound.menuSelect();
+        else sound.menuBack();
+        return next;
+      });
+      return;
+    }
+    uiVirtualInputRef.current?.('select', true);
+    uiVirtualInputRef.current?.('select', false);
+  }, [handleHudSelect, opponentDisconnected, screen]);
 
   const handleVirtualPause = useCallback(() => {
     sound.unlock();
@@ -846,33 +923,22 @@ export default function App() {
 
             {/* TITLE SCREEN */}
             {screen === 'TITLE' && assets && (
-              <>
-                <TitleScreen
-                  assets={assets}
-                  cpuDifficulty={cpuDifficulty}
-                  onChangeCpuDifficulty={handleChangeCpuDifficulty}
-                  onSelectMode={handleSelectMode}
-                  onOpenOnlineLobby={handleOpenOnlineLobby}
-                  onOpenCommandList={() => setTitleCommandListOpen(true)}
-                  isOverlayOpen={titleCommandListOpen}
-                  isFullscreen={isFullscreen}
-                  onToggleFullscreen={toggleFullscreen}
-                  isMuted={isMuted}
-                  onToggleMute={toggleMute}
-                  touchControlsEnabled={touchControlsEnabled}
-                  onToggleTouchControls={toggleTouchControls}
-                  virtualInputRef={uiVirtualInputRef}
-                />
-                {titleCommandListOpen && (
-                  <CommandListOverlay
-                    closeOnShift
-                    showSecretAngolek={angolekDiscovered}
-                    assets={assets}
-                    onClose={() => setTitleCommandListOpen(false)}
-                    virtualInputRef={uiVirtualInputRef}
-                  />
-                )}
-              </>
+              <TitleScreen
+                assets={assets}
+                cpuDifficulty={cpuDifficulty}
+                onChangeCpuDifficulty={handleChangeCpuDifficulty}
+                onSelectMode={handleSelectMode}
+                onOpenOnlineLobby={handleOpenOnlineLobby}
+                onOpenControls={() => setOutsideControlsOpen(true)}
+                isOverlayOpen={outsideControlsOpen}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                isMuted={isMuted}
+                onToggleMute={toggleMute}
+                touchControlsEnabled={touchControlsEnabled}
+                onToggleTouchControls={toggleTouchControls}
+                virtualInputRef={uiVirtualInputRef}
+              />
             )}
 
             {/* ONLINE P2P LOBBY SCREEN */}
@@ -889,6 +955,7 @@ export default function App() {
                 onToggleMute={toggleMute}
                 touchControlsEnabled={touchControlsEnabled}
                 onToggleTouchControls={toggleTouchControls}
+                isOverlayOpen={outsideControlsOpen}
                 virtualInputRef={uiVirtualInputRef}
               />
             )}
@@ -909,7 +976,7 @@ export default function App() {
                 onToggleTouchControls={toggleTouchControls}
                 virtualInputRef={uiVirtualInputRef}
                 onlineSession={onlineSelectSession}
-                onSecretUnlocked={() => setAngolekDiscovered(true)}
+                isOverlayOpen={outsideControlsOpen}
               />
             )}
 
@@ -935,8 +1002,24 @@ export default function App() {
                 onToggleTouchControls={toggleTouchControls}
                 virtualInputRef={uiVirtualInputRef}
                 onlineSession={onlineSelectSession}
+                isOverlayOpen={outsideControlsOpen}
               />
             )}
+
+            {/* DEDICATED CONTROLES SCREEN OUTSIDE COMBAT (SHIFT / SELECT on Title, Lobby, Select, Stage Select) */}
+            {(screen === 'TITLE' ||
+              screen === 'ONLINE_LOBBY' ||
+              screen === 'SELECT' ||
+              screen === 'STAGE_SELECT') &&
+              outsideControlsOpen &&
+              !opponentDisconnected && (
+                <ControlsOverlay
+                  isTouchMode={touchControlsEnabled}
+                  closeLabel="FECHAR"
+                  onClose={() => setOutsideControlsOpen(false)}
+                  virtualInputRef={uiVirtualInputRef}
+                />
+              )}
 
             {/* ACTIVE COMBAT STAGE */}
             {screen === 'PLAYING' && assets && (
@@ -970,16 +1053,40 @@ export default function App() {
                 {hudState?.paused && !opponentDisconnected && (
                   <PauseOverlay
                     isOnline={Boolean(onlineRole)}
-                    onResume={() => engineRef.current?.setPaused(false)}
-                    onRestart={() => engineRef.current?.restartMatch()}
-                    onChangeFighters={() => setScreen('SELECT')}
-                    onMainMenu={onlineRole ? exitOnlineToTitle : () => setScreen('TITLE')}
+                    isOverlayOpen={pausedControlsOpen}
+                    onResume={() => {
+                      setPausedControlsOpen(false);
+                      engineRef.current?.setPaused(false);
+                    }}
+                    onRestart={() => {
+                      setPausedControlsOpen(false);
+                      engineRef.current?.restartMatch();
+                    }}
+                    onOpenControls={() => setPausedControlsOpen(true)}
+                    onChangeFighters={() => {
+                      setPausedControlsOpen(false);
+                      setScreen('SELECT');
+                    }}
+                    onMainMenu={() => {
+                      setPausedControlsOpen(false);
+                      if (onlineRole) exitOnlineToTitle();
+                      else setScreen('TITLE');
+                    }}
+                    virtualInputRef={uiVirtualInputRef}
+                  />
+                )}
+
+                {hudState?.paused && pausedControlsOpen && !opponentDisconnected && (
+                  <ControlsOverlay
+                    isTouchMode={touchControlsEnabled}
+                    closeLabel="VOLTAR"
+                    onClose={() => setPausedControlsOpen(false)}
                     virtualInputRef={uiVirtualInputRef}
                   />
                 )}
 
                 {hudState?.showCommandList && !opponentDisconnected && (
-                  <CommandListOverlay
+                  <SpecialsOverlay
                     assets={assets}
                     activeFighters={
                       p2Fighter ? [p1Fighter, p2Fighter] : [p1Fighter]

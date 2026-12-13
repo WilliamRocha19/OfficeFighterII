@@ -16,7 +16,7 @@ interface TitleScreenProps {
   onChangeCpuDifficulty: (difficulty: CpuDifficulty) => void;
   onSelectMode: (mode: GameMode) => void;
   onOpenOnlineLobby: () => void;
-  onOpenCommandList: () => void;
+  onOpenControls: () => void;
   isOverlayOpen: boolean;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -70,7 +70,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onChangeCpuDifficulty,
   onSelectMode,
   onOpenOnlineLobby,
-  onOpenCommandList,
+  onOpenControls,
   isOverlayOpen,
   isFullscreen,
   onToggleFullscreen,
@@ -175,9 +175,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         stepDifficulty(-1);
       } else if (action === 'right' && subMenu === 'MAIN') {
         stepDifficulty(1);
-      } else if (action === 'select') {
-        sound.menuSelect();
-        onOpenCommandList();
       } else if (action === 'kick' && subMenu !== 'MAIN') {
         returnToMain();
       } else if (
@@ -198,7 +195,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     cursor,
     isOverlayOpen,
     items.length,
-    onOpenCommandList,
     returnToMain,
     stepDifficulty,
     subMenu,
@@ -238,11 +234,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         activateIndex(cursor);
       } else if (e.code === 'Escape' && subMenu !== 'MAIN') {
         returnToMain();
-      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-        e.preventDefault();
-        sound.unlock();
-        sound.menuSelect();
-        onOpenCommandList();
       }
     };
 
@@ -626,11 +617,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onClick={() => {
               sound.unlock();
               sound.menuSelect();
-              onOpenCommandList();
+              onOpenControls();
             }}
             className="text-amber-300 hover:text-yellow-200 cursor-pointer"
           >
-            [SHIFT] LISTA DE ESPECIAIS
+            [SHIFT] CONTROLES
           </button>
         </div>
       </div>

@@ -495,7 +495,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             onClick={onTriggerPause}
             className="pointer-events-auto hover:text-amber-300 cursor-pointer"
           >
-            [ENTER] PAUSE
+            [ENTER] PAUSA
           </button>
           <span aria-hidden="true">|</span>
           <button
@@ -503,7 +503,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             onClick={onTriggerCommandList}
             className="pointer-events-auto hover:text-amber-300 cursor-pointer"
           >
-            [SHIFT] LISTA DE ESPECIAIS
+            [SHIFT] ESPECIAIS
           </button>
         </div>
       </div>
