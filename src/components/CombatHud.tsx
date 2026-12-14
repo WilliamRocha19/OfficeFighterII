@@ -270,6 +270,11 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   PING: {onlinePingMs !== null && onlinePingMs !== undefined ? `${onlinePingMs}ms` : '--'}
                 </div>
               )}
+              {hud.superFlashBanner && (
+                <div className="mt-1.5 px-3 py-1 bg-[#090d1c] border-[3px] border-yellow-300 font-arcade text-[10px] text-yellow-300 arcade-text-shadow-sm shadow-[3px_3px_0_#000] whitespace-nowrap animate-ffa-super-slide">
+                  {hud.superFlashBanner}
+                </div>
+              )}
             </div>
 
             <div aria-hidden="true" />
@@ -545,7 +550,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
       {/* CENTER ARCADE ANNOUNCEMENTS */}
       <div className="relative z-10 flex flex-col items-center justify-center flex-1">
-        {hud.superFlashBanner && (
+        {!isFfa && hud.superFlashBanner && (
           <div className="px-6 py-2.5 bg-[#090d1c] border-y-4 border-yellow-300 font-arcade text-2xl text-yellow-300 arcade-text-shadow tracking-wider mb-3 shadow-[0_6px_0_#000]">
             {hud.superFlashBanner}
           </div>

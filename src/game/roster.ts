@@ -2,6 +2,7 @@ import {
   FighterConfig,
   FighterId,
   GROUND_Y,
+  KWID_GROUND_Y,
   StageConfig,
   StageId,
   TORII_GROUND_Y,
@@ -37,6 +38,7 @@ export const PLAYABLE_STAGE_IDS: StageId[] = [
   'escritorio',
   'torii_dia',
   'torii_noite',
+  'estacionamento',
 ];
 
 export const STAGES_LIST: StageConfig[] = [
@@ -46,6 +48,8 @@ export const STAGES_LIST: StageConfig[] = [
     shortName: 'MESA CONGELADA',
     location: 'ESCRITORIO • ZONA ARTICA',
     groundY: GROUND_Y,
+    floorMinY: 0.72,
+    floorMaxY: 0.95,
     imageUrl: ASSET_URLS.arenaEscritorio,
   },
   {
@@ -54,6 +58,8 @@ export const STAGES_LIST: StageConfig[] = [
     shortName: 'PORTAL (DIA)',
     location: 'ITAJAI - SC • DIA',
     groundY: TORII_GROUND_Y,
+    floorMinY: 0.76,
+    floorMaxY: 0.95,
     imageUrl: ASSET_URLS.arenaToriiDia,
   },
   {
@@ -62,7 +68,19 @@ export const STAGES_LIST: StageConfig[] = [
     shortName: 'PORTAL (NOITE)',
     location: 'ITAJAI - SC • NOITE',
     groundY: TORII_GROUND_Y,
+    floorMinY: 0.76,
+    floorMaxY: 0.95,
     imageUrl: ASSET_URLS.arenaToriiNoite,
+  },
+  {
+    id: 'estacionamento',
+    name: 'ESTACIONAMENTO',
+    shortName: 'ESTACIONAMENTO',
+    location: 'VAGA RESERVADA • DIRETORIA',
+    groundY: KWID_GROUND_Y,
+    floorMinY: 0.73,
+    floorMaxY: 0.95,
+    imageUrl: ASSET_URLS.arenaKwid,
   },
   {
     id: 'random',

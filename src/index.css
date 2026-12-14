@@ -164,6 +164,21 @@
   animation: sfa3ConfirmFlash 0.32s ease-out forwards;
 }
 
+@keyframes ffaSuperSlide {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-ffa-super-slide {
+  animation: ffaSuperSlide 0.14s steps(3, end) forwards;
+}
+
 /* 32-BIT Stepped Pixel Color Bands (Zero Smooth CSS Gradients) */
 .pixel-bar-hp {
   background-image: linear-gradient(
@@ -283,7 +298,8 @@
   .animate-sfa3-marquee-right,
   .animate-sfa3-slide-left,
   .animate-sfa3-slide-right,
-  .animate-sfa3-flash {
+  .animate-sfa3-flash,
+  .animate-ffa-super-slide {
     animation: none;
   }
 }

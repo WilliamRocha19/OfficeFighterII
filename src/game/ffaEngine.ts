@@ -11,8 +11,6 @@ import {
   CANVAS_WIDTH,
   CpuDifficulty,
   FFA_DEPTH_TOLERANCE,
-  FFA_FLOOR_MAX_Y,
-  FFA_FLOOR_MIN_Y,
   FFA_KO_TARGET,
   FFA_MAX_HP_RATIO,
   FfaLeaderboardEntry,
@@ -140,6 +138,8 @@ interface FfaFighter {
   scaleX: number;
   scaleY: number;
   spinAngle: number;
+  alreadyHitIds: Set<number>;
+  lastSpecialHitTime: Map<number, number>;
 
   // Human double-tap Up tracker
   lastUpTapTime: number;
@@ -360,6 +360,17 @@ type FfaVfx =
       scale: number;
       rotation: number;
       vRot: number;
+    }
+  | {
+      id: number;
+      kind: 'SUPER_RING';
+      ownerIdx: number;
+      x: number;
+      footY: number;
+      y: number;
+      age: number;
+      duration: number;
+      color: string;
     };
 
 interface Particle {
@@ -473,9 +484,8 @@ export class FreeForAllEngine {
   private fightBannerTimer = 0;
 
   private hitstopTimer = 0;
-  private superFreezeTimer = 0;
+  private superBannerTimer = 0;
   private superFlashBanner: string | null = null;
-  private superCasterIdx: number | null = null;
   private shakeTimer = 0;
   private shakeIntensity = 0;
   private screenFlashAlpha = 0;
@@ -491,9 +501,12 @@ export class FreeForAllEngine {
   private matchFinishedEmitted = false;
 
   private stageWorldWidth = CANVAS_WIDTH;
+  private floorMinY = 518;
+  private floorMaxY = 684;
   private cameraX = 0;
   private nextVfxId = 1;
   private championIdx: number | null = null;
+  private expiredGuestSparkIds = new Set<number>();
 
   // Online P2P state
   private online: FfaOnlineEngineSession | null = null;
@@ -526,6 +539,10 @@ export class FreeForAllEngine {
     this.online = opts.online ?? null;
     this.onHudUpdate = opts.onHudUpdate;
     this.onMatchFinish = opts.onMatchFinish;
+
+    const stageCfg = getStageConfig(this.stageId);
+    this.floorMinY = Math.round(CANVAS_HEIGHT * (stageCfg.floorMinY ?? 0.72));
+    this.floorMaxY = Math.round(CANVAS_HEIGHT * (stageCfg.floorMaxY ?? 0.95));
 
     this.stageWorldWidth = this.computeStageWorldWidth();
     this.initAmbientMotes();
@@ -588,6 +605,22 @@ export class FreeForAllEngine {
       return;
     }
 
+    if (this.stageId === 'estacionamento') {
+      for (let i = 0; i < 16; i++) {
+        this.ambientMotes.push({
+          x: 60 + Math.random() * (CANVAS_WIDTH - 120),
+          y: 110 + Math.random() * 440,
+          vx: -10 + Math.random() * 20,
+          vy: -8 - Math.random() * 14,
+          size: 3 + (i % 3),
+          kind: 'warm',
+          alpha: 0.22 + Math.random() * 0.28,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      return;
+    }
+
     for (let i = 0; i < 24; i++) {
       const cold = i < 14;
       this.ambientMotes.push({
@@ -607,10 +640,10 @@ export class FreeForAllEngine {
     this.vfxList = [];
     this.particles = [];
     this.koPopups = [];
+    this.expiredGuestSparkIds.clear();
     this.hitstopTimer = 0;
-    this.superFreezeTimer = 0;
+    this.superBannerTimer = 0;
     this.superFlashBanner = null;
-    this.superCasterIdx = null;
     this.shakeTimer = 0;
     this.screenFlashAlpha = 0;
     this.slowMoTimer = 0;
@@ -711,8 +744,9 @@ export class FreeForAllEngine {
           ? Math.max(leftBound, Math.min(rightBound, centerWorldX - 240))
           : leftBound + tX * spanX;
       const depthBand = (idx % 3) / 2; // 0, 0.5, 1
+      const spanZ = Math.max(40, this.floorMaxY - this.floorMinY - 56);
       const footY = Math.round(
-        FFA_FLOOR_MIN_Y + 28 + depthBand * (FFA_FLOOR_MAX_Y - FFA_FLOOR_MIN_Y - 56)
+        this.floorMinY + 28 + depthBand * spanZ
       );
       const maxHp = Math.round(cfg.maxHp * FFA_MAX_HP_RATIO);
 
@@ -771,6 +805,8 @@ export class FreeForAllEngine {
         scaleX: 1,
         scaleY: 1,
         spinAngle: 0,
+        alreadyHitIds: new Set<number>(),
+        lastSpecialHitTime: new Map<number, number>(),
         lastUpTapTime: -10,
         ai: {
           thinkTimer: 0.15 + Math.random() * 0.35,
@@ -970,10 +1006,18 @@ export class FreeForAllEngine {
 
     this.updateAmbientMotes(rawDt);
     this.updatePopups(rawDt);
+    this.updateHitSparksRealTime(rawDt);
 
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
     if (this.screenFlashAlpha > 0) {
       this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - rawDt * 2.4);
+    }
+
+    if (this.superBannerTimer > 0) {
+      this.superBannerTimer = Math.max(0, this.superBannerTimer - rawDt);
+      if (this.superBannerTimer <= 0) {
+        this.superFlashBanner = null;
+      }
     }
 
     if (this.fightBannerTimer > 0) {
@@ -984,21 +1028,8 @@ export class FreeForAllEngine {
       }
     }
 
-    if (this.superFreezeTimer > 0) {
-      this.superFreezeTimer -= rawDt;
-      this.updateHitSparksRealTime(rawDt);
-      if (this.superFreezeTimer <= 0) {
-        this.superFlashBanner = null;
-        this.superCasterIdx = null;
-      }
-      this.input.consumeFrameEdges();
-      this.emitHud(false);
-      return;
-    }
-
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= rawDt;
-      this.updateHitSparksRealTime(rawDt);
       this.input.consumeFrameEdges();
       return;
     }
@@ -1136,17 +1167,31 @@ export class FreeForAllEngine {
     this.updateAmbientMotes(rawDt);
     this.updatePopups(rawDt);
     this.updateParticles(rawDt);
+    this.updateHitSparksRealTime(rawDt);
 
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
     if (this.screenFlashAlpha > 0) {
       this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - rawDt * 2.4);
     }
-    if (this.superFreezeTimer > 0) {
-      this.superFreezeTimer = Math.max(0, this.superFreezeTimer - rawDt);
-      if (this.superFreezeTimer <= 0) {
-        this.superFlashBanner = null;
-        this.superCasterIdx = null;
+
+    // Keep SUPER_RING smooth on Guest between snapshots
+    let pruneRings = false;
+    for (const v of this.vfxList) {
+      if (v.kind === 'SUPER_RING') {
+        v.age += rawDt;
+        const owner = this.fighters[v.ownerIdx];
+        if (owner) {
+          v.x = owner.x;
+          v.footY = owner.footY;
+          v.y = owner.footY + owner.airOffsetY - 108;
+        }
+        if (v.age >= v.duration) pruneRings = true;
       }
+    }
+    if (pruneRings) {
+      this.vfxList = this.vfxList.filter(
+        (v) => v.kind !== 'SUPER_RING' || v.age < v.duration
+      );
     }
 
     const lerp = Math.min(1, rawDt * 24);
@@ -1209,8 +1254,6 @@ export class FreeForAllEngine {
       f.label,
     ]);
 
-    const superCaster =
-      this.superCasterIdx !== null ? this.fighters[this.superCasterIdx] : null;
     const pkt: NetFfaStatePacket = {
       type: 'ffa_state',
       seq: ++this.netStateSeq,
@@ -1229,8 +1272,8 @@ export class FreeForAllEngine {
       announcement: this.announcement,
       announcementSub: this.announcementSub,
       superFlashBanner: this.superFlashBanner,
-      superFreeze: this.superFreezeTimer > 0,
-      superCasterSlotId: superCaster ? superCaster.slotId : null,
+      superFreeze: false,
+      superCasterSlotId: null,
       screenShake: this.shakeTimer > 0 ? Math.round(this.shakeIntensity) : 0,
       screenFlashColor: this.screenFlashColor,
       screenFlashAlpha: Number(this.screenFlashAlpha.toFixed(2)),
@@ -1455,6 +1498,20 @@ export class FreeForAllEngine {
           facing: 1,
           scale: Number(v.scale.toFixed(2)),
           rot: Number(v.rotation.toFixed(2)),
+          age: Number(v.age.toFixed(2)),
+          idx: Math.round(v.duration * 1000),
+        });
+      } else if (v.kind === 'SUPER_RING') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'SUPER_RING',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: 1,
+          scale: 1,
           age: Number(v.age.toFixed(2)),
           idx: Math.round(v.duration * 1000),
         });
@@ -1694,6 +1751,20 @@ export class FreeForAllEngine {
           rotation: v.rot ?? 0,
           vRot: 0,
         };
+      case 'SUPER_RING': {
+        const ownerF = this.fighters[safeOwnerIdx];
+        return {
+          id: v.id,
+          kind: 'SUPER_RING',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          age: v.age ?? 0,
+          duration: Math.max(0.1, (v.idx ?? 260) / 1000),
+          color: ownerF?.config.accentColor ?? '#facc15',
+        };
+      }
       default:
         return null;
     }
@@ -1709,12 +1780,6 @@ export class FreeForAllEngine {
     this.announcement = pkt.announcement;
     this.announcementSub = pkt.announcementSub;
     this.superFlashBanner = pkt.superFlashBanner;
-    this.superFreezeTimer = pkt.superFreeze ? 0.14 : 0;
-    const caster =
-      pkt.superCasterSlotId !== null
-        ? this.getFighterBySlotId(pkt.superCasterSlotId)
-        : undefined;
-    this.superCasterIdx = caster ? caster.slotIndex : null;
 
     if (pkt.screenShake > 0) {
       this.triggerShake(0.14, pkt.screenShake);
@@ -1795,8 +1860,31 @@ export class FreeForAllEngine {
       f.grounded = jumpH <= 2;
     }
 
+    const prevSparkAge = new Map<number, number>();
+    for (const old of this.vfxList) {
+      if (old.kind === 'HIT_SPARK') {
+        prevSparkAge.set(old.id, old.age);
+      }
+    }
+
     const mappedVfx: FfaVfx[] = [];
     for (const item of pkt.vfx) {
+      if (item.t === 'HIT_SPARK') {
+        if (this.expiredGuestSparkIds.has(item.id)) continue;
+        const converted = this.convertNetVfxToLocal(item);
+        if (converted && converted.kind === 'HIT_SPARK') {
+          const prevAge = prevSparkAge.get(item.id);
+          if (prevAge !== undefined) {
+            converted.age = Math.max(converted.age, prevAge);
+          }
+          if (converted.age < converted.duration) {
+            mappedVfx.push(converted);
+          } else {
+            this.expiredGuestSparkIds.add(item.id);
+          }
+        }
+        continue;
+      }
       const converted = this.convertNetVfxToLocal(item);
       if (converted) mappedVfx.push(converted);
     }
@@ -1856,30 +1944,44 @@ export class FreeForAllEngine {
   private resolveAllPushboxes(): void {
     const leftBound = this.getLeftBound();
     const rightBound = this.getRightBound();
-    const minDistX = 56;
+    const minDistX = 72;
     const minDistZ = 24;
 
     for (let i = 0; i < this.fighters.length; i++) {
       const a = this.fighters[i];
       if (a.isDead || a.action === 'KO') continue;
       if (a.action === 'SPECIAL_2' && a.config.id === 'angolek') continue;
+      if (Math.abs(a.airOffsetY) >= 20) continue;
 
       for (let j = i + 1; j < this.fighters.length; j++) {
         const b = this.fighters[j];
         if (b.isDead || b.action === 'KO') continue;
         if (b.action === 'SPECIAL_2' && b.config.id === 'angolek') continue;
+        if (Math.abs(b.airOffsetY) >= 20) continue;
 
-        if (Math.abs(a.airOffsetY - b.airOffsetY) > 95) continue;
         const dz = Math.abs(b.footY - a.footY);
         if (dz >= minDistZ) continue;
 
         const dx = b.x - a.x;
         const absDx = Math.abs(dx);
         if (absDx < minDistX) {
-          const push = (minDistX - absDx) * 0.35;
-          const dir = dx >= 0 ? 1 : -1;
+          const push = (minDistX - absDx) * 0.42;
+          const dir = dx !== 0 ? Math.sign(dx) : i % 2 === 0 ? 1 : -1;
           a.x = Math.max(leftBound, Math.min(rightBound, a.x - dir * push));
           b.x = Math.max(leftBound, Math.min(rightBound, b.x + dir * push));
+
+          if (absDx < 48) {
+            const zDir = b.footY >= a.footY ? 1 : -1;
+            const zPush = (minDistZ - dz) * 0.25;
+            a.footY = Math.max(
+              this.floorMinY,
+              Math.min(this.floorMaxY, a.footY - zDir * zPush)
+            );
+            b.footY = Math.max(
+              this.floorMinY,
+              Math.min(this.floorMaxY, b.footY + zDir * zPush)
+            );
+          }
         }
       }
     }
@@ -2082,12 +2184,15 @@ export class FreeForAllEngine {
           !f.moveHasHit &&
           f.actionTimer < 0.075))
     ) {
-      f.action = 'GUARD';
-      f.actionTimer = 0;
-      f.actionDuration = 0.22;
-      f.vx = 0;
-      f.vz = 0;
+      if (f.action !== 'GUARD') {
+        f.action = 'GUARD';
+        f.actionTimer = 0;
+        f.actionDuration = 0.22;
+        f.vx = 0;
+        f.vz = 0;
+      }
       f.canCancelWindow = 0;
+      this.applyPhysics(f, dt, 1450);
       return;
     }
 
@@ -2119,7 +2224,11 @@ export class FreeForAllEngine {
       f.action === 'VICTORY';
 
     if (isBusy) {
-      this.applyPhysics(f, dt, f.action === 'HURT' ? 1400 : 1900);
+      this.applyPhysics(
+        f,
+        dt,
+        f.action === 'GUARD' ? 1450 : f.action === 'HURT' ? 1400 : 1900
+      );
 
       // Hit-cancel window (~260ms)
       if (
@@ -2237,8 +2346,8 @@ export class FreeForAllEngine {
 
       f.x = Math.max(leftBound, Math.min(rightBound, f.x + f.vx * dt));
       f.footY = Math.max(
-        FFA_FLOOR_MIN_Y,
-        Math.min(FFA_FLOOR_MAX_Y, f.footY + f.vz * dt)
+        this.floorMinY,
+        Math.min(this.floorMaxY, f.footY + f.vz * dt)
       );
     } else {
       // Mid-air horizontal control
@@ -2321,6 +2430,7 @@ export class FreeForAllEngine {
     f.actionTimer = isCancel ? spec.startup * 0.35 : 0;
     f.actionDuration = spec.startup + spec.active + spec.recovery;
     f.moveHasHit = false;
+    f.alreadyHitIds.clear();
     f.canCancelWindow = 0;
     if (action === 'PUNCH') {
       f.chainPunchCount = isCancel ? f.chainPunchCount + 1 : 1;
@@ -2474,16 +2584,18 @@ export class FreeForAllEngine {
       }
     }
 
-    // 3. 2.5D Approach & Depth Alignment
-    const desiredRange = 102;
+    // 3. 2.5D Approach & Depth Alignment (with subtle per-CPU lane bias to avoid center piling)
+    const desiredRange = 104;
     if (absDx > desiredRange) {
       inp.held[forwardKey] = true;
-    } else if (absDx < 52 && Math.random() < 0.35) {
+    } else if (absDx < 62) {
       inp.held[dx >= 0 ? 'left' : 'right'] = true;
     }
 
-    if (absDz > 22) {
-      inp.held[dz > 0 ? 'down' : 'up'] = true;
+    const laneBias = ((f.slotIndex % 3) - 1) * 14;
+    const adjDz = target.footY + laneBias - f.footY;
+    if (Math.abs(adjDz) > 20) {
+      inp.held[adjDz > 0 ? 'down' : 'up'] = true;
     } else if (absDx > 240 && Math.random() < 0.25) {
       inp.held[brain.strafeSign > 0 ? 'down' : 'up'] = true;
     }
@@ -2622,6 +2734,7 @@ export class FreeForAllEngine {
     f.action = 'SPECIAL_1';
     f.actionTimer = 0;
     f.moveHasHit = false;
+    f.alreadyHitIds.clear();
     f.canCancelWindow = 0;
     f.chainPunchCount = 0;
     f.vx = 0;
@@ -2654,7 +2767,7 @@ export class FreeForAllEngine {
           footY: f.footY,
           vx: f.facing * (760 + (i % 2) * 55),
           facing: f.facing,
-          delay: i * 0.1,
+          delay: i * 0.125,
           age: 0,
           hitDone: false,
           squeakPlayed: false,
@@ -2691,9 +2804,9 @@ export class FreeForAllEngine {
           x: camCenterX,
           y: 112,
           facing: tx >= camCenterX ? 1 : -1,
-          aimDuration: 0.4,
+          aimDuration: 0.47,
         },
-        { mount: 'right', x: camRight - 76, y: 210, facing: -1, aimDuration: 0.46 },
+        { mount: 'right', x: camRight - 76, y: 210, facing: -1, aimDuration: 0.6 },
       ];
 
       for (const cam of camConfigs) {
@@ -2777,6 +2890,8 @@ export class FreeForAllEngine {
     f.meter = 0;
     f.action = 'SPECIAL_2';
     f.actionTimer = 0;
+    f.moveHasHit = false;
+    f.alreadyHitIds.clear();
     f.canCancelWindow = 0;
     f.chainPunchCount = 0;
     f.vx = 0;
@@ -2784,13 +2899,22 @@ export class FreeForAllEngine {
     f.scaleX = 1.15;
     f.scaleY = 1.08;
 
-    this.superFreezeTimer = 0.4;
-    this.superCasterIdx = f.slotIndex;
-    this.screenFlashAlpha = 0.62;
-    this.screenFlashColor = f.config.accentColor;
-    this.superFlashBanner = `SUPER! ${f.config.special2.name}!`;
+    // ZERO Super Freeze in FFA: fluid 60 FPS action + local burst ring + compact 1.2s top banner
+    this.superFlashBanner = `★ ${f.config.shortName}: ${f.config.special2.name}! ★`;
+    this.superBannerTimer = 1.2;
     this.playSfx('super');
-    this.triggerShake(0.35, 10);
+    this.triggerShake(0.2, 7);
+    this.vfxList.push({
+      id: this.nextVfxId++,
+      kind: 'SUPER_RING',
+      ownerIdx: f.slotIndex,
+      x: f.x,
+      footY: f.footY,
+      y: f.footY + f.airOffsetY - 108,
+      age: 0,
+      duration: 0.26,
+      color: f.config.accentColor,
+    });
 
     const target = this.getClosestLivingOpponent(f, false);
     const tx = target ? target.x : f.x + f.facing * 260;
@@ -2825,8 +2949,8 @@ export class FreeForAllEngine {
           orbitRadius: 75 + (i % 3) * 28,
           phase: i * 0.12,
           life: 0,
-          maxLife: 1.55,
-          hitTimer: 0.14 + i * 0.11,
+          maxLife: 1.65,
+          hitTimer: 0.14 + i * 0.125,
           hitsRemaining: i < 6 ? 1 : 0,
           facing: fromLeft ? 1 : -1,
           scale: 0.92 + (i % 3) * 0.12,
@@ -2907,7 +3031,7 @@ export class FreeForAllEngine {
         maxLife: 1.9,
       });
     } else if (f.config.id === 'angolek') {
-      f.actionDuration = 0.82;
+      f.actionDuration = 0.95;
       f.diveDir = f.facing;
       f.diveHitCooldown = 0;
       f.diveHitsLanded = 0;
@@ -3066,7 +3190,7 @@ export class FreeForAllEngine {
         });
         if (hit !== 'none') {
           attacker.diveHitsLanded += 1;
-          attacker.diveHitCooldown = 0.075;
+          attacker.diveHitCooldown = 0.125;
           this.triggerShake(isFinal ? 0.28 : 0.12, isFinal ? 12 : 7);
           this.vfxList.push({
             id: this.nextVfxId++,
@@ -3201,6 +3325,16 @@ export class FreeForAllEngine {
 
       if (!this.boxesOverlap(box, defBox)) continue;
 
+      if (!hitInfo.isSpecial || hitInfo.hitType === 'stamp') {
+        if (attacker.alreadyHitIds.has(defender.slotIndex)) continue;
+        attacker.alreadyHitIds.add(defender.slotIndex);
+      } else {
+        const nowSec = performance.now() / 1000;
+        const lastT = attacker.lastSpecialHitTime.get(defender.slotIndex) ?? -10;
+        if (nowSec - lastT < 0.12) continue;
+        attacker.lastSpecialHitTime.set(defender.slotIndex, nowSec);
+      }
+
       const sparkX =
         (Math.max(box.left, defBox.left) + Math.min(box.right, defBox.right)) *
         0.5;
@@ -3255,7 +3389,7 @@ export class FreeForAllEngine {
           footY: defender.footY,
           y: sparkY,
           age: 0,
-          duration: 0.24,
+          duration: 0.17,
           scale: 1.35,
           rotation: Math.random() * Math.PI * 2,
           isGuard: false,
@@ -3267,7 +3401,10 @@ export class FreeForAllEngine {
       defender.action = 'GUARD';
       defender.actionTimer = 0;
       defender.actionDuration = 0.22;
-      defender.vx = pushDir * 85;
+      defender.vx = pushDir * (hitInfo.isHeavy || hitInfo.isSpecial ? 350 : 255);
+      if (attacker.grounded) {
+        attacker.vx = -pushDir * 105;
+      }
       defender.meter = Math.min(100, defender.meter + 8);
       if (!hitInfo.isSpecial) {
         attacker.meter = Math.min(
@@ -3371,7 +3508,7 @@ export class FreeForAllEngine {
       footY: defender.footY,
       y: sparkY,
       age: 0,
-      duration: hitInfo.isHeavy ? 0.24 : 0.18,
+      duration: hitInfo.isHeavy ? 0.175 : 0.16,
       scale: hitInfo.isHeavy ? 1.35 : 0.95,
       rotation: Math.random() * Math.PI * 2,
     });
@@ -3450,15 +3587,16 @@ export class FreeForAllEngine {
 
     // Pick safest open point among 12 candidate spots maximizing distance to nearest living fighter
     let bestX = this.stageWorldWidth * 0.5;
-    let bestY = (FFA_FLOOR_MIN_Y + FFA_FLOOR_MAX_Y) * 0.5;
+    let bestY = (this.floorMinY + this.floorMaxY) * 0.5;
     let bestMinDist = -1;
 
+    const spanZ = Math.max(40, this.floorMaxY - this.floorMinY - 48);
     for (let c = 0; c < 12; c++) {
       const cx = leftBound + Math.random() * Math.max(100, rightBound - leftBound);
       const cy =
-        FFA_FLOOR_MIN_Y +
+        this.floorMinY +
         24 +
-        Math.random() * (FFA_FLOOR_MAX_Y - FFA_FLOOR_MIN_Y - 48);
+        Math.random() * spanZ;
 
       let minDist = Infinity;
       for (const other of this.fighters) {
@@ -3493,6 +3631,8 @@ export class FreeForAllEngine {
     f.spinAngle = 0;
     f.scaleX = 1;
     f.scaleY = 1;
+    f.alreadyHitIds.clear();
+    f.lastSpecialHitTime.clear();
 
     for (let i = 0; i < 10; i++) {
       const angle = (i / 10) * Math.PI * 2;
@@ -3605,7 +3745,15 @@ export class FreeForAllEngine {
     for (const v of this.vfxList) {
       if (v.kind === 'HIT_SPARK') {
         v.age += rawDt;
-        if (v.age >= v.duration) removed = true;
+        if (v.age >= v.duration) {
+          removed = true;
+          if (this.online?.role === 'guest') {
+            if (this.expiredGuestSparkIds.size > 200) {
+              this.expiredGuestSparkIds.clear();
+            }
+            this.expiredGuestSparkIds.add(v.id);
+          }
+        }
       }
     }
     if (removed) {
@@ -3878,7 +4026,7 @@ export class FreeForAllEngine {
           });
           if (hit !== 'none') {
             v.hitsRemaining -= 1;
-            v.hitCooldown = 0.08;
+            v.hitCooldown = 0.125;
             this.triggerShake(0.24, 11);
           }
         }
@@ -4124,7 +4272,7 @@ export class FreeForAllEngine {
           });
           if (hit !== 'none') {
             v.hitsRemaining -= 1;
-            v.hitCooldown = 0.085;
+            v.hitCooldown = 0.125;
             this.triggerShake(0.3, 13);
           }
         }
@@ -4188,6 +4336,18 @@ export class FreeForAllEngine {
       if (v.kind === 'FEATHER_BURST') {
         v.age += dt;
         v.rotation += v.vRot * dt;
+        if (v.age < v.duration) next.push(v);
+        continue;
+      }
+
+      if (v.kind === 'SUPER_RING') {
+        v.age += dt;
+        const owner = this.fighters[v.ownerIdx];
+        if (owner) {
+          v.x = owner.x;
+          v.footY = owner.footY;
+          v.y = owner.footY + owner.airOffsetY - 108;
+        }
         if (v.age < v.duration) next.push(v);
       }
     }
@@ -4274,7 +4434,7 @@ export class FreeForAllEngine {
       if (m.kind === 'leaf') {
         m.x += m.vx * dt;
         m.y += (m.vy + Math.sin(m.phase) * 18) * dt;
-        if (m.x > CANVAS_WIDTH + 24 || m.y > FFA_FLOOR_MAX_Y) {
+        if (m.x > CANVAS_WIDTH + 24 || m.y > this.floorMaxY) {
           m.x = -20 - Math.random() * 140;
           m.y = 40 + Math.random() * 340;
         }
@@ -4295,7 +4455,12 @@ export class FreeForAllEngine {
       } else {
         m.x += m.vx * dt;
         m.y += m.vy * dt;
-        if (m.y < 100 || m.x < 700 || m.x > CANVAS_WIDTH) {
+        if (this.stageId === 'estacionamento') {
+          if (m.y < 80 || m.x < 10 || m.x > CANVAS_WIDTH - 10) {
+            m.x = 60 + Math.random() * (CANVAS_WIDTH - 120);
+            m.y = 480 + Math.random() * 140;
+          }
+        } else if (m.y < 100 || m.x < 700 || m.x > CANVAS_WIDTH) {
           m.x = 880 + Math.random() * 380;
           m.y = 480 + Math.random() * 140;
         }
@@ -4384,25 +4549,6 @@ export class FreeForAllEngine {
       }
     }
 
-    // Super freeze backdrop
-    if (this.superFreezeTimer > 0) {
-      ctx.fillStyle = 'rgba(4, 8, 22, 0.72)';
-      ctx.fillRect(camX, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-      const caster =
-        this.superCasterIdx !== null ? this.fighters[this.superCasterIdx] : null;
-      if (caster) {
-        const ringT = 1 - this.superFreezeTimer / 0.4;
-        const radius = 60 + ringT * 260;
-        ctx.save();
-        ctx.strokeStyle = caster.config.accentColor;
-        ctx.lineWidth = 8;
-        ctx.beginPath();
-        ctx.arc(caster.x, caster.footY + caster.airOffsetY - 120, radius, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
     // 2. Back PPT slides
     for (const v of this.vfxList) {
       if (v.kind === 'PPT' && v.layer === 'back') this.drawVfxItem(v);
@@ -4423,9 +4569,8 @@ export class FreeForAllEngine {
 
     for (const f of this.fighters) {
       if (f.isDead && f.respawnTimer < RESPAWN_DELAY - 1.2) continue;
-      const isCaster = this.superFreezeTimer > 0 && this.superCasterIdx === f.slotIndex;
       drawQueue.push({
-        sortY: isCaster ? 9999 : f.footY,
+        sortY: f.footY,
         priority: f.isHuman ? 2 : 1,
         draw: () => this.renderFighter(f),
       });
@@ -4849,6 +4994,36 @@ export class FreeForAllEngine {
       ctx.translate(Math.round(v.x), Math.round(v.y));
       ctx.rotate(v.rotation);
       ctx.drawImage(cell.canvas, Math.round(-size / 2), Math.round(-size / 2), size, size);
+      ctx.restore();
+      return;
+    }
+
+    if (v.kind === 'SUPER_RING') {
+      // Pure pixel stepped burst strictly around caster — no smooth anti-aliased circle or screen freeze!
+      const p = Math.min(1, v.age / Math.max(0.01, v.duration));
+      const rx = Math.round(v.x);
+      const ry = Math.round(v.y);
+      const r = Math.round((32 + p * 84) / 4) * 4;
+      const inner = Math.round((r * 0.64) / 4) * 4;
+      const alpha = Math.max(0, 1 - p);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const steps = 16;
+      for (let i = 0; i < steps; i++) {
+        const ang = (i / steps) * Math.PI * 2 + p * 0.5;
+        const px = Math.round((rx + Math.cos(ang) * r) / 4) * 4;
+        const py = Math.round((ry + Math.sin(ang) * r) / 4) * 4;
+        ctx.fillStyle = i % 2 === 0 ? v.color : '#fef08a';
+        ctx.fillRect(px - 4, py - 4, 8, 8);
+      }
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const px = Math.round((rx + Math.cos(ang) * inner) / 4) * 4;
+        const py = Math.round((ry + Math.sin(ang) * inner) / 4) * 4;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(px - 2, py - 2, 4, 4);
+      }
       ctx.restore();
     }
   }

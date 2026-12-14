@@ -780,6 +780,7 @@ export async function loadAndProcessAssets(
     escritorio: ASSET_URLS.arenaEscritorio,
     torii_dia: ASSET_URLS.arenaToriiDia,
     torii_noite: ASSET_URLS.arenaToriiNoite,
+    estacionamento: ASSET_URLS.arenaKwid,
     kwid: ASSET_URLS.arenaKwid,
   };
 
@@ -801,6 +802,7 @@ export async function loadAndProcessAssets(
       escritorio: arenaEscritorio,
       torii_dia: arenaToriiDia,
       torii_noite: arenaToriiNoite,
+      estacionamento: arenaKwid,
       kwid: arenaKwid,
     },
     arenaUrls16: arenaUrls32,

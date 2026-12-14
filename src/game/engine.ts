@@ -81,6 +81,8 @@ interface RuntimeFighter {
   scaleX: number;
   scaleY: number;
   spinAngle: number;
+  alreadyHitIds: Set<number>;
+  lastSpecialHitTime: Map<number, number>;
 }
 
 interface KwidTarget {
@@ -318,6 +320,7 @@ interface FeatherBurstEntity {
 interface GuestInterpolatedVfx extends NetVfxState {
   renderX: number;
   renderY: number;
+  localAge?: number;
 }
 
 type VfxEntity =
@@ -555,6 +558,23 @@ export class OfficeFighterEngine {
       return;
     }
 
+    if (this.stageId === 'estacionamento') {
+      // Warm afternoon sunlight dust motes drifting lazily over the parking lot
+      for (let i = 0; i < 16; i++) {
+        this.ambientMotes.push({
+          x: 60 + Math.random() * (CANVAS_WIDTH - 120),
+          y: 110 + Math.random() * 480,
+          vx: -10 + Math.random() * 20,
+          vy: -8 - Math.random() * 14,
+          size: 3 + (i % 3),
+          kind: 'warm',
+          alpha: 0.22 + Math.random() * 0.28,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      return;
+    }
+
     // Default Office Arena: cold AC mist left + warm sun motes right
     for (let i = 0; i < 28; i++) {
       const cold = i < 16;
@@ -666,6 +686,8 @@ export class OfficeFighterEngine {
       scaleX: 1,
       scaleY: 1,
       spinAngle: 0,
+      alreadyHitIds: new Set<number>(),
+      lastSpecialHitTime: new Map<number, number>(),
     };
   }
 
@@ -799,6 +821,8 @@ export class OfficeFighterEngine {
     f.diveHitCooldown = 0;
     f.diveHitsLanded = 0;
     f.diveBaseY = this.getGroundY();
+    f.alreadyHitIds.clear();
+    f.lastSpecialHitTime.clear();
   }
 
   public start(): void {
@@ -1239,21 +1263,29 @@ export class OfficeFighterEngine {
     for (const old of this.remoteVfx) {
       prevById.set(old.id, old);
     }
-    this.remoteVfx = pkt.vfx.map((item) => {
-      const prev = prevById.get(item.id);
-      if (prev && Math.hypot(item.x - prev.renderX, item.y - prev.renderY) < 280) {
+    this.remoteVfx = pkt.vfx
+      .filter((item) => {
+        if (item.t !== 4) return true;
+        const prev = prevById.get(item.id);
+        return !prev || (prev.localAge ?? 0) < 0.18;
+      })
+      .map((item) => {
+        const prev = prevById.get(item.id);
+        if (prev && Math.hypot(item.x - prev.renderX, item.y - prev.renderY) < 280) {
+          return {
+            ...item,
+            renderX: prev.renderX,
+            renderY: prev.renderY,
+            localAge: prev.localAge ?? 0,
+          };
+        }
         return {
           ...item,
-          renderX: prev.renderX,
-          renderY: prev.renderY,
+          renderX: item.x,
+          renderY: item.y,
+          localAge: 0,
         };
-      }
-      return {
-        ...item,
-        renderX: item.x,
-        renderY: item.y,
-      };
-    });
+      });
 
     // Play synchronized Web Audio retro SFX on Guest!
     if (pkt.sfxQueue && pkt.sfxQueue.length > 0) {
@@ -1279,9 +1311,22 @@ export class OfficeFighterEngine {
     }
     this.cameraX += (this.targetCameraX - this.cameraX) * lerpFactor;
 
+    let pruneGuestSpark = false;
     for (const v of this.remoteVfx) {
       v.renderX += (v.x - v.renderX) * lerpFactor;
       v.renderY += (v.y - v.renderY) * lerpFactor;
+      if (v.t === 4) {
+        v.localAge = (v.localAge ?? 0) + dt;
+        v.alpha = Math.max(0, 1 - v.localAge / 0.17);
+        if (v.localAge >= 0.18) {
+          pruneGuestSpark = true;
+        }
+      }
+    }
+    if (pruneGuestSpark) {
+      this.remoteVfx = this.remoteVfx.filter(
+        (v) => v.t !== 4 || (v.localAge ?? 0) < 0.18
+      );
     }
 
     if (this.shakeTimer > 0) {
@@ -1909,6 +1954,7 @@ export class OfficeFighterEngine {
     f.actionTimer = isCancel ? spec.startup * 0.35 : 0;
     f.actionDuration = spec.startup + spec.active + spec.recovery;
     f.moveHasHit = false;
+    f.alreadyHitIds.clear();
     f.canCancelWindow = 0;
     f.crouchKickActive = action === 'KICK' && isCrouchKick && f.grounded;
     if (action === 'PUNCH') {
@@ -1931,6 +1977,7 @@ export class OfficeFighterEngine {
     f.action = 'SPECIAL_1';
     f.actionTimer = 0;
     f.moveHasHit = false;
+    f.alreadyHitIds.clear();
     f.canCancelWindow = 0;
     f.chainPunchCount = 0;
     f.crouchKickActive = false;
@@ -1967,7 +2014,7 @@ export class OfficeFighterEngine {
           y: gy + 4,
           vx: f.facing * (760 + (i % 2) * 55),
           facing: f.facing,
-          delay: i * 0.1,
+          delay: i * 0.125,
           age: 0,
           hitDone: false,
           squeakPlayed: false,
@@ -2007,9 +2054,9 @@ export class OfficeFighterEngine {
           x: camCenterX,
           y: 112,
           facing: tx >= camCenterX ? 1 : -1,
-          aimDuration: 0.4,
+          aimDuration: 0.47,
         },
-        { mount: 'right', x: camRight - 76, y: 210, facing: -1, aimDuration: 0.46 },
+        { mount: 'right', x: camRight - 76, y: 210, facing: -1, aimDuration: 0.6 },
       ];
 
       for (const cam of camConfigs) {
@@ -2095,6 +2142,8 @@ export class OfficeFighterEngine {
     f.meter = 0;
     f.action = 'SPECIAL_2';
     f.actionTimer = 0;
+    f.moveHasHit = false;
+    f.alreadyHitIds.clear();
     f.canCancelWindow = 0;
     f.chainPunchCount = 0;
     f.crouchKickActive = false;
@@ -2144,8 +2193,8 @@ export class OfficeFighterEngine {
           orbitRadius: 75 + (i % 3) * 28,
           phase: i * 0.12,
           life: 0,
-          maxLife: 1.55,
-          hitTimer: 0.14 + i * 0.11,
+          maxLife: 1.65,
+          hitTimer: 0.14 + i * 0.125,
           hitsRemaining: i < 6 ? 1 : 0,
           facing: fromLeft ? 1 : -1,
           scale: 0.92 + (i % 3) * 0.12,
@@ -2242,7 +2291,7 @@ export class OfficeFighterEngine {
     } else if (f.config.id === 'angolek') {
       // ANGOLEK — Super: "VOO RASANTE"
       // Lifts ~54px above GROUND_Y in horizontal flying dive pose [9] with Wind Cone ahead & Feather Bursts!
-      f.actionDuration = 0.82;
+      f.actionDuration = 0.95;
       f.diveDir = f.facing;
       f.diveHitCooldown = 0;
       f.diveHitsLanded = 0;
@@ -2419,7 +2468,7 @@ export class OfficeFighterEngine {
         });
         if (hit !== 'none') {
           attacker.diveHitsLanded += 1;
-          attacker.diveHitCooldown = 0.075;
+          attacker.diveHitCooldown = 0.125;
           this.triggerShake(isFinal ? 0.28 : 0.12, isFinal ? 12 : 7);
           this.vfxList.push({
             id: this.nextVfxId++,
@@ -2585,6 +2634,16 @@ export class OfficeFighterEngine {
         bottom: this.kwid.y,
       };
       if (this.boxesOverlap(box, kwidBox)) {
+        const kwidId = 99;
+        if (!hitInfo.isSpecial || hitInfo.hitType === 'stamp') {
+          if (attacker.alreadyHitIds.has(kwidId)) return 'none';
+          attacker.alreadyHitIds.add(kwidId);
+        } else {
+          const nowSec = performance.now() / 1000;
+          const lastT = attacker.lastSpecialHitTime.get(kwidId) ?? -10;
+          if (nowSec - lastT < 0.12) return 'none';
+          attacker.lastSpecialHitTime.set(kwidId, nowSec);
+        }
         const sparkX =
           (Math.max(box.left, kwidBox.left) + Math.min(box.right, kwidBox.right)) *
           0.5;
@@ -2614,6 +2673,16 @@ export class OfficeFighterEngine {
     };
 
     if (!this.boxesOverlap(box, defBox)) return 'none';
+
+    if (!hitInfo.isSpecial || hitInfo.hitType === 'stamp') {
+      if (attacker.alreadyHitIds.has(defender.slot)) return 'none';
+      attacker.alreadyHitIds.add(defender.slot);
+    } else {
+      const nowSec = performance.now() / 1000;
+      const lastT = attacker.lastSpecialHitTime.get(defender.slot) ?? -10;
+      if (nowSec - lastT < 0.12) return 'none';
+      attacker.lastSpecialHitTime.set(defender.slot, nowSec);
+    }
 
     const sparkX =
       (Math.max(box.left, defBox.left) + Math.min(box.right, defBox.right)) * 0.5;
@@ -2703,7 +2772,7 @@ export class OfficeFighterEngine {
           x: sparkX,
           y: sparkY,
           age: 0,
-          duration: 0.24,
+          duration: 0.17,
           scale: 1.35,
           rotation: Math.random() * Math.PI * 2,
           isGuard: false,
@@ -2821,7 +2890,7 @@ export class OfficeFighterEngine {
       x: sparkX,
       y: sparkY,
       age: 0,
-      duration: hitInfo.isHeavy ? 0.24 : 0.18,
+      duration: hitInfo.isHeavy ? 0.175 : 0.16,
       scale: hitInfo.isHeavy ? 1.35 : 0.95,
       rotation: Math.random() * Math.PI * 2,
     });
@@ -2931,7 +3000,7 @@ export class OfficeFighterEngine {
       x: sparkX,
       y: sparkY,
       age: 0,
-      duration: hitInfo.isHeavy ? 0.24 : 0.18,
+      duration: hitInfo.isHeavy ? 0.175 : 0.16,
       scale: hitInfo.isHeavy ? 1.4 : 1.0,
       rotation: Math.random() * Math.PI * 2,
     });
@@ -3308,7 +3377,7 @@ export class OfficeFighterEngine {
           });
           if (hit !== 'none') {
             v.hitsRemaining -= 1;
-            v.hitCooldown = 0.08;
+            v.hitCooldown = 0.125;
             this.triggerShake(0.24, 11);
           }
         }
@@ -3630,7 +3699,7 @@ export class OfficeFighterEngine {
           });
           if (hit !== 'none') {
             v.hitsRemaining -= 1;
-            v.hitCooldown = 0.085;
+            v.hitCooldown = 0.125;
             this.triggerShake(0.3, 13);
           }
         }
@@ -4110,7 +4179,12 @@ export class OfficeFighterEngine {
       } else {
         m.x += m.vx * dt;
         m.y += m.vy * dt;
-        if (m.y < 100 || m.x < 700 || m.x > CANVAS_WIDTH) {
+        if (this.stageId === 'estacionamento') {
+          if (m.y < 80 || m.x < 10 || m.x > CANVAS_WIDTH - 10) {
+            m.x = 60 + Math.random() * (CANVAS_WIDTH - 120);
+            m.y = 480 + Math.random() * 140;
+          }
+        } else if (m.y < 100 || m.x < 700 || m.x > CANVAS_WIDTH) {
           m.x = 880 + Math.random() * 380;
           m.y = 480 + Math.random() * 140;
         }

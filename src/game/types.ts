@@ -14,7 +14,7 @@ export const FFA_DEPTH_TOLERANCE = 58; // ~23px on 288p grid
 export const FFA_KO_TARGET = 15;
 export const FFA_MAX_HP_RATIO = 0.7;
 
-export type StageId = 'escritorio' | 'torii_dia' | 'torii_noite';
+export type StageId = 'escritorio' | 'torii_dia' | 'torii_noite' | 'estacionamento';
 export type StageOptionId = StageId | 'random';
 
 export interface StageConfig {
@@ -23,6 +23,8 @@ export interface StageConfig {
   shortName: string;
   location: string;
   groundY: number;
+  floorMinY?: number;
+  floorMaxY?: number;
   imageUrl?: string;
   isRandom?: boolean;
 }
@@ -281,7 +283,8 @@ export interface NetFfaVfxItem {
     | 'CARAMELO'
     | 'SONIC_WAVE'
     | 'WIND_CONE'
-    | 'FEATHER_BURST';
+    | 'FEATHER_BURST'
+    | 'SUPER_RING';
   owner: number; // slotId 1..8
   x: number;
   y: number;
@@ -457,18 +460,21 @@ export interface GameAssets {
     escritorio: HTMLImageElement;
     torii_dia: HTMLImageElement;
     torii_noite: HTMLImageElement;
+    estacionamento: HTMLImageElement;
     kwid: HTMLImageElement;
   };
   arenaUrls16: {
     escritorio: string;
     torii_dia: string;
     torii_noite: string;
+    estacionamento: string;
     kwid: string;
   };
   arenaUrls32: {
     escritorio: string;
     torii_dia: string;
     torii_noite: string;
+    estacionamento: string;
     kwid: string;
   };
 }

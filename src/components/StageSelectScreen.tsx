@@ -329,6 +329,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           'escritorio',
           'torii_dia',
           'torii_noite',
+          'estacionamento',
           'escritorio',
           finalStage,
         ];
@@ -355,7 +356,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
             } else {
               finishLaunch(finalStage);
             }
-          }, stepIdx * 85);
+          }, stepIdx * 75);
           timersRef.current.push(t);
         });
       } else {
@@ -719,7 +720,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         </div>
 
         {/* LARGE CENTERED STAGE PREVIEW FRAME */}
-        <div className="relative w-[680px] h-[340px] border-4 border-amber-400 bg-[#070b18] shadow-[8px_8px_0_#000] overflow-hidden">
+        <div className="relative w-[680px] h-[324px] border-4 border-amber-400 bg-[#070b18] shadow-[8px_8px_0_#000] overflow-hidden">
           <img
             src={activePreviewUrl}
             alt={activeMeta.name}
@@ -783,8 +784,8 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           </div>
         </div>
 
-        {/* 4 CLICKABLE STAGE THUMBNAIL CARDS IN ONE ROW */}
-        <div className="w-full max-w-[1060px] grid grid-cols-4 gap-4">
+        {/* 5 CLICKABLE STAGE THUMBNAIL CARDS IN ONE ROW */}
+        <div className="w-full max-w-[1140px] grid grid-cols-5 gap-3">
           {STAGES_LIST.map((stage, idx) => {
             const active = cursor === idx;
             const thumbUrl = stage.isRandom
@@ -804,7 +805,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
                   }
                 }}
                 onClick={() => handleCardClick(idx)}
-                className={`relative text-left bg-[#090d1c] p-2 transition-transform duration-100 ${
+                className={`relative text-left bg-[#090d1c] p-1.5 transition-transform duration-100 ${
                   canControl ? 'cursor-pointer' : 'cursor-default'
                 } ${
                   active
@@ -813,7 +814,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
                 }`}
               >
                 {/* Thumbnail Box (16:9) */}
-                <div className="relative w-full h-[108px] bg-[#050814] border-2 border-black overflow-hidden">
+                <div className="relative w-full h-[96px] bg-[#050814] border-2 border-black overflow-hidden">
                   {thumbUrl ? (
                     <img
                       src={thumbUrl}
@@ -824,7 +825,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center bg-[#0d162c]">
                       <span
-                        className={`font-arcade text-[38px] leading-none arcade-text-shadow ${
+                        className={`font-arcade text-[34px] leading-none arcade-text-shadow ${
                           active ? 'text-yellow-300' : 'text-sky-300'
                         }`}
                       >
@@ -846,7 +847,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
                 {/* Card Label */}
                 <div className="mt-2 px-0.5">
                   <div
-                    className={`font-arcade text-[10px] truncate arcade-text-shadow-sm ${
+                    className={`font-arcade text-[9px] truncate arcade-text-shadow-sm ${
                       active ? 'text-yellow-300' : 'text-white'
                     }`}
                   >
