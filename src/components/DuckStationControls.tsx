@@ -97,6 +97,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
 
   const deckRef = useRef<HTMLDivElement | null>(null);
   const leftPadRef = useRef<HTMLDivElement | null>(null);
+  const rightDiamondRef = useRef<HTMLDivElement | null>(null);
   const selectBtnRef = useRef<HTMLButtonElement | null>(null);
   const analogBtnRef = useRef<HTMLButtonElement | null>(null);
   const pauseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -111,18 +112,19 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
   const leftTouchIdRef = useRef<number | null>(null);
   const dirsRef = useRef<DirectionState>(EMPTY_DIRS);
 
-  // Track independent multi-touch pointers & touch identifiers per face button
+  // Track independent multi-touch pointers & touch identifiers per face button (plus □+✕ bridge)
   const facePointersRef = useRef<Record<FaceActionKey, Set<number>>>({
     punch: new Set(),
     kick: new Set(),
     heavy: new Set(),
     special: new Set(),
   });
-  const faceTouchIdsRef = useRef<Record<FaceActionKey, Set<number>>>({
-    punch: new Set(),
-    kick: new Set(),
-    heavy: new Set(),
-    special: new Set(),
+  const rightTouchMapRef = useRef<Map<number, Set<FaceActionKey>>>(new Map());
+  const activeFaceRef = useRef<Record<FaceActionKey, boolean>>({
+    punch: false,
+    kick: false,
+    heavy: false,
+    special: false,
   });
 
   // Refs to latest callbacks/state so native touch listeners stay attached stably without dropping active holds
@@ -146,6 +148,34 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     setDirs(next);
   }, []);
 
+  const syncFaceStates = useCallback(() => {
+    const nextState: Record<FaceActionKey, boolean> = {
+      punch: facePointersRef.current.punch.size > 0,
+      kick: facePointersRef.current.kick.size > 0,
+      heavy: facePointersRef.current.heavy.size > 0,
+      special: facePointersRef.current.special.size > 0,
+    };
+
+    rightTouchMapRef.current.forEach((actions) => {
+      actions.forEach((act) => {
+        nextState[act] = true;
+      });
+    });
+
+    let changed = false;
+    (['punch', 'kick', 'heavy', 'special'] as const).forEach((act) => {
+      if (activeFaceRef.current[act] !== nextState[act]) {
+        activeFaceRef.current[act] = nextState[act];
+        onActionChangeRef.current(act, nextState[act]);
+        changed = true;
+      }
+    });
+
+    if (changed) {
+      setActiveFace(nextState);
+    }
+  }, []);
+
   const releaseAllVirtualInputs = useCallback(() => {
     leftPointerIdRef.current = null;
     leftTouchIdRef.current = null;
@@ -153,22 +183,12 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     setStickOffset({ x: 0, y: 0 });
 
     (['punch', 'kick', 'heavy', 'special'] as const).forEach((act) => {
-      const hadPointer = facePointersRef.current[act].size > 0;
-      const hadTouch = faceTouchIdsRef.current[act].size > 0;
       facePointersRef.current[act].clear();
-      faceTouchIdsRef.current[act].clear();
-      if (hadPointer || hadTouch) {
-        onActionChangeRef.current(act, false);
-      }
     });
-    setActiveFace({
-      punch: false,
-      kick: false,
-      heavy: false,
-      special: false,
-    });
+    rightTouchMapRef.current.clear();
+    syncFaceStates();
     setCenterPressed(null);
-  }, [applyDirs]);
+  }, [applyDirs, syncFaceStates]);
 
   // Clean up on unmount or window blur
   useEffect(() => {
@@ -311,52 +331,102 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     bind(leftPadRef.current, 'touchend', onLeftTouchEnd);
     bind(leftPadRef.current, 'touchcancel', onLeftTouchEnd);
 
-    // 3. Face Buttons (□ SOCO, △ PESADO, ○ ESP, ✕ CHUTE) — independent multi-touch per button
-    (['punch', 'kick', 'heavy', 'special'] as const).forEach((action) => {
-      const btn = faceBtnRefs.current[action];
-      if (!btn) return;
-      const onFaceTouchStart = (e: TouchEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const set = faceTouchIdsRef.current[action];
-        const wasInactive =
-          set.size === 0 && facePointersRef.current[action].size === 0;
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          set.add(e.changedTouches[i].identifier);
+    // 3. Face Diamond (□ SOCO, △ PESADO, ○ ESP, ✕ CHUTE + midpoint touch bridge between □ & ✕)
+    const resolveFaceActionsAtPoint = (
+      clientX: number,
+      clientY: number
+    ): Set<FaceActionKey> => {
+      const matched = new Set<FaceActionKey>();
+      const centers: Partial<
+        Record<FaceActionKey, { cx: number; cy: number; r: number }>
+      > = {};
+
+      (['punch', 'kick', 'heavy', 'special'] as const).forEach((action) => {
+        const el = faceBtnRefs.current[action];
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const r = Math.min(rect.width, rect.height) * 0.5;
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        centers[action] = { cx, cy, r };
+
+        if (Math.hypot(clientX - cx, clientY - cy) <= r * 1.1) {
+          matched.add(action);
         }
-        if (wasInactive && set.size > 0) {
-          onActionChangeRef.current(action, true);
-          setActiveFace((prev) => ({ ...prev, [action]: true }));
-        }
-      };
-      const onFaceTouchMove = (e: TouchEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-      };
-      const onFaceTouchEnd = (e: TouchEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const set = faceTouchIdsRef.current[action];
-        let removed = false;
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          if (set.delete(e.changedTouches[i].identifier)) {
-            removed = true;
+      });
+
+      // Check diagonal midpoint bridge corridor between □ (punch) and ✕ (kick)
+      const pCenter = centers.punch;
+      const kCenter = centers.kick;
+      if (pCenter && kCenter) {
+        const vx = kCenter.cx - pCenter.cx;
+        const vy = kCenter.cy - pCenter.cy;
+        const lenSq = vx * vx + vy * vy;
+        if (lenSq > 0) {
+          const t =
+            ((clientX - pCenter.cx) * vx + (clientY - pCenter.cy) * vy) / lenSq;
+          const projX = pCenter.cx + t * vx;
+          const projY = pCenter.cy + t * vy;
+          const perpDist = Math.hypot(clientX - projX, clientY - projY);
+          const avgR = (pCenter.r + kCenter.r) * 0.5;
+
+          if (t >= 0.2 && t <= 0.8 && perpDist <= avgR * 0.92) {
+            matched.add('punch');
+            matched.add('kick');
           }
         }
-        if (
-          removed &&
-          set.size === 0 &&
-          facePointersRef.current[action].size === 0
-        ) {
-          onActionChangeRef.current(action, false);
-          setActiveFace((prev) => ({ ...prev, [action]: false }));
+      }
+
+      return matched;
+    };
+
+    const onRightTouchStart = (e: TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const acts = resolveFaceActionsAtPoint(t.clientX, t.clientY);
+        if (acts.size > 0) {
+          rightTouchMapRef.current.set(t.identifier, acts);
         }
-      };
-      bind(btn, 'touchstart', onFaceTouchStart);
-      bind(btn, 'touchmove', onFaceTouchMove);
-      bind(btn, 'touchend', onFaceTouchEnd);
-      bind(btn, 'touchcancel', onFaceTouchEnd);
-    });
+      }
+      syncFaceStates();
+    };
+
+    const onRightTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      let dirty = false;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (!rightTouchMapRef.current.has(t.identifier)) continue;
+        const acts = resolveFaceActionsAtPoint(t.clientX, t.clientY);
+        if (acts.size > 0) {
+          rightTouchMapRef.current.set(t.identifier, acts);
+        } else {
+          rightTouchMapRef.current.delete(t.identifier);
+        }
+        dirty = true;
+      }
+      if (dirty) syncFaceStates();
+    };
+
+    const onRightTouchEnd = (e: TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      let dirty = false;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (rightTouchMapRef.current.delete(e.changedTouches[i].identifier)) {
+          dirty = true;
+        }
+      }
+      if (dirty) syncFaceStates();
+    };
+
+    bind(rightDiamondRef.current, 'touchstart', onRightTouchStart);
+    bind(rightDiamondRef.current, 'touchmove', onRightTouchMove);
+    bind(rightDiamondRef.current, 'touchend', onRightTouchEnd);
+    bind(rightDiamondRef.current, 'touchcancel', onRightTouchEnd);
 
     // 4. Center Buttons (SELECT, ANALOG, PAUSE)
     const bindCenterBtn = (
@@ -397,7 +467,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
     return () => {
       cleanups.forEach((fn) => fn());
     };
-  }, [applyDirs, layout, toggleAnalogMode, updateLeftFromPoint]);
+  }, [applyDirs, layout, syncFaceStates, toggleAnalogMode, updateLeftFromPoint]);
 
   // Desktop Mouse / Stylus pointer handlers (touch is handled 100% by native non-passive touch listeners above)
   const handleLeftPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -440,14 +510,8 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
       } catch {
         // ignore
       }
-      const set = facePointersRef.current[action];
-      const wasInactive =
-        set.size === 0 && faceTouchIdsRef.current[action].size === 0;
-      set.add(e.pointerId);
-      if (wasInactive) {
-        onActionChangeRef.current(action, true);
-        setActiveFace((prev) => ({ ...prev, [action]: true }));
-      }
+      facePointersRef.current[action].add(e.pointerId);
+      syncFaceStates();
     };
 
   const handleFaceUp =
@@ -455,13 +519,8 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
       if (e.pointerType === 'touch') return;
       e.preventDefault();
       e.stopPropagation();
-      const set = facePointersRef.current[action];
-      if (!set.has(e.pointerId)) return;
-      set.delete(e.pointerId);
-      if (set.size === 0 && faceTouchIdsRef.current[action].size === 0) {
-        onActionChangeRef.current(action, false);
-        setActiveFace((prev) => ({ ...prev, [action]: false }));
-      }
+      if (!facePointersRef.current[action].delete(e.pointerId)) return;
+      syncFaceStates();
     };
 
   const isPortrait = layout === 'portrait';
@@ -831,6 +890,7 @@ export const DuckStationControls: React.FC<DuckStationControlsProps> = ({
 
   const rightSection = (
     <div
+      ref={rightDiamondRef}
       onContextMenu={(e) => e.preventDefault()}
       style={baseTouchGuardStyle}
       className={`pointer-events-auto touch-none relative ${diamondSizeClass} shrink-0`}

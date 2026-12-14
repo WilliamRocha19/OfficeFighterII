@@ -18,6 +18,7 @@ import { sound } from '../game/sound';
 import {
   CPU_DIFFICULTY_LABELS,
   CpuDifficulty,
+  FFA_KO_TARGET,
   FighterId,
   GameAssets,
   GameMode,
@@ -51,6 +52,7 @@ interface SelectScreenProps {
   onlineSession?: OnlineSelectSession | null;
   onSecretUnlocked?: () => void;
   isOverlayOpen?: boolean;
+  ffaPlayerCount?: number;
 }
 
 interface SelectCoord {
@@ -181,6 +183,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   onlineSession,
   onSecretUnlocked,
   isOverlayOpen = false,
+  ffaPlayerCount = 4,
 }) => {
   const isOnline = Boolean(onlineSession);
   const isOnlineHost = onlineSession?.role === 'host';
@@ -189,6 +192,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const isTwoPlayer = isOnline || mode === 'PVP' || mode === 'BONUS_2P';
   const isArcadeCpu = !isOnline && mode === 'ARCADE_CPU';
   const isBonus1P = !isOnline && mode === 'BONUS_1P';
+  const isFfaOffline = !isOnline && mode === 'FFA_OFFLINE';
   const cpuDiffLabel = CPU_DIFFICULTY_LABELS[cpuDifficulty];
 
   // Cursors: P1 starts on (0,0) (Will), P2 starts on (3,0) (Paulo) in 2P modes
@@ -382,15 +386,15 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     };
   }, [isArcadeCpu, onConfirm, p1FighterId, p1Locked]);
 
-  // BONUS_1P: launch match cleanly after P1 confirms
+  // BONUS_1P & FFA_OFFLINE: launch next screen cleanly after P1 confirms
   useEffect(() => {
-    if (!isBonus1P || !p1Locked || !p1FighterId) return;
+    if ((!isBonus1P && !isFfaOffline) || !p1Locked || !p1FighterId) return;
     launchingRef.current = true;
     const timer = window.setTimeout(() => {
       onConfirm(p1FighterId, null);
     }, 640);
     return () => window.clearTimeout(timer);
-  }, [isBonus1P, onConfirm, p1FighterId, p1Locked]);
+  }, [isBonus1P, isFfaOffline, onConfirm, p1FighterId, p1Locked]);
 
   // PVP & BONUS_2P (Offline OR Online Host): launch match once both P1 and P2 confirm
   useEffect(() => {
@@ -949,23 +953,27 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       ? 'MODO ARCADE · 1P VS CPU'
       : mode === 'PVP'
         ? 'PVP LOCAL · 1P VS 2P'
-        : mode === 'BONUS_1P'
-          ? 'FASE BONUS · 1P VS KWID'
-          : 'FASE BONUS · 2P CO-OP';
+        : mode === 'FFA_OFFLINE'
+          ? `FREE-FOR-ALL · ${ffaPlayerCount} JOGADORES`
+          : mode === 'BONUS_1P'
+            ? 'FASE BONUS · 1P VS KWID'
+            : 'FASE BONUS · 2P CO-OP';
 
   const rightHeaderLabel = isBonus1P
     ? 'ALVO BONUS'
-    : isArcadeCpu
-      ? cpuSelecting
-        ? 'CPU ESCOLHENDO...'
+    : isFfaOffline
+      ? 'ARENA 2.5D'
+      : isArcadeCpu
+        ? cpuSelecting
+          ? 'CPU ESCOLHENDO...'
+          : p2Locked
+            ? `CPU • ${cpuDiffLabel}`
+            : `CPU • ${cpuDiffLabel}`
         : p2Locked
-          ? `CPU • ${cpuDiffLabel}`
-          : `CPU • ${cpuDiffLabel}`
-      : p2Locked
-        ? '2P PRONTO!'
-        : isOnlineGuest
-          ? 'VOCE (2P)'
-          : '2P SELECT';
+          ? '2P PRONTO!'
+          : isOnlineGuest
+            ? 'VOCE (2P)'
+            : '2P SELECT';
 
   const pingVal = onlineSession?.pingMs ?? null;
   const pingColor =
@@ -1266,9 +1274,66 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           )}
         </div>
 
-        {/* ================= RIGHT SIDE: 2P / CPU / KWID RED PANEL ================= */}
+        {/* ================= RIGHT SIDE: 2P / CPU / KWID / FFA RED PANEL ================= */}
         <div className="relative w-1/2 h-full overflow-hidden border-l border-slate-900">
-          {isBonus1P ? (
+          {isFfaOffline ? (
+            /* FREE-FOR-ALL OFFLINE SUMMARY PANEL */
+            <>
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(232deg, #3c0000 0%, #770000 32%, #cc1515 70%, #FF3333 100%)',
+                }}
+              />
+              <div
+                className="absolute inset-0 opacity-28"
+                style={{
+                  backgroundImage:
+                    'repeating-linear-gradient(26deg, rgba(255,255,255,0.2) 0px, rgba(255,255,255,0.2) 14px, transparent 14px, transparent 42px)',
+                }}
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(180deg, rgba(24,0,0,0.25) 0%, rgba(16,3,6,0.72) 55%, rgba(12,2,4,0.96) 100%)',
+                }}
+              />
+
+              <div className="relative z-10 w-full h-full pl-[210px] pr-6 py-8 flex flex-col items-end justify-center text-right gap-4">
+                <div className="w-full flex justify-end overflow-hidden">
+                  <PixelText
+                    text="FREE-FOR-ALL"
+                    nativeSize={16}
+                    scale={2.4}
+                    italic={true}
+                    slantStep={2}
+                    colors={['#FFFFFF', '#FEF08A', '#F97316']}
+                    outlineColor="#140406"
+                    shadowColor="#550000"
+                    shadowOffset={2}
+                    align="right"
+                  />
+                </div>
+
+                <div className="bg-[#120408]/90 border-[3px] border-amber-400 px-5 py-4 shadow-[6px_6px_0_#000] w-full max-w-[360px] flex flex-col gap-2.5">
+                  <div className="font-arcade text-[15px] text-yellow-300 arcade-text-shadow-sm tabular-nums">
+                    {ffaPlayerCount} JOGADORES
+                  </div>
+                  <div className="font-arcade text-[10px] text-white leading-relaxed">
+                    1 HUMANO + {ffaPlayerCount - 1} CPUs ALEATORIAS
+                  </div>
+                  <div className="font-arcade text-[10px] text-amber-300">
+                    CPU • {cpuDiffLabel}
+                  </div>
+                  <div className="border-t-2 border-red-900 pt-2 font-arcade text-[11px] text-cyan-300 tabular-nums">
+                    PRIMEIRO A {FFA_KO_TARGET} K.O.s VENCE!
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : isBonus1P ? (
             /* BONUS 1P: AUTOMATIC KWID BRANCO PANEL (FACING LEFT!) */
             <>
               <div

@@ -380,6 +380,78 @@ function isSkinTonePixel(
  *    - Lock 3: Shifts saturated colored clothes outside the skin band (58° < hue < 345°, s > 0.18)
  *              to an elegant contrasting tone (e.g. blue -> deep burgundy/wine) preserving original lightness.
  */
+const FFA_NEUTRAL_SHIRT_HUES = [212, 142, 282, 178, 326, 248, 96] as const;
+const FFA_COLOR_HUE_SHIFTS = [205, 75, 255, 110, 295, 165, 230] as const;
+
+function recolorCellsWithLocks(
+  cells: SpriteCell[],
+  neutralHue: number,
+  neutralSatBase: number,
+  neutralMaxLightSpan: number,
+  colorShiftDeg: number
+): SpriteCell[] {
+  return cells.map((cell) => {
+    const out = document.createElement('canvas');
+    out.width = cell.width;
+    out.height = cell.height;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return { canvas: out, width: cell.width, height: cell.height };
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(cell.canvas, 0, 0);
+
+    const imgData = ctx.getImageData(0, 0, out.width, out.height);
+    const d = imgData.data;
+
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+
+      const [h, s, l] = rgbToHsl(r, g, b);
+
+      // Lock 1A: Protect dark outlines and deep blacks (luminance < 0.16)
+      if (l < 0.16 || (r <= 42 && g <= 42 && b <= 42)) continue;
+
+      // Lock 1B: Protect ALL warm skin tones, highlights, shadows, beard & brown hair
+      if (isSkinTonePixel(r, g, b, h)) continue;
+
+      // Lock 2: Strictly achromatic/neutral clothing (white/gray shirts like Caio & Paulo)
+      if (
+        Math.abs(r - g) <= 12 &&
+        Math.abs(r - b) <= 12 &&
+        Math.abs(g - b) <= 12
+      ) {
+        const t = Math.max(0, Math.min(1, (l - 0.16) / 0.84));
+        const newL = 0.16 + Math.pow(t, 0.85) * neutralMaxLightSpan;
+        const newS = neutralSatBase + t * 0.1;
+        const [nr, ng, nb] = hslToRgb(neutralHue, newS, newL);
+        d[i] = nr;
+        d[i + 1] = ng;
+        d[i + 2] = nb;
+        continue;
+      }
+
+      // Lock 3: Saturated colored clothing strictly outside the warm skin band (58° < hue < 345°, s > 0.18)
+      if (h > 58 && h < 345 && s > 0.18) {
+        let shiftedHue = (h + colorShiftDeg) % 360;
+        if (shiftedHue >= 0 && shiftedHue <= 58) {
+          shiftedHue = (shiftedHue + 64) % 360;
+        }
+        const balancedSat = Math.min(0.84, s * 0.98);
+        const [nr, ng, nb] = hslToRgb(shiftedHue, balancedSat, l);
+        d[i] = nr;
+        d[i + 1] = ng;
+        d[i + 2] = nb;
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    return { canvas: out, width: cell.width, height: cell.height };
+  });
+}
+
 function createAltPaletteCells(
   cells: SpriteCell[],
   altPaletteMap?: Record<string, string>
@@ -398,23 +470,20 @@ function createAltPaletteCells(
     }
   }
 
-  const useExactMap = exactPairs.length > 0;
+  if (exactPairs.length > 0) {
+    return cells.map((cell) => {
+      const out = document.createElement('canvas');
+      out.width = cell.width;
+      out.height = cell.height;
+      const ctx = out.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return { canvas: out, width: cell.width, height: cell.height };
 
-  return cells.map((cell) => {
-    const out = document.createElement('canvas');
-    out.width = cell.width;
-    out.height = cell.height;
-    const ctx = out.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return { canvas: out, width: cell.width, height: cell.height };
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(cell.canvas, 0, 0);
 
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(cell.canvas, 0, 0);
+      const imgData = ctx.getImageData(0, 0, out.width, out.height);
+      const d = imgData.data;
 
-    const imgData = ctx.getImageData(0, 0, out.width, out.height);
-    const d = imgData.data;
-
-    if (useExactMap) {
-      // Layer 1: Exact CPS-2 hex swap with tolerance <= 6
       for (let i = 0; i < d.length; i += 4) {
         if (d[i + 3] === 0) continue;
         const r = d[i];
@@ -435,58 +504,42 @@ function createAltPaletteCells(
           }
         }
       }
-    } else {
-      // Layer 2: 3-Lock Skin-Safe & Outline-Safe Smart Recolor
-      for (let i = 0; i < d.length; i += 4) {
-        if (d[i + 3] === 0) continue;
-        const r = d[i];
-        const g = d[i + 1];
-        const b = d[i + 2];
 
-        const [h, s, l] = rgbToHsl(r, g, b);
+      ctx.putImageData(imgData, 0, 0);
+      return { canvas: out, width: cell.width, height: cell.height };
+    });
+  }
 
-        // Lock 1A: Protect dark outlines and deep blacks (luminance < 0.16)
-        if (l < 0.16 || (r <= 42 && g <= 42 && b <= 42)) continue;
+  return recolorCellsWithLocks(cells, 346, 0.2, 0.36, 135);
+}
 
-        // Lock 1B: Protect ALL warm skin tones, highlights, shadows, beard & brown hair
-        if (isSkinTonePixel(r, g, b, h)) continue;
+/**
+ * Generates up to 8 distinct skin-safe clothing palette variants for Free-For-All duplicate fighters.
+ * Variant 0 = original colors, Variant 1 = standard P2 alt palette, Variants 2..7 = distinct skin-safe tints.
+ */
+export function createSkinSafeVariantCells(
+  cells: SpriteCell[],
+  variantIdx: number,
+  altPaletteMap?: Record<string, string>
+): SpriteCell[] {
+  if (variantIdx <= 0) return cells;
+  if (variantIdx === 1) return createAltPaletteCells(cells, altPaletteMap);
 
-        // Lock 2: Strictly achromatic/neutral clothing (white/gray shirts like Caio & Paulo)
-        if (
-          Math.abs(r - g) <= 12 &&
-          Math.abs(r - b) <= 12 &&
-          Math.abs(g - b) <= 12
-        ) {
-          // Smooth monotonic lightness mapping [0.16..1.0] -> [0.16..0.52] in sober dark wine-charcoal
-          const t = Math.max(0, Math.min(1, (l - 0.16) / 0.84));
-          const newL = 0.16 + Math.pow(t, 0.85) * 0.36;
-          const newS = 0.2 + t * 0.08;
-          const [nr, ng, nb] = hslToRgb(346, newS, newL);
-          d[i] = nr;
-          d[i + 1] = ng;
-          d[i + 2] = nb;
-          continue;
-        }
+  const slot = (variantIdx - 2) % FFA_NEUTRAL_SHIRT_HUES.length;
+  const neutralHue = FFA_NEUTRAL_SHIRT_HUES[slot];
+  const colorShift = FFA_COLOR_HUE_SHIFTS[slot];
+  return recolorCellsWithLocks(cells, neutralHue, 0.36, 0.42, colorShift);
+}
 
-        // Lock 3: Saturated colored clothing strictly outside the warm skin band (58° < hue < 345°, s > 0.18)
-        if (h > 58 && h < 345 && s > 0.18) {
-          // +135° rotates blue (~215°) cleanly into deep burgundy/wine (~350°) and green (~120°) into royal indigo (~255°)
-          let shiftedHue = (h + 135) % 360;
-          if (shiftedHue >= 0 && shiftedHue <= 58) {
-            shiftedHue = (h + 195) % 360;
-          }
-          const balancedSat = Math.min(0.84, s * 0.98);
-          const [nr, ng, nb] = hslToRgb(shiftedHue, balancedSat, l);
-          d[i] = nr;
-          d[i + 1] = ng;
-          d[i + 2] = nb;
-        }
-      }
-    }
-
-    ctx.putImageData(imgData, 0, 0);
-    return { canvas: out, width: cell.width, height: cell.height };
-  });
+export function createSkinSafeCellDataUrl(
+  cell: SpriteCell | undefined,
+  variantIdx: number,
+  altPaletteMap?: Record<string, string>
+): string {
+  if (!cell) return '';
+  if (variantIdx <= 0) return cell.canvas.toDataURL('image/png');
+  const swapped = createSkinSafeVariantCells([cell], variantIdx, altPaletteMap)[0];
+  return swapped?.canvas.toDataURL('image/png') ?? '';
 }
 
 export async function loadAndProcessAssets(

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CombatHud } from './components/CombatHud';
 import { DuckStationControls } from './components/DuckStationControls';
+import { FfaOnlineSoonScreen, FfaSetupScreen } from './components/FfaScreens';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
 import {
   ControlsOverlay,
@@ -13,6 +14,7 @@ import { StageSelectScreen } from './components/StageSelectScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { VictoryScreen } from './components/VictoryScreen';
 import { OfficeFighterEngine } from './game/engine';
+import { FreeForAllEngine } from './game/ffaEngine';
 import { InputManager, PlayerActionKey } from './game/input';
 import { NetworkManager, sanitizeRoomCode } from './game/networkManager';
 import { sound } from './game/sound';
@@ -98,6 +100,7 @@ export default function App() {
   const [assets, setAssets] = useState<GameAssets | null>(null);
 
   const [mode, setMode] = useState<GameMode>('ARCADE_CPU');
+  const [ffaPlayerCount, setFfaPlayerCount] = useState<number>(4);
   const [p1Fighter, setP1Fighter] = useState<FighterId>('will');
   const [p2Fighter, setP2Fighter] = useState<FighterId | null>('paulo');
   const [selectedStage, setSelectedStage] = useState<StageId>('escritorio');
@@ -137,7 +140,7 @@ export default function App() {
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const engineRef = useRef<OfficeFighterEngine | null>(null);
+  const engineRef = useRef<OfficeFighterEngine | FreeForAllEngine | null>(null);
   const inputRef = useRef<InputManager | null>(null);
   const uiVirtualInputRef = useRef<VirtualUiInputHandler | null>(null);
 
@@ -229,10 +232,12 @@ export default function App() {
     };
   }, []);
 
-  // Context-sensitive SHIFT outside combat: opens/closes CONTROLES on Title, Lobby, Select, and Stage Select
+  // Context-sensitive SHIFT outside combat: opens/closes CONTROLES on Title, FFA Setup, Lobby, Select, and Stage Select
   useEffect(() => {
     const isPreMatchScreen =
       screen === 'TITLE' ||
+      screen === 'FFA_SETUP' ||
+      screen === 'FFA_ONLINE_SOON' ||
       screen === 'ONLINE_LOBBY' ||
       screen === 'SELECT' ||
       screen === 'STAGE_SELECT';
@@ -503,24 +508,42 @@ export default function App() {
     const input = new InputManager(routingMode);
     inputRef.current = input;
 
-    const engine = new OfficeFighterEngine({
-      canvas: canvasRef.current,
-      assets,
-      mode,
-      stageId: selectedStage,
-      cpuDifficulty,
-      p1Fighter,
-      p2Fighter,
-      input,
-      online: onlineRole ? { role: onlineRole, net } : null,
-      onHudUpdate: (snapshot) => {
-        setHudState(snapshot);
-      },
-      onMatchFinish: (result) => {
-        setMatchResult(result);
-        setScreen('VICTORY');
-      },
-    });
+    const engine =
+      mode === 'FFA_OFFLINE'
+        ? new FreeForAllEngine({
+            canvas: canvasRef.current,
+            assets,
+            stageId: selectedStage,
+            cpuDifficulty,
+            p1Fighter,
+            playerCount: ffaPlayerCount,
+            input,
+            onHudUpdate: (snapshot) => {
+              setHudState(snapshot);
+            },
+            onMatchFinish: (result) => {
+              setMatchResult(result);
+              setScreen('VICTORY');
+            },
+          })
+        : new OfficeFighterEngine({
+            canvas: canvasRef.current,
+            assets,
+            mode,
+            stageId: selectedStage,
+            cpuDifficulty,
+            p1Fighter,
+            p2Fighter,
+            input,
+            online: onlineRole ? { role: onlineRole, net } : null,
+            onHudUpdate: (snapshot) => {
+              setHudState(snapshot);
+            },
+            onMatchFinish: (result) => {
+              setMatchResult(result);
+              setScreen('VICTORY');
+            },
+          });
     engineRef.current = engine;
 
     input.attach({
@@ -575,6 +598,7 @@ export default function App() {
   }, [
     assets,
     cpuDifficulty,
+    ffaPlayerCount,
     matchSessionId,
     mode,
     net,
@@ -789,6 +813,8 @@ export default function App() {
     }
     if (
       (screen === 'TITLE' ||
+        screen === 'FFA_SETUP' ||
+        screen === 'FFA_ONLINE_SOON' ||
         screen === 'ONLINE_LOBBY' ||
         screen === 'SELECT' ||
         screen === 'STAGE_SELECT') &&
@@ -929,6 +955,14 @@ export default function App() {
                 onChangeCpuDifficulty={handleChangeCpuDifficulty}
                 onSelectMode={handleSelectMode}
                 onOpenOnlineLobby={handleOpenOnlineLobby}
+                onOpenFfaSetup={() => {
+                  setOutsideControlsOpen(false);
+                  setScreen('FFA_SETUP');
+                }}
+                onOpenFfaOnlineSoon={() => {
+                  setOutsideControlsOpen(false);
+                  setScreen('FFA_ONLINE_SOON');
+                }}
                 onOpenControls={() => setOutsideControlsOpen(true)}
                 isOverlayOpen={outsideControlsOpen}
                 isFullscreen={isFullscreen}
@@ -937,6 +971,50 @@ export default function App() {
                 onToggleMute={toggleMute}
                 touchControlsEnabled={touchControlsEnabled}
                 onToggleTouchControls={toggleTouchControls}
+                virtualInputRef={uiVirtualInputRef}
+              />
+            )}
+
+            {/* FREE-FOR-ALL OFFLINE PLAYER COUNT SETUP */}
+            {screen === 'FFA_SETUP' && assets && (
+              <FfaSetupScreen
+                assets={assets}
+                playerCount={ffaPlayerCount}
+                cpuDifficulty={cpuDifficulty}
+                onChangePlayerCount={setFfaPlayerCount}
+                onConfirm={() => {
+                  net.disconnect();
+                  setOnlineRole(null);
+                  setOnlinePingMs(null);
+                  setOpponentDisconnected(false);
+                  setMode('FFA_OFFLINE');
+                  setOutsideControlsOpen(false);
+                  setScreen('SELECT');
+                }}
+                onBack={() => setScreen('TITLE')}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                isMuted={isMuted}
+                onToggleMute={toggleMute}
+                touchControlsEnabled={touchControlsEnabled}
+                onToggleTouchControls={toggleTouchControls}
+                isOverlayOpen={outsideControlsOpen}
+                virtualInputRef={uiVirtualInputRef}
+              />
+            )}
+
+            {/* FREE-FOR-ALL ONLINE COMING SOON */}
+            {screen === 'FFA_ONLINE_SOON' && assets && (
+              <FfaOnlineSoonScreen
+                assets={assets}
+                onBack={() => setScreen('TITLE')}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                isMuted={isMuted}
+                onToggleMute={toggleMute}
+                touchControlsEnabled={touchControlsEnabled}
+                onToggleTouchControls={toggleTouchControls}
+                isOverlayOpen={outsideControlsOpen}
                 virtualInputRef={uiVirtualInputRef}
               />
             )}
@@ -966,8 +1044,15 @@ export default function App() {
                 mode={mode}
                 assets={assets}
                 cpuDifficulty={cpuDifficulty}
+                ffaPlayerCount={ffaPlayerCount}
                 onConfirm={handleConfirmFighters}
-                onBack={onlineRole ? exitOnlineToTitle : () => setScreen('TITLE')}
+                onBack={
+                  onlineRole
+                    ? exitOnlineToTitle
+                    : mode === 'FFA_OFFLINE'
+                      ? () => setScreen('FFA_SETUP')
+                      : () => setScreen('TITLE')
+                }
                 isFullscreen={isFullscreen}
                 onToggleFullscreen={toggleFullscreen}
                 isMuted={isMuted}
@@ -980,7 +1065,7 @@ export default function App() {
               />
             )}
 
-            {/* STAGE SELECT SCREEN (1P vs CPU, PVP Local & PVP Online) */}
+            {/* STAGE SELECT SCREEN (1P vs CPU, PVP Local, PVP Online & Free-For-All) */}
             {screen === 'STAGE_SELECT' && assets && (
               <StageSelectScreen
                 mode={mode}
@@ -988,6 +1073,7 @@ export default function App() {
                 p2Fighter={p2Fighter}
                 assets={assets}
                 cpuDifficulty={cpuDifficulty}
+                ffaPlayerCount={ffaPlayerCount}
                 onConfirmStage={handleConfirmStage}
                 onBack={
                   onlineRole === 'guest'
@@ -1006,8 +1092,10 @@ export default function App() {
               />
             )}
 
-            {/* DEDICATED CONTROLES SCREEN OUTSIDE COMBAT (SHIFT / SELECT on Title, Lobby, Select, Stage Select) */}
+            {/* DEDICATED CONTROLES SCREEN OUTSIDE COMBAT */}
             {(screen === 'TITLE' ||
+              screen === 'FFA_SETUP' ||
+              screen === 'FFA_ONLINE_SOON' ||
               screen === 'ONLINE_LOBBY' ||
               screen === 'SELECT' ||
               screen === 'STAGE_SELECT') &&
@@ -1088,8 +1176,13 @@ export default function App() {
                 {hudState?.showCommandList && !opponentDisconnected && (
                   <SpecialsOverlay
                     assets={assets}
+                    isFfaMode={mode === 'FFA_OFFLINE'}
                     activeFighters={
-                      p2Fighter ? [p1Fighter, p2Fighter] : [p1Fighter]
+                      mode === 'FFA_OFFLINE'
+                        ? [p1Fighter]
+                        : p2Fighter
+                          ? [p1Fighter, p2Fighter]
+                          : [p1Fighter]
                     }
                     onClose={() => engineRef.current?.setShowCommandList(false)}
                     virtualInputRef={uiVirtualInputRef}

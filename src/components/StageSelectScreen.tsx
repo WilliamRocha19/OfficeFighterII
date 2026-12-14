@@ -18,6 +18,7 @@ import { sound } from '../game/sound';
 import {
   CPU_DIFFICULTY_LABELS,
   CpuDifficulty,
+  FFA_KO_TARGET,
   FighterId,
   GameAssets,
   GameMode,
@@ -45,6 +46,7 @@ interface StageSelectScreenProps {
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
   onlineSession?: OnlineSelectSession | null;
   isOverlayOpen?: boolean;
+  ffaPlayerCount?: number;
 }
 
 export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
@@ -64,10 +66,12 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   virtualInputRef,
   onlineSession,
   isOverlayOpen = false,
+  ffaPlayerCount = 4,
 }) => {
   const isOnline = Boolean(onlineSession);
   const isOnlineHost = onlineSession?.role === 'host';
   const isOnlineGuest = onlineSession?.role === 'guest';
+  const isFfaOffline = !isOnline && mode === 'FFA_OFFLINE';
   const canControl = !isOnlineGuest;
   const cpuDiffLabel = CPU_DIFFICULTY_LABELS[cpuDifficulty];
 
@@ -366,9 +370,11 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
 
   const modeTag = isOnline
     ? 'PVP ONLINE · LUTA'
-    : mode === 'ARCADE_CPU'
-      ? `1P VS CPU • ${cpuDiffLabel}`
-      : 'PVP LOCAL · 1P VS 2P';
+    : isFfaOffline
+      ? `FREE-FOR-ALL · ${ffaPlayerCount} JOGADORES · CPU ${cpuDiffLabel}`
+      : mode === 'ARCADE_CPU'
+        ? `1P VS CPU • ${cpuDiffLabel}`
+        : 'PVP LOCAL · 1P VS 2P';
 
   return (
     <div className="relative w-[1280px] h-[720px] overflow-hidden flex flex-col bg-[#050814] select-none">
@@ -497,27 +503,40 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
             )}
           </div>
 
-          {/* P2 / CPU Selected Fighter Mini Chip */}
-          <div className="flex items-center gap-2.5 flex-row-reverse bg-[#090d1c] border-[3px] border-red-500 px-3 py-1.5 shadow-[4px_4px_0_#000]">
-            <img
-              src={
-                isMirror
-                  ? assets.fighters[p2Id].portraitAltUrl
-                  : assets.fighters[p2Id].portraitUrl
-              }
-              alt={p2Cfg.name}
-              referrerPolicy="no-referrer"
-              className="w-10 h-10 object-contain pixelated -scale-x-100 bg-[#050814] border-2 border-slate-600"
-            />
-            <div className="text-right">
-              <div className="font-arcade text-[8px] text-red-400">
-                {mode === 'ARCADE_CPU' ? `CPU • ${cpuDiffLabel}` : '2P'}
-              </div>
-              <div className="font-arcade text-[10px] text-white arcade-text-shadow-sm">
-                {p2Cfg.shortName}
+          {/* P2 / CPU / FFA Selected Chip */}
+          {isFfaOffline ? (
+            <div className="flex items-center gap-2.5 bg-[#090d1c] border-[3px] border-red-500 px-3.5 py-1.5 shadow-[4px_4px_0_#000]">
+              <div className="text-right">
+                <div className="font-arcade text-[8px] text-amber-300 tabular-nums">
+                  FREE-FOR-ALL · {ffaPlayerCount}P
+                </div>
+                <div className="font-arcade text-[10px] text-white arcade-text-shadow-sm tabular-nums">
+                  META {FFA_KO_TARGET} K.O.s
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-2.5 flex-row-reverse bg-[#090d1c] border-[3px] border-red-500 px-3 py-1.5 shadow-[4px_4px_0_#000]">
+              <img
+                src={
+                  isMirror
+                    ? assets.fighters[p2Id].portraitAltUrl
+                    : assets.fighters[p2Id].portraitUrl
+                }
+                alt={p2Cfg.name}
+                referrerPolicy="no-referrer"
+                className="w-10 h-10 object-contain pixelated -scale-x-100 bg-[#050814] border-2 border-slate-600"
+              />
+              <div className="text-right">
+                <div className="font-arcade text-[8px] text-red-400">
+                  {mode === 'ARCADE_CPU' ? `CPU • ${cpuDiffLabel}` : '2P'}
+                </div>
+                <div className="font-arcade text-[10px] text-white arcade-text-shadow-sm">
+                  {p2Cfg.shortName}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* LARGE CENTERED STAGE PREVIEW FRAME */}

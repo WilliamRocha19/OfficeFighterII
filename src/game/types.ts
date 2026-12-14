@@ -8,6 +8,12 @@ export const KWID_TARGET_WIDTH = 385;
 export const STAGE_LEFT = 95;
 export const STAGE_RIGHT = 1185;
 
+export const FFA_FLOOR_MIN_Y = 518; // ~72% of 720p (208px on 288p grid)
+export const FFA_FLOOR_MAX_Y = 684; // ~95% of 720p (274px on 288p grid)
+export const FFA_DEPTH_TOLERANCE = 58; // ~23px on 288p grid
+export const FFA_KO_TARGET = 15;
+export const FFA_MAX_HP_RATIO = 0.7;
+
 export type StageId = 'escritorio' | 'torii_dia' | 'torii_noite';
 export type StageOptionId = StageId | 'random';
 
@@ -24,6 +30,8 @@ export interface StageConfig {
 export type ScreenState =
   | 'LOADING'
   | 'TITLE'
+  | 'FFA_SETUP'
+  | 'FFA_ONLINE_SOON'
   | 'ONLINE_LOBBY'
   | 'SELECT'
   | 'STAGE_SELECT'
@@ -34,7 +42,8 @@ export type GameMode =
   | 'ARCADE_CPU'
   | 'PVP'
   | 'BONUS_1P'
-  | 'BONUS_2P';
+  | 'BONUS_2P'
+  | 'FFA_OFFLINE';
 
 export type GraphicMode = '32bit';
 
@@ -372,6 +381,28 @@ export interface HudKwidSnapshot {
   stage: 0 | 1 | 2 | 3;
 }
 
+export interface FfaLeaderboardEntry {
+  slotIndex: number;
+  fighterId: FighterId;
+  name: string;
+  isHuman: boolean;
+  paletteVariant: number;
+  kos: number;
+  deaths: number;
+  damageDealt: number;
+  portraitUrl: string;
+  victoryUrl: string;
+}
+
+export interface FfaHudState {
+  playerCount: number;
+  koTarget: number;
+  humanKos: number;
+  leaderName: string;
+  leaderKos: number;
+  isHumanLeader: boolean;
+}
+
 export interface MatchHudState {
   mode: GameMode;
   timer: number;
@@ -382,6 +413,7 @@ export interface MatchHudState {
   p1: HudFighterSnapshot;
   p2: HudFighterSnapshot | null;
   kwid: HudKwidSnapshot;
+  ffa?: FfaHudState;
   paused: boolean;
   showCommandList: boolean;
 }
@@ -423,4 +455,7 @@ export interface MatchResult {
   p2FighterId: FighterId | null;
   grade: 'S' | 'A' | 'B' | 'C';
   finalScene?: VictorySceneSnapshot;
+  // Free-For-All fields
+  ffaPlayerCount?: number;
+  ffaStandings?: FfaLeaderboardEntry[];
 }

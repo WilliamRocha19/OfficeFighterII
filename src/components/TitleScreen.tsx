@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import {
+  ArrowLeft,
+  Gamepad2,
+  Maximize2,
+  Minimize2,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { ASSET_URLS } from '../game/roster';
 import { sound } from '../game/sound';
 import {
@@ -17,6 +24,8 @@ interface TitleScreenProps {
   onChangeCpuDifficulty: (difficulty: CpuDifficulty) => void;
   onSelectMode: (mode: GameMode) => void;
   onOpenOnlineLobby: () => void;
+  onOpenFfaSetup: () => void;
+  onOpenFfaOnlineSoon: () => void;
   onOpenControls: () => void;
   isOverlayOpen: boolean;
   isFullscreen: boolean;
@@ -31,13 +40,14 @@ interface TitleScreenProps {
 const DIFFICULTY_OPTIONS: CpuDifficulty[] = ['facil', 'medio', 'dificil'];
 
 type MainMenuItem = {
-  id: 'ARCADE_CPU' | 'PVP_MENU' | 'BONUS_MENU';
+  id: 'ARCADE_CPU' | 'PVP_MENU' | 'FFA_MENU' | 'BONUS_MENU';
   label: string;
 };
 
 const MAIN_ITEMS: MainMenuItem[] = [
   { id: 'ARCADE_CPU', label: '1P VS CPU' },
   { id: 'PVP_MENU', label: 'PVP' },
+  { id: 'FFA_MENU', label: 'FREE-FOR-ALL' },
   { id: 'BONUS_MENU', label: 'FASE BONUS (KWID)' },
 ];
 
@@ -52,6 +62,16 @@ const PVP_ITEMS: PvpMenuItem[] = [
   { id: 'BACK', label: 'VOLTAR' },
 ];
 
+type FfaMenuItem = {
+  id: 'FFA_OFFLINE' | 'FFA_ONLINE';
+  label: string;
+};
+
+const FFA_ITEMS: FfaMenuItem[] = [
+  { id: 'FFA_OFFLINE', label: 'OFFLINE' },
+  { id: 'FFA_ONLINE', label: 'ONLINE' },
+];
+
 type BonusMenuItem = {
   id: 'BONUS_1P' | 'BONUS_2P' | 'BACK';
   label: string;
@@ -63,7 +83,7 @@ const BONUS_ITEMS: BonusMenuItem[] = [
   { id: 'BACK', label: 'VOLTAR' },
 ];
 
-type SubMenuType = 'MAIN' | 'PVP' | 'BONUS';
+type SubMenuType = 'MAIN' | 'PVP' | 'FFA' | 'BONUS';
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   assets,
@@ -71,6 +91,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onChangeCpuDifficulty,
   onSelectMode,
   onOpenOnlineLobby,
+  onOpenFfaSetup,
+  onOpenFfaOnlineSoon,
   onOpenControls,
   isOverlayOpen,
   isFullscreen,
@@ -88,9 +110,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const items =
     subMenu === 'PVP'
       ? PVP_ITEMS
-      : subMenu === 'BONUS'
-        ? BONUS_ITEMS
-        : MAIN_ITEMS;
+      : subMenu === 'FFA'
+        ? FFA_ITEMS
+        : subMenu === 'BONUS'
+          ? BONUS_ITEMS
+          : MAIN_ITEMS;
   const backdropUrl = assets.arenaUrls32.escritorio;
 
   const stepDifficulty = useCallback(
@@ -112,7 +136,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   const returnToMain = useCallback(() => {
     sound.menuBack();
-    const targetCursor = subMenu === 'PVP' ? 1 : 2;
+    const targetCursor =
+      subMenu === 'PVP' ? 1 : subMenu === 'FFA' ? 2 : 3;
     setSubMenu('MAIN');
     setCursor(targetCursor);
   }, [subMenu]);
@@ -125,6 +150,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         sound.menuSelect();
         if (item.id === 'PVP_MENU') {
           setSubMenu('PVP');
+          setCursor(0);
+        } else if (item.id === 'FFA_MENU') {
+          setSubMenu('FFA');
           setCursor(0);
         } else if (item.id === 'BONUS_MENU') {
           setSubMenu('BONUS');
@@ -143,6 +171,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           sound.menuSelect();
           onSelectMode('PVP');
         }
+      } else if (subMenu === 'FFA') {
+        const item = FFA_ITEMS[idx];
+        sound.menuSelect();
+        if (item.id === 'FFA_OFFLINE') {
+          onOpenFfaSetup();
+        } else {
+          onOpenFfaOnlineSoon();
+        }
       } else {
         const item = BONUS_ITEMS[idx];
         if (item.id === 'BACK') {
@@ -153,7 +189,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }
       }
     },
-    [onOpenOnlineLobby, onSelectMode, returnToMain, subMenu]
+    [
+      onOpenFfaOnlineSoon,
+      onOpenFfaSetup,
+      onOpenOnlineLobby,
+      onSelectMode,
+      returnToMain,
+      subMenu,
+    ]
   );
 
   // DuckStation virtual controller support in portrait mode
@@ -263,9 +306,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* TOP ARCADE CABINET BAR — Large Touch-Friendly 32-BIT Buttons */}
       <div className="relative z-30 flex items-center justify-between px-5 pt-3">
         <div className="flex items-center gap-2.5">
-          <div className="px-3 h-[42px] flex items-center bg-[#090d1c] border-[3px] border-slate-500 shadow-[3px_3px_0_#000] font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm tracking-wider">
-            CREDIT 09
-          </div>
+          {subMenu !== 'MAIN' ? (
+            <button
+              type="button"
+              onClick={() => {
+                sound.unlock();
+                returnToMain();
+              }}
+              className="pixel-arcade-btn flex items-center gap-2 px-4 h-[44px] bg-[#0b1224] border-slate-400 text-white hover:border-amber-300 hover:text-amber-300 cursor-pointer font-arcade text-[11px] whitespace-nowrap"
+            >
+              <ArrowLeft size={17} />
+              <span>VOLTAR</span>
+            </button>
+          ) : (
+            <div className="px-3 h-[42px] flex items-center bg-[#090d1c] border-[3px] border-slate-500 shadow-[3px_3px_0_#000] font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm tracking-wider">
+              CREDIT 09
+            </div>
+          )}
           <PWAInstallButton />
         </div>
 
@@ -316,26 +373,47 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* CENTER HERO: NATIVE PIXEL-ART LOGO + CLEAN MENU */}
       <div className="relative z-30 flex flex-col items-center justify-center flex-1 px-6">
-        <div className="w-full flex flex-col items-center -mt-8 mb-3">
+        <div
+          className={`w-full flex flex-col items-center ${
+            subMenu === 'MAIN' ? '-mt-4 mb-1' : '-mt-6 mb-3'
+          }`}
+        >
           <img
             src={ASSET_URLS.appLogo}
             alt="OFFICE FIGHTER II"
             referrerPolicy="no-referrer"
             draggable={false}
-            className="w-[600px] max-w-[92%] max-h-[338px] h-auto object-contain pixelated select-none pointer-events-none"
+            className={`h-auto object-contain pixelated select-none pointer-events-none ${
+              subMenu === 'MAIN'
+                ? 'w-[500px] max-w-[90%] max-h-[250px]'
+                : 'w-[580px] max-w-[92%] max-h-[310px]'
+            }`}
           />
 
           {/* Compact Single Subtitle */}
-          <h2 className="font-arcade text-amber-300 text-[15px] tracking-[0.14em] text-center arcade-text-shadow -mt-5">
+          <h2
+            className={`font-arcade text-amber-300 tracking-[0.14em] text-center arcade-text-shadow ${
+              subMenu === 'MAIN' ? 'text-[13px] -mt-3.5' : 'text-[15px] -mt-4.5'
+            }`}
+          >
             A BATALHA DA MESA UNICA
           </h2>
         </div>
 
         {/* CLEAN DESCRIPTION-FREE ARCADE MENU OPTIONS */}
-        <div className="w-[540px] flex flex-col gap-3 mt-2">
+        <div
+          className={`w-[540px] flex flex-col ${
+            subMenu === 'MAIN' ? 'gap-2.5 mt-1.5' : 'gap-3.5 mt-3'
+          }`}
+        >
           {subMenu === 'PVP' && (
             <div className="text-center font-arcade text-[11px] text-sky-300 arcade-text-shadow-sm mb-0.5">
               PVP — ESCOLHA LOCAL OU ONLINE
+            </div>
+          )}
+          {subMenu === 'FFA' && (
+            <div className="text-center font-arcade text-[12px] text-amber-300 arcade-text-shadow-sm mb-1">
+              FREE-FOR-ALL — ATE 8 JOGADORES
             </div>
           )}
           {subMenu === 'BONUS' && (
@@ -346,6 +424,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
           {items.map((item, idx) => {
             const selected = cursor === idx;
+            const isFfaSub = subMenu === 'FFA';
             return (
               <button
                 key={item.id}
@@ -357,30 +436,36 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   }
                 }}
                 onClick={() => activateIndex(idx)}
-                className={`pixel-arcade-btn w-full px-6 py-3.5 cursor-pointer flex items-center justify-center gap-4 ${
+                className={`pixel-arcade-btn w-full px-6 cursor-pointer flex items-center justify-center gap-4 ${
+                  isFfaSub
+                    ? 'py-5'
+                    : subMenu === 'MAIN'
+                      ? 'py-2.5'
+                      : 'py-3.5'
+                } ${
                   selected
                     ? 'pixel-btn-active border-white text-black'
                     : 'bg-[#090d1c] border-slate-500 text-white hover:border-amber-400'
                 }`}
               >
                 <span
-                  className={`font-arcade text-[14px] ${
-                    selected ? 'text-black animate-arcade-blink' : 'opacity-0'
-                  }`}
+                  className={`font-arcade ${
+                    isFfaSub ? 'text-[16px]' : 'text-[14px]'
+                  } ${selected ? 'text-black animate-arcade-blink' : 'opacity-0'}`}
                 >
                   ▶
                 </span>
                 <span
-                  className={`font-arcade text-[16px] tracking-wider whitespace-nowrap ${
-                    selected ? 'text-black' : 'text-white arcade-text-shadow-sm'
-                  }`}
+                  className={`font-arcade tracking-wider whitespace-nowrap ${
+                    isFfaSub ? 'text-[20px]' : 'text-[16px]'
+                  } ${selected ? 'text-black' : 'text-white arcade-text-shadow-sm'}`}
                 >
                   {item.label}
                 </span>
                 <span
-                  className={`font-arcade text-[14px] ${
-                    selected ? 'text-black animate-arcade-blink' : 'opacity-0'
-                  }`}
+                  className={`font-arcade ${
+                    isFfaSub ? 'text-[16px]' : 'text-[14px]'
+                  } ${selected ? 'text-black animate-arcade-blink' : 'opacity-0'}`}
                 >
                   ◀
                 </span>
@@ -391,7 +476,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
         {/* COMPACT 32-BIT ARCADE SELECTOR: DIFICULDADE CPU */}
         {subMenu === 'MAIN' && (
-          <div className="mt-5 px-4 py-2 bg-[#090d1c] border-[3px] border-amber-400 shadow-[4px_4px_0_#000] flex items-center gap-3.5">
+          <div className="mt-3.5 px-4 py-1.5 bg-[#090d1c] border-[3px] border-amber-400 shadow-[4px_4px_0_#000] flex items-center gap-3.5">
             <span className="font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm whitespace-nowrap">
               DIFICULDADE CPU:
             </span>

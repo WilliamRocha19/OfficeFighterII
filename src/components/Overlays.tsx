@@ -409,6 +409,7 @@ export const ControlsOverlay: React.FC<ControlsOverlayProps> = ({
 interface SpecialsOverlayProps {
   activeFighters: FighterId[];
   assets?: GameAssets;
+  isFfaMode?: boolean;
   onClose: () => void;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
@@ -422,16 +423,18 @@ const UNIVERSAL_COMBOS: Array<{ sequence: string; note: string }> = [
 export const SpecialsOverlay: React.FC<SpecialsOverlayProps> = ({
   activeFighters,
   assets,
+  isFfaMode = false,
   onClose,
   virtualInputRef,
 }) => {
   const virtualPrevRef = useRef<Record<string, boolean>>({});
 
-  // Unique fighters in current match (mirror match displays once in large spotlight!)
+  // Unique fighters in current match (in FFA show ONLY human 1P fighter)
   const combatRoster = useMemo(() => {
-    const unique = Array.from(new Set(activeFighters));
+    const source = isFfaMode ? activeFighters.slice(0, 1) : activeFighters;
+    const unique = Array.from(new Set(source));
     return unique.map((id) => getFighterConfig(id));
-  }, [activeFighters]);
+  }, [activeFighters, isFfaMode]);
 
   const isSingleCard = combatRoster.length <= 1;
 
@@ -484,7 +487,9 @@ export const SpecialsOverlay: React.FC<SpecialsOverlayProps> = ({
               ESPECIAIS
             </h2>
             <p className="font-arcade text-[11px] text-slate-200 mt-2 arcade-text-shadow-sm">
-              GOLPES DA PARTIDA ATUAL · ENCHA A BARRA ATACANDO OU DEFENDENDO
+              {isFfaMode
+                ? 'SEU LUTADOR (1P) · 50% ESPECIAL OU 100% SUPER AUTOMATICO'
+                : 'GOLPES DA PARTIDA ATUAL · ENCHA A BARRA ATACANDO OU DEFENDENDO'}
             </p>
           </div>
           <button
@@ -575,15 +580,31 @@ export const SpecialsOverlay: React.FC<SpecialsOverlayProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-arcade text-[13px] bg-amber-300 text-black px-3 py-1 border-2 border-white">
-                        ↓ + ESPECIAL
-                      </span>
-                      <span className="font-arcade text-[10px] text-slate-300">
-                        OU
-                      </span>
-                      <span className="font-arcade text-[12px] bg-[#241638] text-amber-200 px-2.5 py-1 border-2 border-amber-400">
-                        PESADO + ESPECIAL
-                      </span>
+                      {isFfaMode ? (
+                        <>
+                          <span className="font-arcade text-[13px] bg-amber-300 text-black px-3 py-1 border-2 border-white">
+                            ESPECIAL (100%)
+                          </span>
+                          <span className="font-arcade text-[10px] text-slate-300">
+                            OU
+                          </span>
+                          <span className="font-arcade text-[12px] bg-[#241638] text-amber-200 px-2.5 py-1 border-2 border-amber-400">
+                            PESADO + ESPECIAL
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-arcade text-[13px] bg-amber-300 text-black px-3 py-1 border-2 border-white">
+                            ↓ + ESPECIAL
+                          </span>
+                          <span className="font-arcade text-[10px] text-slate-300">
+                            OU
+                          </span>
+                          <span className="font-arcade text-[12px] bg-[#241638] text-amber-200 px-2.5 py-1 border-2 border-amber-400">
+                            PESADO + ESPECIAL
+                          </span>
+                        </>
+                      )}
                     </div>
                     <p className="font-arcade text-[11px] text-slate-100 leading-relaxed">
                       {f.special2.summary.toUpperCase()}
@@ -596,9 +617,9 @@ export const SpecialsOverlay: React.FC<SpecialsOverlayProps> = ({
         </div>
 
         {/* Integrated COMBOS Section (Universal Actions Only) */}
-        <div className="bg-[#080f20] border-4 border-amber-400 p-4 shadow-[5px_5px_0_#000]">
-          <div className="font-arcade text-[16px] text-amber-300 arcade-text-shadow-sm mb-3">
-            COMBOS
+        <div className="bg-[#080f20] border-4 border-amber-400 p-4 shadow-[5px_5px_0_#000] flex flex-col gap-3">
+          <div className="font-arcade text-[16px] text-amber-300 arcade-text-shadow-sm">
+            {isFfaMode ? 'COMBOS E COMANDOS 2.5D' : 'COMBOS'}
           </div>
           <div className="grid grid-cols-3 gap-3.5">
             {UNIVERSAL_COMBOS.map((combo) => (
@@ -615,6 +636,26 @@ export const SpecialsOverlay: React.FC<SpecialsOverlayProps> = ({
               </div>
             ))}
           </div>
+          {isFfaMode && (
+            <div className="grid grid-cols-2 gap-3.5">
+              <div className="bg-[#0d162e] border-2 border-sky-400 px-4 py-2.5 flex items-center justify-between gap-3">
+                <span className="font-arcade text-[12px] text-sky-300">
+                  PULAR (2.5D)
+                </span>
+                <span className="font-arcade text-[11px] text-white text-right">
+                  ↑ ↑ RAPIDO OU CHUTE + PESADO
+                </span>
+              </div>
+              <div className="bg-[#0d162e] border-2 border-emerald-400 px-4 py-2.5 flex items-center justify-between gap-3">
+                <span className="font-arcade text-[12px] text-emerald-300">
+                  DEFENDER (-75%)
+                </span>
+                <span className="font-arcade text-[11px] text-white text-right">
+                  SEGURAR SOCO + CHUTE (□ + ✕)
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

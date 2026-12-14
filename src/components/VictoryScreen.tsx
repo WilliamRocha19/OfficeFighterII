@@ -4,6 +4,7 @@ import { sound } from '../game/sound';
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
+  FFA_KO_TARGET,
   GameAssets,
   MatchResult,
   StageId,
@@ -11,6 +12,7 @@ import {
   VictorySceneSnapshot,
   VirtualUiInputHandler,
 } from '../game/types';
+import { PixelText } from './PixelText';
 
 interface VictoryScreenProps {
   result: MatchResult;
@@ -161,28 +163,35 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   virtualInputRef,
 }) => {
   const isBonus = result.mode === 'BONUS_1P' || result.mode === 'BONUS_2P';
+  const isFfa = result.mode === 'FFA_OFFLINE';
   const arenaUrls = assets.arenaUrls32;
   const kwidPreviews = assets.kwidUrls32;
 
-  const actions = isBonus
+  const actions = isFfa
     ? [
         { label: 'JOGAR NOVAMENTE', onClick: onRematch, primary: true },
-        { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
-        {
-          label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
-          onClick: onMainMenu,
-          primary: false,
-        },
+        { label: 'TROCAR LUTADOR', onClick: onChangeFighters, primary: false },
+        { label: 'MENU PRINCIPAL', onClick: onMainMenu, primary: false },
       ]
-    : [
-        { label: 'REVANCHE', onClick: onRematch, primary: true },
-        { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
-        {
-          label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
-          onClick: onMainMenu,
-          primary: false,
-        },
-      ];
+    : isBonus
+      ? [
+          { label: 'JOGAR NOVAMENTE', onClick: onRematch, primary: true },
+          { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
+          {
+            label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
+            onClick: onMainMenu,
+            primary: false,
+          },
+        ]
+      : [
+          { label: 'REVANCHE', onClick: onRematch, primary: true },
+          { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
+          {
+            label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
+            onClick: onMainMenu,
+            primary: false,
+          },
+        ];
 
   const [cursor, setCursor] = useState(0);
   const virtualPrevRef = useRef<Record<string, boolean>>({});
@@ -248,6 +257,221 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
   });
+
+  /* ================= FREE-FOR-ALL FINAL PODIUM & RANKING SCREEN ================= */
+  if (isFfa && result.ffaStandings && result.ffaStandings.length > 0) {
+    const standings = result.ffaStandings;
+    const champion = standings[0];
+    const champConfig = getFighterConfig(champion.fighterId);
+    const ffaStageId: StageId = result.stageId ?? 'escritorio';
+    const stageBgUrl = arenaUrls[ffaStageId] ?? arenaUrls.escritorio;
+    const useTwoCols = standings.length > 5;
+
+    return (
+      <div className="relative w-full h-full overflow-hidden flex flex-col justify-between px-6 py-4 select-none bg-[#050814]">
+        <img
+          src={stageBgUrl}
+          alt="Arena Free-For-All"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover pixelated opacity-35"
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(4,7,18,0.84) 0%, rgba(5,9,22,0.78) 50%, rgba(2,4,12,0.94) 100%)',
+          }}
+        />
+
+        {/* Top Header */}
+        <div className="relative z-10 flex flex-col items-center text-center gap-1">
+          <div className="font-arcade text-[10px] text-cyan-300 tracking-wider arcade-text-shadow-sm tabular-nums">
+            FREE-FOR-ALL · {result.ffaPlayerCount ?? standings.length} JOGADORES · META {FFA_KO_TARGET} K.O.s
+          </div>
+          <PixelText
+            text="PODIO FINAL"
+            nativeSize={16}
+            scale={3}
+            italic={true}
+            slantStep={2}
+            colors={['#FFFFFF', '#FFE838', '#FF7700']}
+            outlineColor="#080C18"
+            shadowColor="#080C18"
+            shadowOffset={2}
+            align="center"
+          />
+        </div>
+
+        {/* Center Spotlight (1st Place) + Ranked Classification Table */}
+        <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-3 w-full max-w-[1060px] mx-auto my-2">
+          {/* 1ST PLACE SPOTLIGHT CARD */}
+          <div className="w-full pixel-arcade-panel !border-yellow-300 bg-[#090d1c]/95 px-5 py-3 flex items-center gap-5 shadow-[6px_6px_0_#000]">
+            {/* Portrait [14] + Victory Pose [13] */}
+            <div className="flex items-end gap-3 shrink-0">
+              <img
+                src={champion.portraitUrl || assets.fighters[champion.fighterId].portraitUrl}
+                alt={champion.name}
+                referrerPolicy="no-referrer"
+                className="w-20 h-20 object-contain pixelated bg-[#050814] border-[3px] border-yellow-300"
+              />
+              <div className="w-20 h-24 bg-[#050814] border-[3px] border-amber-400 flex items-end justify-center p-1">
+                <img
+                  src={champion.victoryUrl || assets.fighters[champion.fighterId].victoryUrl}
+                  alt={`${champion.name} Vitoria`}
+                  referrerPolicy="no-referrer"
+                  className="max-w-full max-h-full object-contain object-bottom pixelated"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap mb-1">
+                <span className="px-2.5 py-1 bg-yellow-300 text-black font-arcade text-[10px] border-2 border-white">
+                  1º LUGAR · CAMPEAO
+                </span>
+                {champion.isHuman && (
+                  <span className="px-2 py-0.5 bg-[#0099FF] text-black font-arcade text-[9px] border border-white">
+                    VOCE
+                  </span>
+                )}
+                <span className="ml-auto font-arcade text-[16px] text-yellow-300 tabular-nums arcade-text-shadow-sm">
+                  {champion.kos} K.O.s
+                </span>
+              </div>
+
+              <div className="py-0.5 overflow-hidden">
+                <PixelText
+                  text={champion.name}
+                  nativeSize={16}
+                  scale={2.6}
+                  italic={true}
+                  slantStep={2}
+                  colors={['#FFFFFF', '#FEF08A', '#F97316']}
+                  outlineColor="#080C18"
+                  shadowColor="#550000"
+                  shadowOffset={2}
+                  align="left"
+                />
+              </div>
+
+              <blockquote className="font-arcade text-[12px] text-amber-200 arcade-text-shadow-sm mt-1 truncate">
+                {champConfig.victoryQuote}
+              </blockquote>
+            </div>
+          </div>
+
+          {/* RANKING CLASSIFICATION LIST */}
+          <div className="w-full pixel-arcade-panel bg-[#080c1a]/95 p-3 shadow-[6px_6px_0_#000]">
+            <div className="flex items-center justify-between border-b-2 border-slate-700 pb-1.5 mb-2 px-1">
+              <span className="font-arcade text-[11px] text-sky-300 arcade-text-shadow-sm">
+                CLASSIFICACAO GERAL
+              </span>
+              <span className="font-arcade text-[9px] text-slate-300 tabular-nums">
+                K.O.s / MORTES
+              </span>
+            </div>
+
+            <div
+              className={`grid gap-2 ${
+                useTwoCols ? 'grid-cols-2' : 'grid-cols-1'
+              }`}
+            >
+              {standings.map((entry, idx) => {
+                const rank = idx + 1;
+                const isFirst = rank === 1;
+                const rowBorder = entry.isHuman
+                  ? 'border-sky-400 bg-[#0d2247]'
+                  : isFirst
+                    ? 'border-yellow-300 bg-[#1a1508]'
+                    : 'border-slate-700 bg-[#0b1022]';
+                const rankColor =
+                  rank === 1
+                    ? 'text-yellow-300'
+                    : rank === 2
+                      ? 'text-slate-100'
+                      : rank === 3
+                        ? 'text-amber-500'
+                        : 'text-slate-400';
+
+                return (
+                  <div
+                    key={`${entry.slotIndex}-${entry.fighterId}`}
+                    className={`border-2 px-3 py-1.5 flex items-center justify-between gap-2.5 ${rowBorder}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`font-arcade text-[13px] w-9 shrink-0 tabular-nums arcade-text-shadow-sm ${rankColor}`}
+                      >
+                        {rank}º
+                      </span>
+                      <img
+                        src={entry.portraitUrl || assets.fighters[entry.fighterId].portraitUrl}
+                        alt={entry.name}
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 object-contain pixelated bg-[#050814] border border-slate-600 shrink-0"
+                      />
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="font-arcade text-[11px] text-white truncate arcade-text-shadow-sm">
+                          {entry.name}
+                        </span>
+                        {entry.isHuman ? (
+                          <span className="px-1.5 py-0.5 bg-[#0099FF] text-black font-arcade text-[8px] border border-white shrink-0">
+                            VOCE
+                          </span>
+                        ) : (
+                          <span className="font-arcade text-[8px] text-slate-400 shrink-0">
+                            CPU {entry.slotIndex}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                      <span className="font-arcade text-[12px] text-amber-300 arcade-text-shadow-sm">
+                        {entry.kos} K.O.s
+                      </span>
+                      <span className="font-arcade text-[9px] text-slate-400">
+                        {entry.deaths} M
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Big Arcade Actions */}
+        <div className="relative z-10 flex items-center justify-center gap-4">
+          {actions.map((act, idx) => {
+            const active = cursor === idx;
+            return (
+              <button
+                key={act.label}
+                type="button"
+                onMouseEnter={() => {
+                  setCursor(idx);
+                  sound.menuMove();
+                }}
+                onClick={() => {
+                  sound.menuSelect();
+                  act.onClick();
+                }}
+                className={`pixel-arcade-btn px-6 py-3.5 font-arcade text-[13px] cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'pixel-btn-active border-white text-black'
+                    : 'bg-[#090d1c] border-slate-500 text-white hover:border-amber-400'
+                }`}
+              >
+                {active ? '▶ ' : ''}
+                {act.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
 
   /* ================= KWID BONUS RESULT SCREEN (100% INTACT) ================= */
   if (isBonus) {

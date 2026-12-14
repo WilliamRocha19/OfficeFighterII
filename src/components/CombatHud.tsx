@@ -7,6 +7,7 @@ import {
   MatchHudState,
   OnlineRole,
 } from '../game/types';
+import { PixelText } from './PixelText';
 
 interface CombatHudProps {
   hud: MatchHudState;
@@ -134,6 +135,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
     : '';
 
   const isBonus = hud.kwid.active;
+  const ffa = hud.ffa;
+  const isFfa = Boolean(ffa);
   const kwidPct = Math.max(
     0,
     Math.min(100, (hud.kwid.hp / Math.max(1, hud.kwid.maxHp)) * 100)
@@ -143,7 +146,10 @@ export const CombatHud: React.FC<CombatHudProps> = ({
     Math.min(100, (hud.kwid.displayHp / Math.max(1, hud.kwid.maxHp)) * 100)
   );
 
-  const p1HpFill = hud.p1.hp <= 25 ? 'pixel-bar-hp-low' : 'pixel-bar-hp';
+  const p1HpFill =
+    hud.p1.hp <= Math.max(18, hud.p1.maxHp * 0.25)
+      ? 'pixel-bar-hp-low'
+      : 'pixel-bar-hp';
   const p2HpFill =
     hud.p2 && hud.p2.hp <= 25 ? 'pixel-bar-hp-low' : 'pixel-bar-hp';
   const hpFrameClass = 'pixel-bevel-bar';
@@ -181,7 +187,85 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </button>
         </div>
 
-        {!isBonus && hud.p2 ? (
+        {isFfa && ffa ? (
+          /* ================= FREE-FOR-ALL HUD (1P + LEADER ONLY) ================= */
+          <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-4 pr-[106px]">
+            {/* Top-Left: ONLY 1P Portrait + HP + K.O.s */}
+            <div className="flex items-start gap-2.5 max-w-[430px]">
+              <div className="w-[62px] h-[62px] shrink-0 bg-[#090d1c] border-[3px] border-sky-400 overflow-hidden shadow-[4px_4px_0_#000]">
+                <img
+                  src={p1Portrait}
+                  alt={hud.p1.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain pixelated"
+                />
+              </div>
+              <div className="flex-1 min-w-0 pt-0.5">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-arcade text-[13px] text-white arcade-text-shadow-sm truncate">
+                    {hud.p1.name}{' '}
+                    <span className="text-[10px] text-sky-300">(VOCE)</span>
+                  </span>
+                  <span className="px-2 py-0.5 bg-[#090d1c] border-2 border-amber-400 font-arcade text-[12px] text-amber-300 tabular-nums shrink-0 shadow-[2px_2px_0_#000]">
+                    K.O.s: {ffa.humanKos}/{ffa.koTarget}
+                  </span>
+                </div>
+
+                {/* 1P HP Bar */}
+                <div
+                  className={`relative w-full h-[24px] bg-[#5c0b0b] overflow-hidden ${hpFrameClass}`}
+                >
+                  <div
+                    className="absolute right-0 top-0 bottom-0 bg-[#dc2626]"
+                    style={{
+                      width: `${Math.max(0, (hud.p1.displayHp / Math.max(1, hud.p1.maxHp)) * 100)}%`,
+                    }}
+                  />
+                  <div
+                    className={`absolute right-0 top-0 bottom-0 ${p1HpFill}`}
+                    style={{
+                      width: `${Math.max(0, (hud.p1.hp / Math.max(1, hud.p1.maxHp)) * 100)}%`,
+                    }}
+                  />
+                </div>
+
+                {hud.p1.combo >= 2 && (
+                  <div className="mt-1.5 font-arcade text-sm text-yellow-300 arcade-text-shadow">
+                    COMBO {hud.p1.combo} HITS!
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Top-Center: FULL button + Compact Leader Counter */}
+            <div className="flex flex-col items-center -mt-1">
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
+                className="pixel-arcade-btn pointer-events-auto mb-1.5 flex items-center gap-1.5 px-3 h-[34px] bg-[#090d1c] border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[9px] cursor-pointer whitespace-nowrap"
+              >
+                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                <span>{isFullscreen ? 'SAIR' : 'FULL'}</span>
+              </button>
+
+              <div
+                className={`px-3.5 py-1.5 bg-[#090d1c] border-[3px] font-arcade text-[12px] tabular-nums arcade-text-shadow-sm shadow-[4px_4px_0_#000] whitespace-nowrap ${
+                  ffa.isHumanLeader
+                    ? 'border-yellow-300 text-yellow-300'
+                    : 'border-amber-400 text-amber-200'
+                }`}
+              >
+                LIDER: {ffa.leaderName} ({ffa.leaderKos}/{ffa.koTarget})
+              </div>
+              <div className="mt-1 font-arcade text-[9px] text-slate-200 arcade-text-shadow-sm whitespace-nowrap">
+                FREE-FOR-ALL · {ffa.playerCount}P
+              </div>
+            </div>
+
+            <div aria-hidden="true" />
+          </div>
+        ) : !isBonus && hud.p2 ? (
           /* ================= NORMAL FIGHT HUD ================= */
           <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-5 pr-[106px]">
             {/* P1 Side */}
@@ -460,11 +544,26 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
         {hud.announcement && (
           <div className="flex flex-col items-center text-center">
-            <div className="font-arcade text-5xl text-yellow-300 arcade-text-shadow tracking-wide">
-              {hud.announcement}
-            </div>
+            {isFfa ? (
+              <PixelText
+                text={hud.announcement}
+                nativeSize={18}
+                scale={4}
+                italic={true}
+                slantStep={2}
+                colors={['#FFFFFF', '#FFE838', '#FF7700']}
+                outlineColor="#080C18"
+                shadowColor="#080C18"
+                shadowOffset={2}
+                align="center"
+              />
+            ) : (
+              <div className="font-arcade text-5xl text-yellow-300 arcade-text-shadow tracking-wide">
+                {hud.announcement}
+              </div>
+            )}
             {hud.announcementSub && (
-              <div className="mt-2 font-arcade text-xs text-white bg-[#090d1c] border-[3px] border-amber-400 px-4 py-1.5 arcade-text-shadow-sm shadow-[4px_4px_0_#000]">
+              <div className="mt-2.5 font-arcade text-xs text-white bg-[#090d1c] border-[3px] border-amber-400 px-4 py-1.5 arcade-text-shadow-sm shadow-[4px_4px_0_#000]">
                 {hud.announcementSub}
               </div>
             )}
