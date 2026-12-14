@@ -26,10 +26,11 @@ export const ASSET_URLS = {
   edgarVfxSheet: '/assets/aistudio/edgar_vfx.png',
   angolekVfxSheet: '/assets/aistudio/angolek_vfx.png',
   kwidSheet: '/assets/aistudio/kwid_sheet.png',
-  arenaEscritorio: '/assets/aistudio/arena_escritorio_aa0f07fa.jpg',
-  arenaToriiDia: '/assets/aistudio/arena_torii_dia_3f052589.jpg',
-  arenaToriiNoite: '/assets/aistudio/arena_torii_noite_e7f44b12.jpg',
-  arenaKwid: '/assets/aistudio/arena_kwid_9cc3f433.jpg',
+  arenaEscritorio: '/assets/aistudio/arena_escritorio.png',
+  arenaToriiDia: '/assets/aistudio/arena_torii_dia.png',
+  arenaToriiNoite: '/assets/aistudio/arena_torii_noite.png',
+  arenaKwid: '/assets/aistudio/arena_kwid.png',
+  appLogo: '/assets/aistudio/app_logo.png',
 } as const;
 
 export const PLAYABLE_STAGE_IDS: StageId[] = [
@@ -85,7 +86,7 @@ export function pickRandomStageId(): StageId {
 export const FIGHTERS_ROSTER: FighterConfig[] = [
   {
     id: 'will',
-    name: 'WILL ROCHA',
+    name: 'WILL',
     shortName: 'WILL',
     archetype: 'Da Limpeza',
     victoryQuote: '“Área limpa!”',

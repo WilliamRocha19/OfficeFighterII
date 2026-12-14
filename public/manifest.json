@@ -11,13 +11,13 @@
   "orientation": "any",
   "icons": [
     {
-      "src": "/app_icon.png",
+      "src": "/app_icon.png?v=3",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/app_icon.png",
+      "src": "/app_icon.png?v=3",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

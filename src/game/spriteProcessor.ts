@@ -492,8 +492,8 @@ function createAltPaletteCells(
 export async function loadAndProcessAssets(
   onProgress?: (pct: number, label: string) => void
 ): Promise<GameAssets> {
-  // 22 total image assets processed strictly 1 image per frame (non-blocking main thread)
-  const totalSteps = 23;
+  // 23 total image assets processed strictly 1 image per frame (non-blocking main thread)
+  const totalSteps = 24;
   let completedSteps = 0;
 
   const reportStep = async (label: string) => {
@@ -518,7 +518,7 @@ export async function loadAndProcessAssets(
   }> = [
     {
       id: 'will',
-      label: 'Will Rocha',
+      label: 'Will',
       sheetUrl: ASSET_URLS.willSheet,
       portraitUrl: ASSET_URLS.willPortrait,
     },
@@ -655,6 +655,10 @@ export async function loadAndProcessAssets(
   await reportStep('Carregando arena: Estacionamento Kwid...');
   const arenaKwid = await loadImage(ASSET_URLS.arenaKwid);
   await finishStep('Arena pronta: Estacionamento Kwid');
+
+  await reportStep('Carregando logo principal...');
+  await tryLoadImage(ASSET_URLS.appLogo);
+  await finishStep('Logo pronta');
 
   // 5) Finalize fighter data URLs & Kwid previews (native resolution & faithful palette)
   await reportStep('Finalizando sprites...');

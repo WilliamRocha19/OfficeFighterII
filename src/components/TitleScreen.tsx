@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { ASSET_URLS } from '../game/roster';
 import { sound } from '../game/sound';
 import {
   CPU_DIFFICULTY_LABELS,
@@ -313,194 +314,19 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       </div>
 
-      {/* CENTER HERO: GIANT STREET FIGHTER II / ALPHA STYLE LOGO + CLEAN MENU */}
+      {/* CENTER HERO: NATIVE PIXEL-ART LOGO + CLEAN MENU */}
       <div className="relative z-30 flex flex-col items-center justify-center flex-1 px-6">
-        {/* Giant Dynamic Slanted 32-BIT Pixel-Stepped Logo (NO thick letter borders, dramatic shadow + pixel brush slash) */}
-        <div className="w-[930px] flex flex-col items-center mb-4">
-          <svg
-            viewBox="0 0 960 225"
-            className="w-full h-auto overflow-visible"
-            aria-label="OFFICE FIGHTER II"
-          >
-            <defs>
-              {/* Stepped horizontal 32-BIT fire bands for FIGHTER */}
-              <linearGradient id="sf32FireSteps" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#fef9c3" />
-                <stop offset="22%" stopColor="#fef9c3" />
-                <stop offset="22%" stopColor="#facc15" />
-                <stop offset="52%" stopColor="#facc15" />
-                <stop offset="52%" stopColor="#f97316" />
-                <stop offset="78%" stopColor="#f97316" />
-                <stop offset="78%" stopColor="#dc2626" />
-                <stop offset="100%" stopColor="#dc2626" />
-              </linearGradient>
-
-              {/* Stepped horizontal 32-BIT chrome/gold bands for OFFICE */}
-              <linearGradient id="sf32TopSteps" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#ffffff" />
-                <stop offset="28%" stopColor="#ffffff" />
-                <stop offset="28%" stopColor="#fef08a" />
-                <stop offset="62%" stopColor="#fef08a" />
-                <stop offset="62%" stopColor="#f59e0b" />
-                <stop offset="100%" stopColor="#f59e0b" />
-              </linearGradient>
-
-              {/* Dramatic blazing crimson/gold stepped bands for oversized II */}
-              <linearGradient id="sf32RomanSteps" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#fef08a" />
-                <stop offset="25%" stopColor="#fef08a" />
-                <stop offset="25%" stopColor="#f97316" />
-                <stop offset="55%" stopColor="#f97316" />
-                <stop offset="55%" stopColor="#ef4444" />
-                <stop offset="82%" stopColor="#ef4444" />
-                <stop offset="82%" stopColor="#991b1b" />
-                <stop offset="100%" stopColor="#991b1b" />
-              </linearGradient>
-            </defs>
-
-            {/* Jagged Pixel-Stepped Brush Slash ripping diagonally behind the logo */}
-            <g shapeRendering="crispEdges">
-              {/* Outer dark shadow slash */}
-              <polygon
-                points="32,164 164,142 156,150 480,118 470,126 934,74 912,114 786,128 796,120 422,160 434,152 14,196"
-                fill="#000000"
-                opacity="0.85"
-              />
-              {/* Deep red pixel brush stroke */}
-              <polygon
-                points="22,154 158,132 150,140 474,108 464,116 926,64 904,102 780,116 790,108 416,148 428,140 8,184"
-                fill="#b91c1c"
-              />
-              {/* Bright orange inner pixel energy streak */}
-              <polygon
-                points="58,154 446,116 896,72 886,90 436,134 44,172"
-                fill="#f97316"
-              />
-              {/* Razor yellow highlight speed line */}
-              <polygon
-                points="94,152 464,116 878,76 874,82 460,122 88,158"
-                fill="#fde047"
-              />
-              {/* Pixel-brush paint sparks / shards */}
-              <rect x="888" y="48" width="24" height="6" fill="#facc15" />
-              <rect x="916" y="42" width="14" height="6" fill="#ef4444" />
-              <rect x="30" y="188" width="26" height="6" fill="#f97316" />
-              <rect x="14" y="196" width="14" height="6" fill="#facc15" />
-            </g>
-
-            {/* Slanted Aggressive Arcade Typography (NO hard outline stroke on letters — dramatic diagonal drop shadows instead!) */}
-            <g transform="translate(46, 0) skewX(-13)">
-              {/* OFFICE — Deep diagonal shadow layers */}
-              <text
-                x="398"
-                y="88"
-                textAnchor="middle"
-                fontFamily="'Press Start 2P', monospace"
-                fontSize="66"
-                fill="#000000"
-                letterSpacing="6"
-              >
-                OFFICE
-              </text>
-              <text
-                x="392"
-                y="82"
-                textAnchor="middle"
-                fontFamily="'Press Start 2P', monospace"
-                fontSize="66"
-                fill="#7f1d1d"
-                letterSpacing="6"
-              >
-                OFFICE
-              </text>
-              {/* OFFICE — Crisp stepped 32-bit fill */}
-              <text
-                x="386"
-                y="76"
-                textAnchor="middle"
-                fontFamily="'Press Start 2P', monospace"
-                fontSize="66"
-                fill="url(#sf32TopSteps)"
-                letterSpacing="6"
-              >
-                OFFICE
-              </text>
-
-              {/* FIGHTER — Deep diagonal shadow layers */}
-              <text
-                x="344"
-                y="186"
-                textAnchor="middle"
-                fontFamily="'Press Start 2P', monospace"
-                fontSize="82"
-                fill="#000000"
-                letterSpacing="2"
-              >
-                FIGHTER
-              </text>
-              <text
-                x="336"
-                y="178"
-                textAnchor="middle"
-                fontFamily="'Press Start 2P', monospace"
-                fontSize="82"
-                fill="#7f1d1d"
-                letterSpacing="2"
-              >
-                FIGHTER
-              </text>
-              {/* FIGHTER — Crisp stepped 32-bit fire fill */}
-              <text
-                x="328"
-                y="170"
-                textAnchor="middle"
-                fontFamily="'Press Start 2P', monospace"
-                fontSize="82"
-                fill="url(#sf32FireSteps)"
-                letterSpacing="2"
-              >
-                FIGHTER
-              </text>
-
-              {/* Oversized Impactful "II" */}
-              <text
-                x="780"
-                y="196"
-                textAnchor="middle"
-                fontFamily="'Press Start 2P', monospace"
-                fontSize="118"
-                fill="#000000"
-                letterSpacing="-4"
-              >
-                II
-              </text>
-              <text
-                x="772"
-                y="188"
-                textAnchor="middle"
-                fontFamily="'Press Start 2P', monospace"
-                fontSize="118"
-                fill="#450a0a"
-                letterSpacing="-4"
-              >
-                II
-              </text>
-              <text
-                x="764"
-                y="180"
-                textAnchor="middle"
-                fontFamily="'Press Start 2P', monospace"
-                fontSize="118"
-                fill="url(#sf32RomanSteps)"
-                letterSpacing="-4"
-              >
-                II
-              </text>
-            </g>
-          </svg>
+        <div className="w-full flex flex-col items-center -mt-8 mb-3">
+          <img
+            src={ASSET_URLS.appLogo}
+            alt="OFFICE FIGHTER II"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="w-[600px] max-w-[92%] max-h-[338px] h-auto object-contain pixelated select-none pointer-events-none"
+          />
 
           {/* Compact Single Subtitle */}
-          <h2 className="font-arcade text-amber-300 text-[15px] tracking-[0.14em] text-center arcade-text-shadow -mt-2">
+          <h2 className="font-arcade text-amber-300 text-[15px] tracking-[0.14em] text-center arcade-text-shadow -mt-5">
             A BATALHA DA MESA UNICA
           </h2>
         </div>

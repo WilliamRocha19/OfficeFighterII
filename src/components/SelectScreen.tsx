@@ -27,6 +27,7 @@ import {
   VirtualUiAction,
   VirtualUiInputHandler,
 } from '../game/types';
+import { PixelText } from './PixelText';
 
 export interface OnlineSelectSession {
   role: OnlineRole;
@@ -1158,7 +1159,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               </div>
 
               {/* MINI ANIMATED SPRITE IN FRONT OF LOWER PORTRAIT */}
-              <div className="absolute left-[224px] bottom-[96px] z-10 pointer-events-none">
+              <div className="absolute left-[224px] bottom-[122px] z-10 pointer-events-none">
                 <MiniFighterStage
                   assets={assets}
                   fighterId={p1Config.id}
@@ -1175,8 +1176,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 />
               )}
 
-              {/* P1 STYLIZED ARCADE NAMEPLATE (BOTTOM LEFT) */}
-              <div className="absolute left-0 right-[195px] bottom-0 z-10 px-5 pb-3.5 pt-5 bg-gradient-to-t from-[#020612] via-[#030b20]/90 to-transparent">
+              {/* P1 STYLIZED CPS-2 PIXELTEXT NAMEPLATE (BOTTOM LEFT) */}
+              <div className="absolute left-0 right-[195px] bottom-0 z-10 px-4 pb-3 pt-4 bg-gradient-to-t from-[#020612] via-[#030b20]/90 to-transparent">
                 <div className="flex items-center gap-2 mb-1">
                   <span className="px-2 py-0.5 bg-[#0099FF] text-black font-arcade text-[8px] border border-white">
                     1P
@@ -1191,17 +1192,22 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   )}
                 </div>
 
-                <div
-                  className="font-arcade text-[24px] leading-none text-white italic tracking-tight"
-                  style={{
-                    textShadow:
-                      '4px 4px 0 #002266, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000',
-                  }}
-                >
-                  {p1Config.name}
+                <div className="w-full flex items-center justify-start overflow-hidden py-0.5">
+                  <PixelText
+                    text={p1Config.name}
+                    nativeSize={16}
+                    scale={3}
+                    italic={true}
+                    slantStep={2}
+                    colors={['#FFFFFF', '#7DD3FC', '#0099FF']}
+                    outlineColor="#060B1A"
+                    shadowColor="#001D55"
+                    shadowOffset={2}
+                    align="left"
+                  />
                 </div>
 
-                <div className="mt-2 font-arcade text-[8px] text-sky-100 truncate arcade-text-shadow-sm">
+                <div className="mt-1.5 font-arcade text-[8px] text-sky-100 truncate arcade-text-shadow-sm">
                   <span className="text-cyan-300">ESP:</span> {p1Config.special1.name}
                   <span className="mx-1.5 text-slate-500">|</span>
                   <span className="text-amber-300">SUPER:</span> {p1Config.special2.name}
@@ -1301,7 +1307,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               </div>
 
               {/* Kwid Bonus Nameplate */}
-              <div className="absolute right-0 left-[195px] bottom-0 z-10 px-5 pb-3.5 pt-5 text-right bg-gradient-to-t from-[#120204] via-[#240407]/90 to-transparent">
+              <div className="absolute right-0 left-[195px] bottom-0 z-10 px-4 pb-3 pt-4 text-right bg-gradient-to-t from-[#120204] via-[#240407]/90 to-transparent">
                 <div className="flex items-center justify-end gap-2 mb-1">
                   <span className="font-arcade text-[9px] text-amber-200 arcade-text-shadow-sm">
                     300 HP · 40S
@@ -1311,17 +1317,22 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   </span>
                 </div>
 
-                <div
-                  className="font-arcade text-[23px] leading-none text-amber-300 italic tracking-tight"
-                  style={{
-                    textShadow:
-                      '4px 4px 0 #550000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000',
-                  }}
-                >
-                  KWID BRANCO
+                <div className="w-full flex items-center justify-end overflow-hidden py-0.5">
+                  <PixelText
+                    text="KWID BRANCO"
+                    nativeSize={16}
+                    scale={3}
+                    italic={true}
+                    slantStep={2}
+                    colors={['#FFFFFF', '#FEF08A', '#F97316']}
+                    outlineColor="#140406"
+                    shadowColor="#550000"
+                    shadowOffset={2}
+                    align="right"
+                  />
                 </div>
 
-                <div className="mt-2 font-arcade text-[8px] text-red-100 tracking-wide arcade-text-shadow-sm">
+                <div className="mt-1.5 font-arcade text-[8px] text-red-100 tracking-wide arcade-text-shadow-sm">
                   KWID BRANCO — ALVO BONUS
                 </div>
               </div>
@@ -1365,7 +1376,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               </div>
 
               {/* MIRRORED MINI ANIMATED SPRITE IN FRONT OF LOWER PORTRAIT */}
-              <div className="absolute right-[224px] bottom-[96px] z-10 pointer-events-none">
+              <div className="absolute right-[224px] bottom-[122px] z-10 pointer-events-none">
                 <MiniFighterStage
                   assets={assets}
                   fighterId={p2Config.id}
@@ -1383,8 +1394,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 />
               )}
 
-              {/* P2/CPU STYLIZED ARCADE NAMEPLATE (BOTTOM RIGHT) */}
-              <div className="absolute right-0 left-[195px] bottom-0 z-10 px-5 pb-3.5 pt-5 text-right bg-gradient-to-t from-[#120204] via-[#220408]/90 to-transparent">
+              {/* P2/CPU STYLIZED CPS-2 PIXELTEXT NAMEPLATE (BOTTOM RIGHT) */}
+              <div className="absolute right-0 left-[195px] bottom-0 z-10 px-4 pb-3 pt-4 text-right bg-gradient-to-t from-[#120204] via-[#220408]/90 to-transparent">
                 <div className="flex items-center justify-end gap-2 mb-1">
                   {p2Locked && (
                     <span className="mr-auto px-2 py-0.5 bg-amber-400 text-black font-arcade text-[8px] border border-white">
@@ -1399,17 +1410,22 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   </span>
                 </div>
 
-                <div
-                  className="font-arcade text-[24px] leading-none text-amber-200 italic tracking-tight"
-                  style={{
-                    textShadow:
-                      '4px 4px 0 #5c0000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000',
-                  }}
-                >
-                  {p2Config.name}
+                <div className="w-full flex items-center justify-end overflow-hidden py-0.5">
+                  <PixelText
+                    text={p2Config.name}
+                    nativeSize={16}
+                    scale={3}
+                    italic={true}
+                    slantStep={2}
+                    colors={['#FFFFFF', '#FDE047', '#EF4444']}
+                    outlineColor="#140406"
+                    shadowColor="#5A0000"
+                    shadowOffset={2}
+                    align="right"
+                  />
                 </div>
 
-                <div className="mt-2 font-arcade text-[8px] text-red-100 truncate arcade-text-shadow-sm">
+                <div className="mt-1.5 font-arcade text-[8px] text-red-100 truncate arcade-text-shadow-sm">
                   <span className="text-amber-300">ESP:</span> {p2Config.special1.name}
                   <span className="mx-1.5 text-slate-500">|</span>
                   <span className="text-orange-300">SUPER:</span> {p2Config.special2.name}
@@ -1542,19 +1558,12 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                     />
 
                     {thumbUrl && fighterCfg ? (
-                      <>
-                        <img
-                          src={thumbUrl}
-                          alt={fighterCfg.name}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-contain object-bottom pixelated p-0.5"
-                        />
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/90 py-1 px-1 text-center border-t border-slate-700">
-                          <span className="font-arcade text-[7px] text-white tracking-tight block leading-none">
-                            {fighterCfg.shortName}
-                          </span>
-                        </div>
-                      </>
+                      <img
+                        src={thumbUrl}
+                        alt={fighterCfg.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain object-bottom pixelated p-0.5"
+                      />
                     ) : (
                       <div className="relative w-full h-full flex items-center justify-center">
                         <div

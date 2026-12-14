@@ -90,7 +90,7 @@ export const PWAInstallButton: React.FC = () => {
           >
             <div className="flex items-center justify-center gap-4 mb-5">
               <img
-                src="/app_icon.png"
+                src="/app_icon.png?v=3"
                 alt="Office Fighter II"
                 className="w-16 h-16 border-[3px] border-amber-400 shadow-[3px_3px_0_#000] pixelated"
               />
