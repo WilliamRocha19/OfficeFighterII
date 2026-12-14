@@ -204,7 +204,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="font-arcade text-[13px] text-white arcade-text-shadow-sm truncate">
                     {hud.p1.name}{' '}
-                    <span className="text-[10px] text-sky-300">(VOCE)</span>
+                    <span className="text-[10px] text-sky-300">
+                      ({ffa.localLabel && ffa.localLabel !== 'VOCE' ? `${ffa.localLabel} · VOCE` : 'VOCE'})
+                    </span>
                   </span>
                   <span className="px-2 py-0.5 bg-[#090d1c] border-2 border-amber-400 font-arcade text-[12px] text-amber-300 tabular-nums shrink-0 shadow-[2px_2px_0_#000]">
                     K.O.s: {ffa.humanKos}/{ffa.koTarget}
@@ -261,6 +263,13 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               <div className="mt-1 font-arcade text-[9px] text-slate-200 arcade-text-shadow-sm whitespace-nowrap">
                 FREE-FOR-ALL · {ffa.playerCount}P
               </div>
+              {isOnline && (
+                <div
+                  className={`mt-1 px-2 py-0.5 bg-[#050814] border-2 font-arcade text-[8px] tabular-nums shadow-[2px_2px_0_#000] whitespace-nowrap ${pingBadgeClass}`}
+                >
+                  PING: {onlinePingMs !== null && onlinePingMs !== undefined ? `${onlinePingMs}ms` : '--'}
+                </div>
+              )}
             </div>
 
             <div aria-hidden="true" />
@@ -575,7 +584,11 @@ export const CombatHud: React.FC<CombatHudProps> = ({
       <div className="relative z-10 flex flex-col gap-1.5">
         <div className="flex items-end justify-between gap-4">
           <SpecialMeterBar
-            label="ESPECIAL / CAFEINA (1P)"
+            label={
+              isFfa
+                ? `ESPECIAL / CAFEINA (${ffa?.localLabel ?? 'VOCE'})`
+                : 'ESPECIAL / CAFEINA (1P)'
+            }
             meter={hud.p1.meter}
             align="left"
           />

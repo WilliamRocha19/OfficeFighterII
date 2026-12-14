@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CombatHud } from './components/CombatHud';
 import { DuckStationControls } from './components/DuckStationControls';
-import { FfaOnlineSoonScreen, FfaSetupScreen } from './components/FfaScreens';
+import { FfaOnlineLobbyScreen, FfaSetupScreen } from './components/FfaScreens';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen';
 import {
   ControlsOverlay,
@@ -9,20 +9,28 @@ import {
   PauseOverlay,
   SpecialsOverlay,
 } from './components/Overlays';
-import { SelectScreen } from './components/SelectScreen';
-import { StageSelectScreen } from './components/StageSelectScreen';
+import { FfaOnlineSelectSession, SelectScreen } from './components/SelectScreen';
+import {
+  FfaOnlineStageSession,
+  StageSelectScreen,
+} from './components/StageSelectScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { VictoryScreen } from './components/VictoryScreen';
 import { OfficeFighterEngine } from './game/engine';
 import { FreeForAllEngine } from './game/ffaEngine';
 import { InputManager, PlayerActionKey } from './game/input';
-import { NetworkManager, sanitizeRoomCode } from './game/networkManager';
+import {
+  FfaNetworkManager,
+  NetworkManager,
+  sanitizeRoomCode,
+} from './game/networkManager';
 import { sound } from './game/sound';
 import { loadAndProcessAssets } from './game/spriteProcessor';
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   CpuDifficulty,
+  FfaRosterSlot,
   FighterId,
   GameAssets,
   GameMode,
@@ -36,6 +44,42 @@ import {
 } from './game/types';
 
 const CPU_DIFFICULTY_STORAGE_KEY = 'office_fighter_cpu_difficulty';
+const FFA_REMATCH_CPU_POOL: FighterId[] = [
+  'will',
+  'gabriel',
+  'caio',
+  'paulo',
+  'edgar',
+];
+
+function buildFfaOnlineRematchRoster(
+  totalPlayers: number,
+  humanSlots: number[],
+  humanPicks: Record<number, FighterId>
+): FfaRosterSlot[] {
+  const humanSet = new Set(humanSlots);
+  const counts = new Map<FighterId, number>();
+  const roster: FfaRosterSlot[] = [];
+
+  for (let slotId = 1; slotId <= totalPlayers; slotId++) {
+    const isHuman = humanSet.has(slotId);
+    const fighterId: FighterId = isHuman
+      ? (humanPicks[slotId] ?? 'will')
+      : (FFA_REMATCH_CPU_POOL[
+          Math.floor(Math.random() * FFA_REMATCH_CPU_POOL.length)
+        ] ?? 'will');
+    const colorVariant = counts.get(fighterId) ?? 0;
+    counts.set(fighterId, colorVariant + 1);
+    roster.push({
+      slotId,
+      fighterId,
+      colorVariant,
+      isHuman,
+      label: isHuman ? `P${slotId}` : 'CPU',
+    });
+  }
+  return roster;
+}
 
 function readSavedCpuDifficulty(): CpuDifficulty {
   try {
@@ -79,12 +123,33 @@ function readInviteCodeFromUrl(): string | null {
   }
 }
 
+function readFfaInviteFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('ffa');
+    if (!raw) return null;
+    const clean = sanitizeRoomCode(raw);
+    return clean.length === 4 ? clean : null;
+  } catch {
+    return null;
+  }
+}
+
 function clearInviteCodeFromUrl(): void {
   if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
+    let changed = false;
     if (url.searchParams.has('sala')) {
       url.searchParams.delete('sala');
+      changed = true;
+    }
+    if (url.searchParams.has('ffa')) {
+      url.searchParams.delete('ffa');
+      changed = true;
+    }
+    if (changed) {
       window.history.replaceState({}, '', url.pathname + url.search + url.hash);
     }
   } catch {
@@ -120,6 +185,20 @@ export default function App() {
   const [onlinePingMs, setOnlinePingMs] = useState<number | null>(null);
   const [opponentDisconnected, setOpponentDisconnected] = useState(false);
 
+  // Free-For-All Online P2P WebRTC state (PeerJS, up to 8 players)
+  const ffaNet = useMemo(() => new FfaNetworkManager(), []);
+  const [pendingFfaInviteCode, setPendingFfaInviteCode] = useState<string | null>(
+    () => readFfaInviteFromUrl()
+  );
+  const [ffaOnlineRole, setFfaOnlineRole] = useState<OnlineRole | null>(null);
+  const [ffaMySlotId, setFfaMySlotId] = useState<number>(1);
+  const [ffaTotalPlayers, setFfaTotalPlayers] = useState<number>(6);
+  const [ffaHumanSlots, setFfaHumanSlots] = useState<number[]>([1]);
+  const [ffaHumanPicks, setFfaHumanPicks] = useState<Record<number, FighterId>>({});
+  const [ffaOnlineRoster, setFfaOnlineRoster] = useState<FfaRosterSlot[] | null>(null);
+  const [ffaOnlinePingMs, setFfaOnlinePingMs] = useState<number | null>(null);
+  const [ffaHostDisconnected, setFfaHostDisconnected] = useState(false);
+
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>(() =>
@@ -149,6 +228,10 @@ export default function App() {
   screenRef.current = screen;
   const onlineRoleRef = useRef(onlineRole);
   onlineRoleRef.current = onlineRole;
+  const ffaOnlineRoleRef = useRef(ffaOnlineRole);
+  ffaOnlineRoleRef.current = ffaOnlineRole;
+  const ffaMySlotIdRef = useRef(ffaMySlotId);
+  ffaMySlotIdRef.current = ffaMySlotId;
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const p1FighterRef = useRef(p1Fighter);
@@ -162,12 +245,13 @@ export default function App() {
   const outsideControlsOpenRef = useRef(outsideControlsOpen);
   outsideControlsOpenRef.current = outsideControlsOpen;
 
-  // Cleanly destroy PeerJS on full app unmount
+  // Cleanly destroy PeerJS instances on full app unmount
   useEffect(() => {
     return () => {
       net.destroy();
+      ffaNet.destroy();
     };
-  }, [net]);
+  }, [ffaNet, net]);
 
   // Global iOS Safari anti-zoom shield (gesture*, multi-touch pinch, double-tap, dblclick)
   useEffect(() => {
@@ -237,11 +321,11 @@ export default function App() {
     const isPreMatchScreen =
       screen === 'TITLE' ||
       screen === 'FFA_SETUP' ||
-      screen === 'FFA_ONLINE_SOON' ||
+      screen === 'FFA_ONLINE_LOBBY' ||
       screen === 'ONLINE_LOBBY' ||
       screen === 'SELECT' ||
       screen === 'STAGE_SELECT';
-    if (!isPreMatchScreen || opponentDisconnected) return;
+    if (!isPreMatchScreen || opponentDisconnected || ffaHostDisconnected) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -268,7 +352,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [opponentDisconnected, screen]);
+  }, [ffaHostDisconnected, opponentDisconnected, screen]);
 
   // Subscribe to Ping updates, Disconnect events, and Post-Match Sync packets
   useEffect(() => {
@@ -369,6 +453,69 @@ export default function App() {
     };
   }, [net]);
 
+  // Subscribe to Free-For-All Online events (Ping, Host disconnect, Guest drops, Post-Victory sync)
+  useEffect(() => {
+    const offPing = ffaNet.onPing((ms) => {
+      setFfaOnlinePingMs(ms);
+    });
+
+    const offHostDrop = ffaNet.onHostDisconnect(() => {
+      const cur = screenRef.current;
+      if (
+        cur === 'SELECT' ||
+        cur === 'STAGE_SELECT' ||
+        cur === 'PLAYING' ||
+        cur === 'VICTORY'
+      ) {
+        setFfaHostDisconnected(true);
+      }
+    });
+
+    const offLobby = ffaNet.onLobbyChange((info) => {
+      if (modeRef.current === 'FFA_ONLINE') {
+        setFfaHumanSlots(info.humanSlots);
+        setFfaTotalPlayers(info.totalPlayers);
+      }
+    });
+
+    const offPacket = ffaNet.onPacket((pkt) => {
+      if (ffaOnlineRoleRef.current !== 'guest') return;
+      if (pkt.type === 'ffa_start' && screenRef.current === 'VICTORY') {
+        setFfaTotalPlayers(pkt.totalPlayers);
+        setFfaOnlineRoster(pkt.roster);
+        setSelectedStage(pkt.stageId);
+        const mySlot = pkt.roster.find(
+          (r) => r.slotId === ffaMySlotIdRef.current
+        );
+        if (mySlot) {
+          setP1Fighter(mySlot.fighterId);
+        }
+        setMatchResult(null);
+        setHudState(null);
+        setMatchSessionId((id) => id + 1);
+        setScreen('PLAYING');
+      } else if (
+        pkt.type === 'ffa_go_select' &&
+        screenRef.current === 'VICTORY'
+      ) {
+        setFfaTotalPlayers(pkt.totalPlayers);
+        setFfaHumanSlots(pkt.humanSlots);
+        setFfaHumanPicks({});
+        setFfaOnlineRoster(null);
+        setMatchResult(null);
+        setHudState(null);
+        setScreen('SELECT');
+      }
+    });
+
+    return () => {
+      offPing();
+      offHostDrop();
+      offLobby();
+      offPacket();
+    };
+  }, [ffaNet]);
+
   // Measure actual visible mobile/desktop viewport (including visualViewport & safe-area)
   useEffect(() => {
     let orientTimeout: number | null = null;
@@ -430,9 +577,11 @@ export default function App() {
       .then((loaded) => {
         if (!mounted) return;
         setAssets(loaded);
-        // If opened via invite link (?sala=XXXX), go straight to Online Lobby!
+        // If opened via invite link (?sala=XXXX or ?ffa=XXXX), go straight to the matching Online Lobby!
         if (readInviteCodeFromUrl()) {
           setScreen('ONLINE_LOBBY');
+        } else if (readFfaInviteFromUrl()) {
+          setScreen('FFA_ONLINE_LOBBY');
         } else {
           setScreen('TITLE');
         }
@@ -493,14 +642,38 @@ export default function App() {
     setScreen('TITLE');
   }, [net]);
 
+  const exitFfaOnlineToTitle = useCallback(() => {
+    ffaNet.disconnect();
+    setFfaOnlineRole(null);
+    setFfaMySlotId(1);
+    setFfaHumanSlots([1]);
+    setFfaHumanPicks({});
+    setFfaOnlineRoster(null);
+    setFfaOnlinePingMs(null);
+    setFfaHostDisconnected(false);
+    setPendingFfaInviteCode(null);
+    clearInviteCodeFromUrl();
+    setMatchResult(null);
+    setHudState(null);
+    setOutsideControlsOpen(false);
+    setPausedControlsOpen(false);
+    setScreen('TITLE');
+  }, [ffaNet]);
+
   // Mount & run isolated 60fps Canvas combat engine when PLAYING
   useEffect(() => {
     if (screen !== 'PLAYING' || !assets || !canvasRef.current) return;
     setOutsideControlsOpen(false);
     setPausedControlsOpen(false);
 
-    const routingMode =
-      onlineRole === 'host'
+    const isFfaOnlineMatch = mode === 'FFA_ONLINE' && Boolean(ffaOnlineRole);
+    const isFfaMode = mode === 'FFA_OFFLINE' || isFfaOnlineMatch;
+
+    const routingMode = isFfaOnlineMatch
+      ? ffaOnlineRole === 'host'
+        ? 'online_host'
+        : 'ffa_online_guest'
+      : onlineRole === 'host'
         ? 'online_host'
         : onlineRole === 'guest'
           ? 'online_guest'
@@ -508,42 +681,50 @@ export default function App() {
     const input = new InputManager(routingMode);
     inputRef.current = input;
 
-    const engine =
-      mode === 'FFA_OFFLINE'
-        ? new FreeForAllEngine({
-            canvas: canvasRef.current,
-            assets,
-            stageId: selectedStage,
-            cpuDifficulty,
-            p1Fighter,
-            playerCount: ffaPlayerCount,
-            input,
-            onHudUpdate: (snapshot) => {
-              setHudState(snapshot);
-            },
-            onMatchFinish: (result) => {
-              setMatchResult(result);
-              setScreen('VICTORY');
-            },
-          })
-        : new OfficeFighterEngine({
-            canvas: canvasRef.current,
-            assets,
-            mode,
-            stageId: selectedStage,
-            cpuDifficulty,
-            p1Fighter,
-            p2Fighter,
-            input,
-            online: onlineRole ? { role: onlineRole, net } : null,
-            onHudUpdate: (snapshot) => {
-              setHudState(snapshot);
-            },
-            onMatchFinish: (result) => {
-              setMatchResult(result);
-              setScreen('VICTORY');
-            },
-          });
+    const engine = isFfaMode
+      ? new FreeForAllEngine({
+          canvas: canvasRef.current,
+          assets,
+          stageId: selectedStage,
+          cpuDifficulty,
+          p1Fighter,
+          playerCount: isFfaOnlineMatch ? ffaTotalPlayers : ffaPlayerCount,
+          input,
+          online:
+            isFfaOnlineMatch && ffaOnlineRole
+              ? {
+                  role: ffaOnlineRole,
+                  net: ffaNet,
+                  mySlotId: ffaMySlotId,
+                  initialRoster: ffaOnlineRoster ?? undefined,
+                }
+              : null,
+          onHudUpdate: (snapshot) => {
+            setHudState(snapshot);
+          },
+          onMatchFinish: (result) => {
+            setMatchResult(result);
+            setScreen('VICTORY');
+          },
+        })
+      : new OfficeFighterEngine({
+          canvas: canvasRef.current,
+          assets,
+          mode,
+          stageId: selectedStage,
+          cpuDifficulty,
+          p1Fighter,
+          p2Fighter,
+          input,
+          online: onlineRole ? { role: onlineRole, net } : null,
+          onHudUpdate: (snapshot) => {
+            setHudState(snapshot);
+          },
+          onMatchFinish: (result) => {
+            setMatchResult(result);
+            setScreen('VICTORY');
+          },
+        });
     engineRef.current = engine;
 
     input.attach({
@@ -580,9 +761,15 @@ export default function App() {
         else sound.menuBack();
       },
       onGuestInputChange:
-        onlineRole === 'guest'
+        !isFfaOnlineMatch && onlineRole === 'guest'
           ? (pkt) => {
               net.send(pkt);
+            }
+          : undefined,
+      onFfaGuestInputChange:
+        isFfaOnlineMatch && ffaOnlineRole === 'guest'
+          ? (pkt) => {
+              ffaNet.sendToHost(pkt);
             }
           : undefined,
     });
@@ -598,7 +785,12 @@ export default function App() {
   }, [
     assets,
     cpuDifficulty,
+    ffaMySlotId,
+    ffaNet,
+    ffaOnlineRole,
+    ffaOnlineRoster,
     ffaPlayerCount,
+    ffaTotalPlayers,
     matchSessionId,
     mode,
     net,
@@ -612,23 +804,46 @@ export default function App() {
   const handleSelectMode = useCallback(
     (selected: GameMode) => {
       net.disconnect();
+      ffaNet.disconnect();
       setOnlineRole(null);
       setOnlinePingMs(null);
       setOpponentDisconnected(false);
+      setFfaOnlineRole(null);
+      setFfaOnlinePingMs(null);
+      setFfaHostDisconnected(false);
+      setFfaOnlineRoster(null);
       setMode(selected);
       setOutsideControlsOpen(false);
       setScreen('SELECT');
     },
-    [net]
+    [ffaNet, net]
   );
 
   const handleOpenOnlineLobby = useCallback(() => {
+    ffaNet.disconnect();
+    setFfaOnlineRole(null);
+    setFfaOnlinePingMs(null);
+    setFfaHostDisconnected(false);
     setOutsideControlsOpen(false);
     setOpponentDisconnected(false);
     setOnlineRole(null);
     setOnlinePingMs(null);
     setScreen('ONLINE_LOBBY');
-  }, []);
+  }, [ffaNet]);
+
+  const handleOpenFfaOnlineLobby = useCallback(() => {
+    net.disconnect();
+    setOnlineRole(null);
+    setOnlinePingMs(null);
+    setOpponentDisconnected(false);
+    setOutsideControlsOpen(false);
+    setFfaHostDisconnected(false);
+    setFfaOnlineRole(null);
+    setFfaOnlinePingMs(null);
+    setFfaOnlineRoster(null);
+    setFfaHumanPicks({});
+    setScreen('FFA_ONLINE_LOBBY');
+  }, [net]);
 
   const handleOnlineConnected = useCallback(
     (role: OnlineRole, subMode: OnlineSubMode) => {
@@ -637,6 +852,28 @@ export default function App() {
       setOpponentDisconnected(false);
       setPendingInviteCode(null);
       clearInviteCodeFromUrl();
+      setScreen('SELECT');
+    },
+    []
+  );
+
+  const handleFfaOnlineEnterSelect = useCallback(
+    (
+      role: OnlineRole,
+      totalPlayers: number,
+      humanSlots: number[],
+      mySlotId: number
+    ) => {
+      setFfaOnlineRole(role);
+      setFfaTotalPlayers(totalPlayers);
+      setFfaHumanSlots(humanSlots);
+      setFfaMySlotId(mySlotId);
+      setFfaHumanPicks({});
+      setFfaOnlineRoster(null);
+      setFfaHostDisconnected(false);
+      setPendingFfaInviteCode(null);
+      clearInviteCodeFromUrl();
+      setMode('FFA_ONLINE');
       setScreen('SELECT');
     },
     []
@@ -668,6 +905,28 @@ export default function App() {
   }, []);
 
   const handleRematch = useCallback(() => {
+    if (mode === 'FFA_ONLINE' && ffaOnlineRole === 'host') {
+      const activeHumans = [...ffaNet.humanSlots];
+      const nextRoster = buildFfaOnlineRematchRoster(
+        ffaTotalPlayers,
+        activeHumans,
+        ffaHumanPicks
+      );
+      ffaNet.broadcast({
+        type: 'ffa_start',
+        stageId: selectedStage,
+        roster: nextRoster,
+        cpuDifficulty,
+        totalPlayers: ffaTotalPlayers,
+      });
+      setFfaHumanSlots(activeHumans);
+      setFfaOnlineRoster(nextRoster);
+      setMatchResult(null);
+      setHudState(null);
+      setMatchSessionId((id) => id + 1);
+      setScreen('PLAYING');
+      return;
+    }
     if (onlineRole === 'host') {
       const subMode: OnlineSubMode = mode === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
       net.send({
@@ -691,7 +950,19 @@ export default function App() {
     setHudState(null);
     setMatchSessionId((id) => id + 1);
     setScreen('PLAYING');
-  }, [mode, net, onlineRole, p1Fighter, p2Fighter, selectedStage]);
+  }, [
+    cpuDifficulty,
+    ffaHumanPicks,
+    ffaNet,
+    ffaOnlineRole,
+    ffaTotalPlayers,
+    mode,
+    net,
+    onlineRole,
+    p1Fighter,
+    p2Fighter,
+    selectedStage,
+  ]);
 
   const handlePlayBonusFromVictory = useCallback(() => {
     if (onlineRole === 'host') {
@@ -722,6 +993,22 @@ export default function App() {
   }, [mode, net, onlineRole, p1Fighter, p2Fighter]);
 
   const handleChangeFightersFromVictory = useCallback(() => {
+    if (mode === 'FFA_ONLINE' && ffaOnlineRole === 'host') {
+      const activeHumans = [...ffaNet.humanSlots];
+      ffaNet.broadcast({
+        type: 'ffa_go_select',
+        totalPlayers: ffaTotalPlayers,
+        humanSlots: activeHumans,
+        cpuDifficulty,
+      });
+      setFfaHumanSlots(activeHumans);
+      setFfaHumanPicks({});
+      setFfaOnlineRoster(null);
+      setMatchResult(null);
+      setHudState(null);
+      setScreen('SELECT');
+      return;
+    }
     if (onlineRole === 'host') {
       const subMode: OnlineSubMode = mode === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
       net.send({ type: 'go_select', mode: subMode });
@@ -737,13 +1024,14 @@ export default function App() {
     setMatchResult(null);
     setHudState(null);
     setScreen('SELECT');
-  }, [mode, net, onlineRole]);
+  }, [cpuDifficulty, ffaNet, ffaOnlineRole, ffaTotalPlayers, mode, net, onlineRole]);
 
   const isActiveCombat =
     screen === 'PLAYING' &&
     !hudState?.paused &&
     !hudState?.showCommandList &&
-    !opponentDisconnected;
+    !opponentDisconnected &&
+    !ffaHostDisconnected;
 
   // Release any held virtual combat keys whenever entering a menu/pause overlay
   useEffect(() => {
@@ -807,18 +1095,19 @@ export default function App() {
 
   const handleVirtualSelect = useCallback(() => {
     sound.unlock();
-    if (screen === 'PLAYING' && !opponentDisconnected) {
+    if (screen === 'PLAYING' && !opponentDisconnected && !ffaHostDisconnected) {
       handleHudSelect();
       return;
     }
     if (
       (screen === 'TITLE' ||
         screen === 'FFA_SETUP' ||
-        screen === 'FFA_ONLINE_SOON' ||
+        screen === 'FFA_ONLINE_LOBBY' ||
         screen === 'ONLINE_LOBBY' ||
         screen === 'SELECT' ||
         screen === 'STAGE_SELECT') &&
-      !opponentDisconnected
+      !opponentDisconnected &&
+      !ffaHostDisconnected
     ) {
       setOutsideControlsOpen((prev) => {
         const next = !prev;
@@ -830,7 +1119,7 @@ export default function App() {
     }
     uiVirtualInputRef.current?.('select', true);
     uiVirtualInputRef.current?.('select', false);
-  }, [handleHudSelect, opponentDisconnected, screen]);
+  }, [ffaHostDisconnected, handleHudSelect, opponentDisconnected, screen]);
 
   const handleVirtualPause = useCallback(() => {
     sound.unlock();
@@ -853,7 +1142,8 @@ export default function App() {
     !isPortrait &&
     !hudState?.paused &&
     !hudState?.showCommandList &&
-    !opponentDisconnected;
+    !opponentDisconnected &&
+    !ffaHostDisconnected;
 
   // Compute exact stage scale:
   // - In Portrait + Touch Controls: fit 16:9 canvas cleanly at top (up to 50% height) so bottom half is solid black DuckStation dock
@@ -877,6 +1167,84 @@ export default function App() {
           }
         : null,
     [net, onlinePingMs, onlineRole]
+  );
+
+  const ffaOnlineSelectSession = useMemo<FfaOnlineSelectSession | null>(
+    () =>
+      mode === 'FFA_ONLINE' && ffaOnlineRole
+        ? {
+            role: ffaOnlineRole,
+            net: ffaNet,
+            mySlotId: ffaMySlotId,
+            totalPlayers: ffaTotalPlayers,
+            humanSlots: ffaHumanSlots,
+            pingMs: ffaOnlinePingMs,
+            onHostAllConfirmed: (picks, activeHumans) => {
+              setFfaHumanPicks(picks);
+              setFfaHumanSlots(activeHumans);
+              if (picks[1]) setP1Fighter(picks[1]);
+              setScreen('STAGE_SELECT');
+            },
+            onGuestProceedStageSelect: (myFighterId, activeHumans) => {
+              setP1Fighter(myFighterId);
+              setFfaHumanSlots(activeHumans);
+              setScreen('STAGE_SELECT');
+            },
+          }
+        : null,
+    [
+      ffaHumanSlots,
+      ffaMySlotId,
+      ffaNet,
+      ffaOnlinePingMs,
+      ffaOnlineRole,
+      ffaTotalPlayers,
+      mode,
+    ]
+  );
+
+  const ffaOnlineStageSession = useMemo<FfaOnlineStageSession | null>(
+    () =>
+      mode === 'FFA_ONLINE' && ffaOnlineRole
+        ? {
+            role: ffaOnlineRole,
+            net: ffaNet,
+            mySlotId: ffaMySlotId,
+            totalPlayers: ffaTotalPlayers,
+            humanSlots: ffaHumanSlots,
+            humanPicks: ffaHumanPicks,
+            pingMs: ffaOnlinePingMs,
+            onResolvedStart: (stageId, roster, total) => {
+              setSelectedStage(stageId);
+              setFfaOnlineRoster(roster);
+              setFfaTotalPlayers(total);
+              const mySlot = roster.find((r) => r.slotId === ffaMySlotId);
+              if (mySlot) setP1Fighter(mySlot.fighterId);
+              if (ffaOnlineRole === 'guest') {
+                setMatchResult(null);
+                setHudState(null);
+                setMatchSessionId((id) => id + 1);
+                setScreen('PLAYING');
+              }
+            },
+            onHostBackToSelect: () => {
+              setScreen('SELECT');
+            },
+            onGuestBackToSelect: () => {
+              setScreen('SELECT');
+            },
+          }
+        : null,
+    [
+      ffaHumanPicks,
+      ffaHumanSlots,
+      ffaMySlotId,
+      ffaNet,
+      ffaOnlinePingMs,
+      ffaOnlineRole,
+      ffaTotalPlayers,
+      mode,
+    ]
   );
 
   return (
@@ -959,10 +1327,7 @@ export default function App() {
                   setOutsideControlsOpen(false);
                   setScreen('FFA_SETUP');
                 }}
-                onOpenFfaOnlineSoon={() => {
-                  setOutsideControlsOpen(false);
-                  setScreen('FFA_ONLINE_SOON');
-                }}
+                onOpenFfaOnlineSoon={handleOpenFfaOnlineLobby}
                 onOpenControls={() => setOutsideControlsOpen(true)}
                 isOverlayOpen={outsideControlsOpen}
                 isFullscreen={isFullscreen}
@@ -984,9 +1349,14 @@ export default function App() {
                 onChangePlayerCount={setFfaPlayerCount}
                 onConfirm={() => {
                   net.disconnect();
+                  ffaNet.disconnect();
                   setOnlineRole(null);
                   setOnlinePingMs(null);
                   setOpponentDisconnected(false);
+                  setFfaOnlineRole(null);
+                  setFfaOnlinePingMs(null);
+                  setFfaHostDisconnected(false);
+                  setFfaOnlineRoster(null);
                   setMode('FFA_OFFLINE');
                   setOutsideControlsOpen(false);
                   setScreen('SELECT');
@@ -1003,11 +1373,15 @@ export default function App() {
               />
             )}
 
-            {/* FREE-FOR-ALL ONLINE COMING SOON */}
-            {screen === 'FFA_ONLINE_SOON' && assets && (
-              <FfaOnlineSoonScreen
+            {/* FREE-FOR-ALL ONLINE P2P LOBBY (CRIAR / INGRESSAR, up to 8 players) */}
+            {screen === 'FFA_ONLINE_LOBBY' && assets && (
+              <FfaOnlineLobbyScreen
                 assets={assets}
-                onBack={() => setScreen('TITLE')}
+                ffaNet={ffaNet}
+                cpuDifficulty={cpuDifficulty}
+                initialJoinCode={pendingFfaInviteCode}
+                onEnterSelect={handleFfaOnlineEnterSelect}
+                onBack={exitFfaOnlineToTitle}
                 isFullscreen={isFullscreen}
                 onToggleFullscreen={toggleFullscreen}
                 isMuted={isMuted}
@@ -1038,20 +1412,24 @@ export default function App() {
               />
             )}
 
-            {/* CHARACTER SELECT SCREEN (Offline & Online Synced) */}
+            {/* CHARACTER SELECT SCREEN (Offline, 1v1 Online & FFA Online Synced) */}
             {screen === 'SELECT' && assets && (
               <SelectScreen
                 mode={mode}
                 assets={assets}
                 cpuDifficulty={cpuDifficulty}
-                ffaPlayerCount={ffaPlayerCount}
+                ffaPlayerCount={
+                  mode === 'FFA_ONLINE' ? ffaTotalPlayers : ffaPlayerCount
+                }
                 onConfirm={handleConfirmFighters}
                 onBack={
-                  onlineRole
-                    ? exitOnlineToTitle
-                    : mode === 'FFA_OFFLINE'
-                      ? () => setScreen('FFA_SETUP')
-                      : () => setScreen('TITLE')
+                  mode === 'FFA_ONLINE' && ffaOnlineRole
+                    ? exitFfaOnlineToTitle
+                    : onlineRole
+                      ? exitOnlineToTitle
+                      : mode === 'FFA_OFFLINE'
+                        ? () => setScreen('FFA_SETUP')
+                        : () => setScreen('TITLE')
                 }
                 isFullscreen={isFullscreen}
                 onToggleFullscreen={toggleFullscreen}
@@ -1061,11 +1439,12 @@ export default function App() {
                 onToggleTouchControls={toggleTouchControls}
                 virtualInputRef={uiVirtualInputRef}
                 onlineSession={onlineSelectSession}
+                ffaOnlineSession={ffaOnlineSelectSession}
                 isOverlayOpen={outsideControlsOpen}
               />
             )}
 
-            {/* STAGE SELECT SCREEN (1P vs CPU, PVP Local, PVP Online & Free-For-All) */}
+            {/* STAGE SELECT SCREEN (1P vs CPU, PVP Local, PVP Online, FFA Offline & FFA Online) */}
             {screen === 'STAGE_SELECT' && assets && (
               <StageSelectScreen
                 mode={mode}
@@ -1073,12 +1452,18 @@ export default function App() {
                 p2Fighter={p2Fighter}
                 assets={assets}
                 cpuDifficulty={cpuDifficulty}
-                ffaPlayerCount={ffaPlayerCount}
+                ffaPlayerCount={
+                  mode === 'FFA_ONLINE' ? ffaTotalPlayers : ffaPlayerCount
+                }
                 onConfirmStage={handleConfirmStage}
                 onBack={
-                  onlineRole === 'guest'
-                    ? exitOnlineToTitle
-                    : () => setScreen('SELECT')
+                  mode === 'FFA_ONLINE'
+                    ? ffaOnlineRole === 'guest'
+                      ? exitFfaOnlineToTitle
+                      : () => setScreen('SELECT')
+                    : onlineRole === 'guest'
+                      ? exitOnlineToTitle
+                      : () => setScreen('SELECT')
                 }
                 isFullscreen={isFullscreen}
                 onToggleFullscreen={toggleFullscreen}
@@ -1088,6 +1473,7 @@ export default function App() {
                 onToggleTouchControls={toggleTouchControls}
                 virtualInputRef={uiVirtualInputRef}
                 onlineSession={onlineSelectSession}
+                ffaOnlineSession={ffaOnlineStageSession}
                 isOverlayOpen={outsideControlsOpen}
               />
             )}
@@ -1095,12 +1481,13 @@ export default function App() {
             {/* DEDICATED CONTROLES SCREEN OUTSIDE COMBAT */}
             {(screen === 'TITLE' ||
               screen === 'FFA_SETUP' ||
-              screen === 'FFA_ONLINE_SOON' ||
+              screen === 'FFA_ONLINE_LOBBY' ||
               screen === 'ONLINE_LOBBY' ||
               screen === 'SELECT' ||
               screen === 'STAGE_SELECT') &&
               outsideControlsOpen &&
-              !opponentDisconnected && (
+              !opponentDisconnected &&
+              !ffaHostDisconnected && (
                 <ControlsOverlay
                   isTouchMode={touchControlsEnabled}
                   closeLabel="FECHAR"
@@ -1133,61 +1520,79 @@ export default function App() {
                     onToggleTouchControls={toggleTouchControls}
                     onTriggerPause={handleHudPause}
                     onTriggerCommandList={handleHudSelect}
-                    onlineRole={onlineRole}
-                    onlinePingMs={onlinePingMs}
-                  />
-                )}
-
-                {hudState?.paused && !opponentDisconnected && (
-                  <PauseOverlay
-                    isOnline={Boolean(onlineRole)}
-                    isOverlayOpen={pausedControlsOpen}
-                    onResume={() => {
-                      setPausedControlsOpen(false);
-                      engineRef.current?.setPaused(false);
-                    }}
-                    onRestart={() => {
-                      setPausedControlsOpen(false);
-                      engineRef.current?.restartMatch();
-                    }}
-                    onOpenControls={() => setPausedControlsOpen(true)}
-                    onChangeFighters={() => {
-                      setPausedControlsOpen(false);
-                      setScreen('SELECT');
-                    }}
-                    onMainMenu={() => {
-                      setPausedControlsOpen(false);
-                      if (onlineRole) exitOnlineToTitle();
-                      else setScreen('TITLE');
-                    }}
-                    virtualInputRef={uiVirtualInputRef}
-                  />
-                )}
-
-                {hudState?.paused && pausedControlsOpen && !opponentDisconnected && (
-                  <ControlsOverlay
-                    isTouchMode={touchControlsEnabled}
-                    closeLabel="VOLTAR"
-                    onClose={() => setPausedControlsOpen(false)}
-                    virtualInputRef={uiVirtualInputRef}
-                  />
-                )}
-
-                {hudState?.showCommandList && !opponentDisconnected && (
-                  <SpecialsOverlay
-                    assets={assets}
-                    isFfaMode={mode === 'FFA_OFFLINE'}
-                    activeFighters={
-                      mode === 'FFA_OFFLINE'
-                        ? [p1Fighter]
-                        : p2Fighter
-                          ? [p1Fighter, p2Fighter]
-                          : [p1Fighter]
+                    onlineRole={
+                      mode === 'FFA_ONLINE' ? ffaOnlineRole : onlineRole
                     }
-                    onClose={() => engineRef.current?.setShowCommandList(false)}
-                    virtualInputRef={uiVirtualInputRef}
+                    onlinePingMs={
+                      mode === 'FFA_ONLINE' ? ffaOnlinePingMs : onlinePingMs
+                    }
                   />
                 )}
+
+                {hudState?.paused &&
+                  !opponentDisconnected &&
+                  !ffaHostDisconnected && (
+                    <PauseOverlay
+                      isOnline={Boolean(
+                        onlineRole || (mode === 'FFA_ONLINE' && ffaOnlineRole)
+                      )}
+                      isOverlayOpen={pausedControlsOpen}
+                      onResume={() => {
+                        setPausedControlsOpen(false);
+                        engineRef.current?.setPaused(false);
+                      }}
+                      onRestart={() => {
+                        setPausedControlsOpen(false);
+                        engineRef.current?.restartMatch();
+                      }}
+                      onOpenControls={() => setPausedControlsOpen(true)}
+                      onChangeFighters={() => {
+                        setPausedControlsOpen(false);
+                        setScreen('SELECT');
+                      }}
+                      onMainMenu={() => {
+                        setPausedControlsOpen(false);
+                        if (mode === 'FFA_ONLINE' && ffaOnlineRole) {
+                          exitFfaOnlineToTitle();
+                        } else if (onlineRole) {
+                          exitOnlineToTitle();
+                        } else {
+                          setScreen('TITLE');
+                        }
+                      }}
+                      virtualInputRef={uiVirtualInputRef}
+                    />
+                  )}
+
+                {hudState?.paused &&
+                  pausedControlsOpen &&
+                  !opponentDisconnected &&
+                  !ffaHostDisconnected && (
+                    <ControlsOverlay
+                      isTouchMode={touchControlsEnabled}
+                      closeLabel="VOLTAR"
+                      onClose={() => setPausedControlsOpen(false)}
+                      virtualInputRef={uiVirtualInputRef}
+                    />
+                  )}
+
+                {hudState?.showCommandList &&
+                  !opponentDisconnected &&
+                  !ffaHostDisconnected && (
+                    <SpecialsOverlay
+                      assets={assets}
+                      isFfaMode={mode === 'FFA_OFFLINE' || mode === 'FFA_ONLINE'}
+                      activeFighters={
+                        mode === 'FFA_OFFLINE' || mode === 'FFA_ONLINE'
+                          ? [p1Fighter]
+                          : p2Fighter
+                            ? [p1Fighter, p2Fighter]
+                            : [p1Fighter]
+                      }
+                      onClose={() => engineRef.current?.setShowCommandList(false)}
+                      virtualInputRef={uiVirtualInputRef}
+                    />
+                  )}
               </div>
             )}
 
@@ -1196,19 +1601,42 @@ export default function App() {
               <VictoryScreen
                 result={matchResult}
                 assets={assets}
-                isOnline={Boolean(onlineRole)}
+                isOnline={Boolean(
+                  onlineRole || (mode === 'FFA_ONLINE' && ffaOnlineRole)
+                )}
+                isOnlineHost={
+                  mode === 'FFA_ONLINE' ? ffaOnlineRole === 'host' : true
+                }
                 onRematch={handleRematch}
                 onPlayBonus={handlePlayBonusFromVictory}
                 onChangeFighters={handleChangeFightersFromVictory}
-                onMainMenu={onlineRole ? exitOnlineToTitle : () => setScreen('TITLE')}
+                onMainMenu={
+                  mode === 'FFA_ONLINE' && ffaOnlineRole
+                    ? exitFfaOnlineToTitle
+                    : onlineRole
+                      ? exitOnlineToTitle
+                      : () => setScreen('TITLE')
+                }
                 virtualInputRef={uiVirtualInputRef}
               />
             )}
 
-            {/* OPPONENT DISCONNECTED OVERLAY (Online Select / Combat / Victory) */}
-            {opponentDisconnected && (
+            {/* DISCONNECTED OVERLAY (1v1 Opponent OR FFA Online Host disconnected) */}
+            {(opponentDisconnected || ffaHostDisconnected) && (
               <OpponentDisconnectedOverlay
-                onReturnToMenu={exitOnlineToTitle}
+                title={
+                  ffaHostDisconnected
+                    ? 'HOST DESCONECTADO'
+                    : 'OPONENTE DESCONECTADO'
+                }
+                message={
+                  ffaHostDisconnected
+                    ? 'A CONEXAO P2P COM O HOST DA SALA FOI ENCERRADA.'
+                    : 'A CONEXAO P2P COM O OUTRO JOGADOR FOI ENCERRADA.'
+                }
+                onReturnToMenu={
+                  ffaHostDisconnected ? exitFfaOnlineToTitle : exitOnlineToTitle
+                }
                 virtualInputRef={uiVirtualInputRef}
               />
             )}

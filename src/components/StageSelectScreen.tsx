@@ -7,6 +7,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { FfaNetworkManager } from '../game/networkManager';
 import {
   getFighterConfig,
   getStageConfig,
@@ -19,15 +20,63 @@ import {
   CPU_DIFFICULTY_LABELS,
   CpuDifficulty,
   FFA_KO_TARGET,
+  FfaRosterSlot,
   FighterId,
   GameAssets,
   GameMode,
+  OnlineRole,
   OnlineSubMode,
   StageId,
   VirtualUiAction,
   VirtualUiInputHandler,
 } from '../game/types';
 import { OnlineSelectSession } from './SelectScreen';
+
+export interface FfaOnlineStageSession {
+  role: OnlineRole;
+  net: FfaNetworkManager;
+  mySlotId: number;
+  totalPlayers: number;
+  humanSlots: number[];
+  humanPicks: Record<number, FighterId>;
+  pingMs: number | null;
+  onResolvedStart: (
+    stageId: StageId,
+    roster: FfaRosterSlot[],
+    totalPlayers: number
+  ) => void;
+  onHostBackToSelect?: () => void;
+  onGuestBackToSelect?: () => void;
+}
+
+const FFA_CPU_POOL: FighterId[] = ['will', 'gabriel', 'caio', 'paulo', 'edgar'];
+
+function buildFfaOnlineRoster(
+  totalPlayers: number,
+  humanSlots: number[],
+  humanPicks: Record<number, FighterId>
+): FfaRosterSlot[] {
+  const humanSet = new Set(humanSlots);
+  const counts = new Map<FighterId, number>();
+  const roster: FfaRosterSlot[] = [];
+
+  for (let slotId = 1; slotId <= totalPlayers; slotId++) {
+    const isHuman = humanSet.has(slotId);
+    const fighterId: FighterId = isHuman
+      ? (humanPicks[slotId] ?? 'will')
+      : (FFA_CPU_POOL[Math.floor(Math.random() * FFA_CPU_POOL.length)] ?? 'will');
+    const colorVariant = counts.get(fighterId) ?? 0;
+    counts.set(fighterId, colorVariant + 1);
+    roster.push({
+      slotId,
+      fighterId,
+      colorVariant,
+      isHuman,
+      label: isHuman ? `P${slotId}` : 'CPU',
+    });
+  }
+  return roster;
+}
 
 interface StageSelectScreenProps {
   mode: GameMode;
@@ -45,6 +94,7 @@ interface StageSelectScreenProps {
   onToggleTouchControls: () => void;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
   onlineSession?: OnlineSelectSession | null;
+  ffaOnlineSession?: FfaOnlineStageSession | null;
   isOverlayOpen?: boolean;
   ffaPlayerCount?: number;
 }
@@ -65,14 +115,22 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   onToggleTouchControls,
   virtualInputRef,
   onlineSession,
+  ffaOnlineSession,
   isOverlayOpen = false,
   ffaPlayerCount = 4,
 }) => {
-  const isOnline = Boolean(onlineSession);
-  const isOnlineHost = onlineSession?.role === 'host';
-  const isOnlineGuest = onlineSession?.role === 'guest';
-  const isFfaOffline = !isOnline && mode === 'FFA_OFFLINE';
-  const canControl = !isOnlineGuest;
+  const isFfaOnline = mode === 'FFA_ONLINE' && Boolean(ffaOnlineSession);
+  const isFfaHost = isFfaOnline && ffaOnlineSession?.role === 'host';
+  const isFfaGuest = isFfaOnline && ffaOnlineSession?.role === 'guest';
+
+  const isOnline = !isFfaOnline && Boolean(onlineSession);
+  const isOnlineHost = !isFfaOnline && onlineSession?.role === 'host';
+  const isOnlineGuest = !isFfaOnline && onlineSession?.role === 'guest';
+  const isFfaOffline = !isOnline && !isFfaOnline && mode === 'FFA_OFFLINE';
+  const isAnyFfa = isFfaOffline || isFfaOnline;
+  const isAnyOnline = isOnline || isFfaOnline;
+  const isAnyGuest = isOnlineGuest || isFfaGuest;
+  const canControl = !isAnyGuest;
   const cpuDiffLabel = CPU_DIFFICULTY_LABELS[cpuDifficulty];
 
   const [cursor, setCursor] = useState<number>(0);
@@ -110,18 +168,25 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
     return () => window.clearInterval(id);
   }, [isLocked, isRouletting, selectedOption.isRandom]);
 
-  // ONLINE HOST: Broadcast highlighted stage cursor in real time
+  // ONLINE HOST (1v1 & FFA): Broadcast highlighted stage cursor in real time
   useEffect(() => {
-    if (!isOnlineHost || !onlineSession) return;
     if (isRouletting) return;
-    onlineSession.net.send({
-      type: 'stage_select_state',
-      cursor,
-      isRouletting: false,
-    });
-  }, [cursor, isOnlineHost, isRouletting, onlineSession]);
+    if (isOnlineHost && onlineSession) {
+      onlineSession.net.send({
+        type: 'stage_select_state',
+        cursor,
+        isRouletting: false,
+      });
+    } else if (isFfaHost && ffaOnlineSession) {
+      ffaOnlineSession.net.broadcast({
+        type: 'ffa_stage_state',
+        cursor,
+        isRouletting: false,
+      });
+    }
+  }, [cursor, ffaOnlineSession, isFfaHost, isOnlineHost, isRouletting, onlineSession]);
 
-  // ONLINE GUEST: Listen to Host cursor updates, roulette steps, go_select, and start_match
+  // ONLINE GUEST (1v1): Listen to Host cursor updates, roulette steps, and start_match
   useEffect(() => {
     if (!isOnlineGuest || !onlineSession) return;
     const off = onlineSession.net.onPacket((pkt) => {
@@ -152,6 +217,45 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
     return off;
   }, [isOnlineGuest, onConfirmStage, onlineSession]);
 
+  // FFA ONLINE GUEST: Listen to Host stage preview, back-to-select, and ffa_start
+  useEffect(() => {
+    if (!isFfaGuest || !ffaOnlineSession) return;
+    const off = ffaOnlineSession.net.onPacket((pkt) => {
+      if (pkt.type === 'ffa_stage_state') {
+        setCursor((prev) => {
+          if (prev !== pkt.cursor) sound.menuMove();
+          return Math.max(0, Math.min(STAGES_LIST.length - 1, pkt.cursor));
+        });
+        setIsRouletting(Boolean(pkt.isRouletting));
+        if (pkt.previewStageId) {
+          setRouletteStageId(pkt.previewStageId);
+          if (pkt.isRouletting) sound.menuMove();
+        }
+      } else if (pkt.type === 'ffa_go_select') {
+        sound.menuBack();
+        ffaOnlineSession.onGuestBackToSelect?.();
+      } else if (pkt.type === 'ffa_start') {
+        if (launchingRef.current) return;
+        launchingRef.current = true;
+        const finalStage: StageId = pkt.stageId ?? 'escritorio';
+        const stageIdx = STAGES_LIST.findIndex((s) => s.id === finalStage);
+        if (stageIdx >= 0) setCursor(stageIdx);
+        setRouletteStageId(finalStage);
+        setIsRouletting(false);
+        setIsLocked(true);
+        setFlashKey((k) => k + 1);
+        sound.selectConfirm();
+        ffaOnlineSession.onResolvedStart(
+          finalStage,
+          pkt.roster,
+          pkt.totalPlayers
+        );
+        onConfirmStage(finalStage);
+      }
+    });
+    return off;
+  }, [ffaOnlineSession, isFfaGuest, onConfirmStage]);
+
   const finishLaunch = useCallback(
     (resolvedStageId: StageId) => {
       setRouletteStageId(resolvedStageId);
@@ -161,7 +265,26 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
       sound.selectConfirm();
 
       const t = window.setTimeout(() => {
-        if (isOnlineHost && onlineSession) {
+        if (isFfaHost && ffaOnlineSession) {
+          const activeHumans = [...ffaOnlineSession.net.humanSlots];
+          const roster = buildFfaOnlineRoster(
+            ffaOnlineSession.totalPlayers,
+            activeHumans,
+            ffaOnlineSession.humanPicks
+          );
+          ffaOnlineSession.net.broadcast({
+            type: 'ffa_start',
+            stageId: resolvedStageId,
+            roster,
+            cpuDifficulty,
+            totalPlayers: ffaOnlineSession.totalPlayers,
+          });
+          ffaOnlineSession.onResolvedStart(
+            resolvedStageId,
+            roster,
+            ffaOnlineSession.totalPlayers
+          );
+        } else if (isOnlineHost && onlineSession) {
           const subMode: OnlineSubMode =
             mode === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
           onlineSession.net.send({
@@ -176,7 +299,17 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
       }, 420);
       timersRef.current.push(t);
     },
-    [isOnlineHost, mode, onConfirmStage, onlineSession, p1Fighter, p2Fighter]
+    [
+      cpuDifficulty,
+      ffaOnlineSession,
+      isFfaHost,
+      isOnlineHost,
+      mode,
+      onConfirmStage,
+      onlineSession,
+      p1Fighter,
+      p2Fighter,
+    ]
   );
 
   const handleConfirm = useCallback(
@@ -202,7 +335,14 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         steps.forEach((stageStep, stepIdx) => {
           const t = window.setTimeout(() => {
             setRouletteStageId(stageStep);
-            if (isOnlineHost && onlineSession) {
+            if (isFfaHost && ffaOnlineSession) {
+              ffaOnlineSession.net.broadcast({
+                type: 'ffa_stage_state',
+                cursor: idx,
+                isRouletting: stepIdx < steps.length - 1,
+                previewStageId: stageStep,
+              });
+            } else if (isOnlineHost && onlineSession) {
               onlineSession.net.send({
                 type: 'stage_select_state',
                 cursor: idx,
@@ -222,7 +362,15 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         finishLaunch(option.id as StageId);
       }
     },
-    [canControl, cursor, finishLaunch, isOnlineHost, onlineSession]
+    [
+      canControl,
+      cursor,
+      ffaOnlineSession,
+      finishLaunch,
+      isFfaHost,
+      isOnlineHost,
+      onlineSession,
+    ]
   );
 
   const moveCursor = useCallback(
@@ -239,12 +387,31 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
     if (launchingRef.current) return;
     sound.unlock();
     sound.menuBack();
+    if (isFfaHost && ffaOnlineSession) {
+      ffaOnlineSession.net.broadcast({
+        type: 'ffa_go_select',
+        totalPlayers: ffaOnlineSession.totalPlayers,
+        humanSlots: [...ffaOnlineSession.net.humanSlots],
+        cpuDifficulty,
+      });
+      ffaOnlineSession.onHostBackToSelect?.();
+      onBack();
+      return;
+    }
     if (isOnlineHost && onlineSession) {
       const subMode: OnlineSubMode = mode === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
       onlineSession.net.send({ type: 'go_select', mode: subMode });
     }
     onBack();
-  }, [isOnlineHost, mode, onBack, onlineSession]);
+  }, [
+    cpuDifficulty,
+    ffaOnlineSession,
+    isFfaHost,
+    isOnlineHost,
+    mode,
+    onBack,
+    onlineSession,
+  ]);
 
   // Keyboard navigation (suspended while Controles overlay is open)
   useEffect(() => {
@@ -358,7 +525,9 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   const p2Cfg = getFighterConfig(p2Id);
   const isMirror = p1Fighter === p2Id;
 
-  const pingVal = onlineSession?.pingMs ?? null;
+  const pingVal = isFfaOnline
+    ? (ffaOnlineSession?.pingMs ?? null)
+    : (onlineSession?.pingMs ?? null);
   const pingColor =
     pingVal === null
       ? 'text-slate-300 border-slate-500'
@@ -368,13 +537,19 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           ? 'text-yellow-300 border-yellow-400'
           : 'text-red-400 border-red-500';
 
-  const modeTag = isOnline
-    ? 'PVP ONLINE · LUTA'
-    : isFfaOffline
-      ? `FREE-FOR-ALL · ${ffaPlayerCount} JOGADORES · CPU ${cpuDiffLabel}`
-      : mode === 'ARCADE_CPU'
-        ? `1P VS CPU • ${cpuDiffLabel}`
-        : 'PVP LOCAL · 1P VS 2P';
+  const ffaDisplayCount = ffaOnlineSession?.totalPlayers ?? ffaPlayerCount;
+  const ffaHumanCount = ffaOnlineSession?.humanSlots.length ?? 1;
+  const ffaCpuCount = Math.max(0, ffaDisplayCount - ffaHumanCount);
+
+  const modeTag = isFfaOnline
+    ? `FREE-FOR-ALL ONLINE · ${ffaDisplayCount}P · CPU ${cpuDiffLabel}`
+    : isOnline
+      ? 'PVP ONLINE · LUTA'
+      : isFfaOffline
+        ? `FREE-FOR-ALL · ${ffaPlayerCount} JOGADORES · CPU ${cpuDiffLabel}`
+        : mode === 'ARCADE_CPU'
+          ? `1P VS CPU • ${cpuDiffLabel}`
+          : 'PVP LOCAL · 1P VS 2P';
 
   return (
     <div className="relative w-[1280px] h-[720px] overflow-hidden flex flex-col bg-[#050814] select-none">
@@ -396,18 +571,18 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           className="flex items-center gap-2 h-[42px] px-4 pixel-arcade-btn bg-[#0d162c] border-[#64748b] text-white hover:border-amber-300 hover:text-amber-300 font-arcade text-[11px] cursor-pointer whitespace-nowrap"
         >
           <ArrowLeft size={18} />
-          <span>{isOnlineGuest ? 'SAIR DA SALA' : 'VOLTAR'}</span>
+          <span>{isAnyGuest ? 'SAIR DA SALA' : 'VOLTAR'}</span>
         </button>
 
         <div className="flex items-center gap-3">
-          {isOnline ? (
+          {isAnyOnline ? (
             <>
               <span
                 className={`font-arcade text-[10px] arcade-text-shadow-sm ${
-                  isOnlineHost ? 'text-sky-300' : 'text-amber-300'
+                  !isAnyGuest ? 'text-sky-300' : 'text-amber-300'
                 }`}
               >
-                {isOnlineHost
+                {!isAnyGuest
                   ? 'ONLINE · VOCE (HOST) ESCOLHE A ARENA'
                   : 'ONLINE · HOST ESCOLHENDO ARENA...'}
               </span>
@@ -480,7 +655,9 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
               className="w-10 h-10 object-contain pixelated bg-[#050814] border-2 border-slate-600"
             />
             <div>
-              <div className="font-arcade text-[8px] text-sky-300">1P</div>
+              <div className="font-arcade text-[8px] text-sky-300">
+                {isFfaOnline ? `P${ffaOnlineSession?.mySlotId ?? 1}` : '1P'}
+              </div>
               <div className="font-arcade text-[10px] text-white arcade-text-shadow-sm">
                 {p1Cfg.shortName}
               </div>
@@ -492,7 +669,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
             <h1 className="font-arcade text-[28px] leading-none text-yellow-300 arcade-text-shadow tracking-wider">
               SELECIONE A ARENA
             </h1>
-            {isOnlineGuest ? (
+            {isAnyGuest ? (
               <div className="mt-2 font-arcade text-[10px] text-amber-300 animate-arcade-blink arcade-text-shadow-sm">
                 HOST ESCOLHENDO ARENA...
               </div>
@@ -504,11 +681,13 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           </div>
 
           {/* P2 / CPU / FFA Selected Chip */}
-          {isFfaOffline ? (
+          {isAnyFfa ? (
             <div className="flex items-center gap-2.5 bg-[#090d1c] border-[3px] border-red-500 px-3.5 py-1.5 shadow-[4px_4px_0_#000]">
               <div className="text-right">
                 <div className="font-arcade text-[8px] text-amber-300 tabular-nums">
-                  FREE-FOR-ALL · {ffaPlayerCount}P
+                  {isFfaOnline
+                    ? `FFA ONLINE · ${ffaHumanCount} HUM + ${ffaCpuCount} CPU`
+                    : `FREE-FOR-ALL · ${ffaPlayerCount}P`}
                 </div>
                 <div className="font-arcade text-[10px] text-white arcade-text-shadow-sm tabular-nums">
                   META {FFA_KO_TARGET} K.O.s
@@ -684,7 +863,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
 
         {/* BOTTOM ARCADE CONTROLS HINT */}
         <div className="font-arcade text-[9px] text-slate-300 arcade-text-shadow-sm tracking-wide">
-          {isOnlineGuest
+          {isAnyGuest
             ? 'AGUARDE O HOST CONFIRMAR A ARENA PARA INICIAR A LUTA'
             : 'A/D OU ◄► ESCOLHER ARENA  •  G / ENTER CONFIRMAR  •  ESC / H VOLTAR'}
         </div>

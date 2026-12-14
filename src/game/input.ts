@@ -1,4 +1,4 @@
-import type { NetP2InputPacket } from './types';
+import type { NetFfaInputPacket, NetP2InputPacket } from './types';
 
 export type PlayerActionKey =
   | 'up'
@@ -17,7 +17,11 @@ export interface PlayerInputState {
   lastPressTime: Record<PlayerActionKey, number>;
 }
 
-export type InputRoutingMode = 'offline' | 'online_host' | 'online_guest';
+export type InputRoutingMode =
+  | 'offline'
+  | 'online_host'
+  | 'online_guest'
+  | 'ffa_online_guest';
 
 const ALL_ACTIONS: PlayerActionKey[] = [
   'up',
@@ -89,6 +93,19 @@ function createEmptyActionMap(): Record<PlayerActionKey, boolean> {
   };
 }
 
+function createEmptyPressTimes(): Record<PlayerActionKey, number> {
+  return {
+    up: -10,
+    down: -10,
+    left: -10,
+    right: -10,
+    punch: -10,
+    kick: -10,
+    heavy: -10,
+    special: -10,
+  };
+}
+
 export class InputManager {
   public p1: PlayerInputState = createEmptyPlayerState();
   public p2: PlayerInputState = createEmptyPlayerState();
@@ -99,12 +116,19 @@ export class InputManager {
   private onPauseCallback?: () => void;
   private onCommandListCallback?: () => void;
   private onGuestInputChange?: (pkt: NetP2InputPacket) => void;
+  private onFfaGuestInputChange?: (pkt: NetFfaInputPacket) => void;
 
-  // Separate keyboard & virtual sources for clean OR-combining in Online Guest mode
+  // Separate keyboard & virtual sources for clean OR-combining in Online Guest modes
   private guestKeyA: Record<PlayerActionKey, boolean> = createEmptyActionMap();
   private guestKeyB: Record<PlayerActionKey, boolean> = createEmptyActionMap();
   private guestVirtual: Record<PlayerActionKey, boolean> = createEmptyActionMap();
   private lastEmittedGuestPacket: NetP2InputPacket | null = null;
+
+  // FFA Online Guest jump edge & sequence tracker
+  private ffaJumpSeq = 0;
+  private ffaLastUpTapTime = -10;
+  private ffaLastPressTime: Record<PlayerActionKey, number> = createEmptyPressTimes();
+  private lastEmittedFfaGuestPacket: NetFfaInputPacket | null = null;
 
   constructor(routingMode: InputRoutingMode = 'offline') {
     this.routingMode = routingMode;
@@ -116,6 +140,9 @@ export class InputManager {
       if (this.routingMode === 'online_guest') {
         this.clearGuestSources();
         this.emitGuestIfChanged();
+      } else if (this.routingMode === 'ffa_online_guest') {
+        this.clearGuestSources();
+        this.emitFfaGuestIfChanged(false);
       } else if (this.routingMode === 'online_host') {
         this.clearPlayer(this.p1);
       } else {
@@ -138,6 +165,42 @@ export class InputManager {
       this.guestVirtual[k] = false;
     }
     this.clearPlayer(this.p2);
+  }
+
+  private isFfaGuestHeld(action: PlayerActionKey): boolean {
+    return (
+      this.guestKeyA[action] ||
+      this.guestKeyB[action] ||
+      this.guestVirtual[action]
+    );
+  }
+
+  private detectFfaGuestJumpTrigger(
+    action: PlayerActionKey,
+    now: number
+  ): boolean {
+    this.ffaLastPressTime[action] = now;
+    if (action === 'up') {
+      if (now - this.ffaLastUpTapTime <= 0.26) {
+        this.ffaLastUpTapTime = -10;
+        return true;
+      }
+      this.ffaLastUpTapTime = now;
+      return false;
+    }
+    if (
+      action === 'kick' &&
+      (this.isFfaGuestHeld('heavy') || now - this.ffaLastPressTime.heavy < 0.085)
+    ) {
+      return true;
+    }
+    if (
+      action === 'heavy' &&
+      (this.isFfaGuestHeld('kick') || now - this.ffaLastPressTime.kick < 0.085)
+    ) {
+      return true;
+    }
+    return false;
   }
 
   private computeGuestPacket(): NetP2InputPacket {
@@ -171,6 +234,41 @@ export class InputManager {
     return this.computeGuestPacket();
   }
 
+  private computeFfaGuestPacket(jumpTrigger: boolean): NetFfaInputPacket {
+    if (this.localInputBlocked) {
+      return {
+        type: 'ffa_input',
+        left: false,
+        right: false,
+        up: false,
+        down: false,
+        jumpTrigger: false,
+        jumpSeq: this.ffaJumpSeq,
+        punch: false,
+        kick: false,
+        heavy: false,
+        special: false,
+      };
+    }
+    return {
+      type: 'ffa_input',
+      left: this.isFfaGuestHeld('left'),
+      right: this.isFfaGuestHeld('right'),
+      up: this.isFfaGuestHeld('up'),
+      down: this.isFfaGuestHeld('down'),
+      jumpTrigger,
+      jumpSeq: this.ffaJumpSeq,
+      punch: this.isFfaGuestHeld('punch'),
+      kick: this.isFfaGuestHeld('kick'),
+      heavy: this.isFfaGuestHeld('heavy'),
+      special: this.isFfaGuestHeld('special'),
+    };
+  }
+
+  public getFfaGuestInputPacket(): NetFfaInputPacket {
+    return this.computeFfaGuestPacket(false);
+  }
+
   private emitGuestIfChanged(): void {
     const next = this.computeGuestPacket();
     const prev = this.lastEmittedGuestPacket;
@@ -188,6 +286,30 @@ export class InputManager {
     if (changed) {
       this.lastEmittedGuestPacket = next;
       this.onGuestInputChange?.(next);
+    }
+  }
+
+  private emitFfaGuestIfChanged(jumpTriggeredNow: boolean): void {
+    if (jumpTriggeredNow) {
+      this.ffaJumpSeq += 1;
+    }
+    const next = this.computeFfaGuestPacket(jumpTriggeredNow);
+    const prev = this.lastEmittedFfaGuestPacket;
+    const changed =
+      jumpTriggeredNow ||
+      !prev ||
+      prev.left !== next.left ||
+      prev.right !== next.right ||
+      prev.up !== next.up ||
+      prev.down !== next.down ||
+      prev.punch !== next.punch ||
+      prev.kick !== next.kick ||
+      prev.heavy !== next.heavy ||
+      prev.special !== next.special;
+
+    if (changed) {
+      this.lastEmittedFfaGuestPacket = next;
+      this.onFfaGuestInputChange?.(next);
     }
   }
 
@@ -216,6 +338,28 @@ export class InputManager {
     const p1Action = P1_BINDINGS[e.code];
     const p2Action = P2_BINDINGS[e.code];
 
+    if (this.routingMode === 'ffa_online_guest') {
+      let jumpTriggered = false;
+      if (p1Action) {
+        const wasHeld = this.isFfaGuestHeld(p1Action);
+        this.guestKeyA[p1Action] = true;
+        if (!wasHeld && !e.repeat) {
+          jumpTriggered = this.detectFfaGuestJumpTrigger(p1Action, now) || jumpTriggered;
+        }
+      }
+      if (p2Action) {
+        const wasHeld = this.isFfaGuestHeld(p2Action);
+        this.guestKeyB[p2Action] = true;
+        if (!wasHeld && !e.repeat) {
+          jumpTriggered = this.detectFfaGuestJumpTrigger(p2Action, now) || jumpTriggered;
+        }
+      }
+      if (p1Action || p2Action) {
+        this.emitFfaGuestIfChanged(jumpTriggered);
+      }
+      return;
+    }
+
     if (this.routingMode === 'online_guest') {
       // On Guest device, BOTH WASD+YGHJ and Arrows+5123 control P2!
       if (p1Action) this.guestKeyA[p1Action] = true;
@@ -227,7 +371,7 @@ export class InputManager {
     }
 
     if (this.routingMode === 'online_host') {
-      // On Host device, local keyboard (WASD+YGHJ or Arrows+5123) controls P1; P2 comes strictly from WebRTC!
+      // On Host device, local keyboard (WASD+YGHJ or Arrows+5123) controls P1; P2+ comes strictly from WebRTC!
       const mapped = p1Action ?? p2Action;
       if (mapped) {
         if (!this.p1.held[mapped]) {
@@ -261,6 +405,15 @@ export class InputManager {
     const p1Action = P1_BINDINGS[e.code];
     const p2Action = P2_BINDINGS[e.code];
 
+    if (this.routingMode === 'ffa_online_guest') {
+      if (p1Action) this.guestKeyA[p1Action] = false;
+      if (p2Action) this.guestKeyB[p2Action] = false;
+      if (p1Action || p2Action) {
+        this.emitFfaGuestIfChanged(false);
+      }
+      return;
+    }
+
     if (this.routingMode === 'online_guest') {
       if (p1Action) this.guestKeyA[p1Action] = false;
       if (p2Action) this.guestKeyB[p2Action] = false;
@@ -287,7 +440,10 @@ export class InputManager {
   };
 
   private handleBlur = () => {
-    if (this.routingMode === 'online_guest') {
+    if (this.routingMode === 'ffa_online_guest') {
+      this.clearGuestSources();
+      this.emitFfaGuestIfChanged(false);
+    } else if (this.routingMode === 'online_guest') {
       this.clearGuestSources();
       this.emitGuestIfChanged();
     } else if (this.routingMode === 'online_host') {
@@ -301,10 +457,12 @@ export class InputManager {
     onPause: () => void;
     onCommandList: () => void;
     onGuestInputChange?: (pkt: NetP2InputPacket) => void;
+    onFfaGuestInputChange?: (pkt: NetFfaInputPacket) => void;
   }): void {
     this.onPauseCallback = callbacks.onPause;
     this.onCommandListCallback = callbacks.onCommandList;
     this.onGuestInputChange = callbacks.onGuestInputChange;
+    this.onFfaGuestInputChange = callbacks.onFfaGuestInputChange;
     this.active = true;
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
@@ -314,6 +472,12 @@ export class InputManager {
   public detach(): void {
     this.active = false;
     this.onGuestInputChange = undefined;
+    this.onFfaGuestInputChange = undefined;
+    this.lastEmittedGuestPacket = null;
+    this.lastEmittedFfaGuestPacket = null;
+    this.ffaJumpSeq = 0;
+    this.ffaLastUpTapTime = -10;
+    this.ffaLastPressTime = createEmptyPressTimes();
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
@@ -327,6 +491,18 @@ export class InputManager {
     pressed: boolean
   ): void {
     if (this.localInputBlocked && pressed) return;
+
+    if (this.routingMode === 'ffa_online_guest') {
+      const now = performance.now() / 1000;
+      const wasHeld = this.isFfaGuestHeld(action);
+      this.guestVirtual[action] = pressed;
+      const jumpTriggered =
+        pressed && !wasHeld
+          ? this.detectFfaGuestJumpTrigger(action, now)
+          : false;
+      this.emitFfaGuestIfChanged(jumpTriggered);
+      return;
+    }
 
     if (this.routingMode === 'online_guest') {
       // On Guest device, DuckStation virtual buttons ALWAYS drive P2!
@@ -360,6 +536,42 @@ export class InputManager {
       }
       this.p2.held[k] = pressed;
     }
+  }
+
+  public static createBlankPlayerState(): PlayerInputState {
+    return createEmptyPlayerState();
+  }
+
+  public static consumePlayerEdges(target: PlayerInputState): void {
+    for (const k of ALL_ACTIONS) {
+      target.justPressed[k] = false;
+    }
+  }
+
+  /** Host applies incoming FFA Guest input packet received over WebRTC */
+  public static applyRemoteFfaInput(
+    target: PlayerInputState,
+    pkt: NetFfaInputPacket,
+    prevJumpSeq: number
+  ): { nextJumpSeq: number; jumpTriggered: boolean } {
+    const now = performance.now() / 1000;
+    for (const k of ALL_ACTIONS) {
+      const pressed = Boolean(pkt[k]);
+      if (pressed && !target.held[k]) {
+        target.justPressed[k] = true;
+        target.lastPressTime[k] = now;
+      }
+      target.held[k] = pressed;
+    }
+    const seqAdvanced =
+      typeof pkt.jumpSeq === 'number' && pkt.jumpSeq > prevJumpSeq;
+    const jumpTriggered = seqAdvanced || Boolean(pkt.jumpTrigger);
+    const nextJumpSeq = seqAdvanced
+      ? pkt.jumpSeq
+      : pkt.jumpTrigger
+        ? prevJumpSeq + 1
+        : prevJumpSeq;
+    return { nextJumpSeq, jumpTriggered };
   }
 
   public clearAll(): void {

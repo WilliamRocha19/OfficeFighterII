@@ -5,6 +5,7 @@ import {
   createSkinSafeCellDataUrl,
   createSkinSafeVariantCells,
 } from './spriteProcessor';
+import { FfaNetworkManager } from './networkManager';
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
@@ -15,6 +16,7 @@ import {
   FFA_KO_TARGET,
   FFA_MAX_HP_RATIO,
   FfaLeaderboardEntry,
+  FfaRosterSlot,
   FighterAction,
   FighterConfig,
   FighterId,
@@ -22,6 +24,10 @@ import {
   MatchHudState,
   MatchResult,
   MoveSpec,
+  NetFfaFighterTuple,
+  NetFfaStatePacket,
+  NetFfaVfxItem,
+  OnlineRole,
   SfxEventName,
   SpriteCell,
   StageId,
@@ -73,6 +79,8 @@ interface FfaAiBrain {
 
 interface FfaFighter {
   slotIndex: number;
+  slotId: number; // 1..8 network/display slot ID
+  label: string; // 'P1'..'P8' | 'VOCE' | 'CPU'
   isHuman: boolean;
   config: FighterConfig;
   paletteVariant: number;
@@ -83,6 +91,10 @@ interface FfaFighter {
   x: number;
   footY: number;
   airOffsetY: number; // <= 0 when airborne
+  targetX: number;
+  targetFootY: number;
+  targetAirOffsetY: number;
+  remoteCellIndex: number | null;
   vx: number;
   vz: number;
   vy: number;
@@ -414,6 +426,13 @@ interface HitPayload {
     | 'vooRasante';
 }
 
+export interface FfaOnlineEngineSession {
+  role: OnlineRole;
+  net: FfaNetworkManager;
+  mySlotId: number;
+  initialRoster?: FfaRosterSlot[];
+}
+
 export interface FfaEngineInitOptions {
   canvas: HTMLCanvasElement;
   assets: GameAssets;
@@ -422,6 +441,7 @@ export interface FfaEngineInitOptions {
   p1Fighter: FighterId;
   playerCount: number;
   input: InputManager;
+  online?: FfaOnlineEngineSession | null;
   onHudUpdate: (hud: MatchHudState) => void;
   onMatchFinish: (result: MatchResult) => void;
 }
@@ -475,6 +495,19 @@ export class FreeForAllEngine {
   private nextVfxId = 1;
   private championIdx: number | null = null;
 
+  // Online P2P state
+  private online: FfaOnlineEngineSession | null = null;
+  private unsubOnlinePacket: (() => void) | null = null;
+  private unsubOnlineGuestDrop: (() => void) | null = null;
+  private remoteInputs = new Map<
+    number,
+    { state: PlayerInputState; jumpSeq: number; jumpQueued: boolean }
+  >();
+  private guestInputHeartbeat: number | null = null;
+  private pendingSfx: SfxEventName[] = [];
+  private netStateAccum = 0;
+  private netStateSeq = 0;
+
   constructor(opts: FfaEngineInitOptions) {
     this.canvas = opts.canvas;
     const ctx = opts.canvas.getContext('2d');
@@ -490,12 +523,14 @@ export class FreeForAllEngine {
     this.p1FighterId = opts.p1Fighter;
     this.playerCount = Math.max(3, Math.min(8, Math.round(opts.playerCount)));
     this.input = opts.input;
+    this.online = opts.online ?? null;
     this.onHudUpdate = opts.onHudUpdate;
     this.onMatchFinish = opts.onMatchFinish;
 
     this.stageWorldWidth = this.computeStageWorldWidth();
     this.initAmbientMotes();
     this.setupMatch();
+    this.bindOnlineSession();
   }
 
   private computeStageWorldWidth(): number {
@@ -583,39 +618,58 @@ export class FreeForAllEngine {
     this.championIdx = null;
     this.matchFinishedEmitted = false;
 
-    const counts = new Map<FighterId, number>();
-    const chosenIds: FighterId[] = [this.p1FighterId];
-    counts.set(this.p1FighterId, 1);
-
-    // Shuffle visible pool copy so early CPUs vary nicely before repeating
-    const shuffled = [...VISIBLE_CPU_POOL].sort(() => Math.random() - 0.5);
-    let poolCursor = 0;
-
-    for (let i = 1; i < this.playerCount; i++) {
-      let id: FighterId;
-      if (i <= shuffled.length) {
-        // Pick an unused visible fighter first if available, else random visible
-        const unused = shuffled.find((cand) => !counts.has(cand));
-        id = unused ?? shuffled[poolCursor % shuffled.length];
-        poolCursor++;
-      } else {
-        id =
-          VISIBLE_CPU_POOL[Math.floor(Math.random() * VISIBLE_CPU_POOL.length)];
-      }
-      chosenIds.push(id);
-      counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
-
-    const usedCounts = new Map<FighterId, number>();
     const leftBound = this.getLeftBound() + 45;
     const rightBound = this.getRightBound() - 45;
+
+    let slots: FfaRosterSlot[];
+    if (this.online?.initialRoster && this.online.initialRoster.length > 0) {
+      slots = this.online.initialRoster;
+      this.playerCount = slots.length;
+    } else {
+      const counts = new Map<FighterId, number>();
+      const chosenIds: FighterId[] = [this.p1FighterId];
+      counts.set(this.p1FighterId, 1);
+
+      const shuffled = [...VISIBLE_CPU_POOL].sort(() => Math.random() - 0.5);
+      let poolCursor = 0;
+
+      for (let i = 1; i < this.playerCount; i++) {
+        let id: FighterId;
+        if (i <= shuffled.length) {
+          const unused = shuffled.find((cand) => !counts.has(cand));
+          id = unused ?? shuffled[poolCursor % shuffled.length];
+          poolCursor++;
+        } else {
+          id =
+            VISIBLE_CPU_POOL[
+              Math.floor(Math.random() * VISIBLE_CPU_POOL.length)
+            ];
+        }
+        chosenIds.push(id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+
+      const usedCounts = new Map<FighterId, number>();
+      slots = chosenIds.map((id, idx) => {
+        const variantIdx = usedCounts.get(id) ?? 0;
+        usedCounts.set(id, variantIdx + 1);
+        return {
+          slotId: idx + 1,
+          fighterId: id,
+          colorVariant: variantIdx,
+          isHuman: idx === 0,
+          label: idx === 0 ? 'VOCE' : 'CPU',
+        };
+      });
+    }
+
     const spanX = Math.max(420, rightBound - leftBound);
     const centerWorldX = this.stageWorldWidth * 0.5;
 
-    this.fighters = chosenIds.map((id, idx) => {
+    this.fighters = slots.map((slot, idx) => {
+      const id = slot.fighterId;
       const cfg = getFighterConfig(id);
-      const variantIdx = usedCounts.get(id) ?? 0;
-      usedCounts.set(id, variantIdx + 1);
+      const variantIdx = slot.colorVariant;
 
       const baseSprites = this.assets.fighters[id];
       const cells =
@@ -651,9 +705,9 @@ export class FreeForAllEngine {
                 cfg.altPaletteMap
               );
 
-      const tX = this.playerCount > 1 ? idx / (this.playerCount - 1) : 0.5;
+      const tX = slots.length > 1 ? idx / (slots.length - 1) : 0.5;
       const x =
-        idx === 0
+        idx === 0 && !this.online
           ? Math.max(leftBound, Math.min(rightBound, centerWorldX - 240))
           : leftBound + tX * spanX;
       const depthBand = (idx % 3) / 2; // 0, 0.5, 1
@@ -664,7 +718,9 @@ export class FreeForAllEngine {
 
       return {
         slotIndex: idx,
-        isHuman: idx === 0,
+        slotId: slot.slotId,
+        label: slot.label,
+        isHuman: slot.isHuman,
         config: cfg,
         paletteVariant: variantIdx,
         cells,
@@ -673,6 +729,10 @@ export class FreeForAllEngine {
         x,
         footY,
         airOffsetY: 0,
+        targetX: x,
+        targetFootY: footY,
+        targetAirOffsetY: 0,
+        remoteCellIndex: null,
         vx: 0,
         vz: 0,
         vy: 0,
@@ -727,15 +787,91 @@ export class FreeForAllEngine {
       };
     });
 
+    if (this.online?.role === 'host') {
+      this.remoteInputs.clear();
+      for (const f of this.fighters) {
+        if (f.isHuman && f.slotId > 1) {
+          this.remoteInputs.set(f.slotId, {
+            state: InputManager.createBlankPlayerState(),
+            jumpSeq: 0,
+            jumpQueued: false,
+          });
+        }
+      }
+    }
+
     this.matchPhase = 'INTRO';
     this.phaseTimer = 1.05;
     this.announcement = 'FREE-FOR-ALL';
     this.announcementSub = `${this.playerCount} LUTADORES · META ${FFA_KO_TARGET} K.O.s`;
     this.fightBannerTimer = 0;
+    this.pendingSfx = [];
+    this.netStateAccum = 0;
 
     this.updateCamera(0, true);
     sound.roundAnnounce();
     this.emitHud(true);
+  }
+
+  private bindOnlineSession(): void {
+    if (!this.online) return;
+    const { role, net } = this.online;
+
+    if (role === 'host') {
+      this.unsubOnlinePacket = net.onPacket((pkt, fromSlotId) => {
+        if (this.destroyed || pkt.type !== 'ffa_input') return;
+        const entry = this.remoteInputs.get(fromSlotId);
+        if (!entry) return;
+        const res = InputManager.applyRemoteFfaInput(
+          entry.state,
+          pkt,
+          entry.jumpSeq
+        );
+        entry.jumpSeq = res.nextJumpSeq;
+        if (res.jumpTriggered) {
+          entry.jumpQueued = true;
+        }
+      });
+
+      this.unsubOnlineGuestDrop = net.onGuestDrop((droppedSlotId) => {
+        if (this.destroyed) return;
+        this.remoteInputs.delete(droppedSlotId);
+        const f = this.getFighterBySlotId(droppedSlotId);
+        if (f && f.isHuman) {
+          f.isHuman = false;
+          f.label = 'CPU';
+          this.emitHud(true);
+        }
+      });
+      return;
+    }
+
+    // Online Guest mode
+    this.unsubOnlinePacket = net.onPacket((pkt) => {
+      if (this.destroyed) return;
+      if (pkt.type === 'ffa_state') {
+        this.applyGuestStateSnapshot(pkt);
+      } else if (pkt.type === 'ffa_over') {
+        this.handleGuestMatchOver(pkt);
+      }
+    });
+
+    this.guestInputHeartbeat = window.setInterval(() => {
+      if (this.destroyed || this.online?.role !== 'guest') return;
+      if (this.matchPhase === 'OVER') return;
+      this.online.net.sendToHost(this.input.getFfaGuestInputPacket());
+    }, 60);
+  }
+
+  private getLocalFighter(): FfaFighter | undefined {
+    const targetSlot = this.online ? this.online.mySlotId : 1;
+    return (
+      this.fighters.find((f) => f.slotId === targetSlot) ?? this.fighters[0]
+    );
+  }
+
+  private getFighterBySlotId(slotId: number): FfaFighter | undefined {
+    return this.fighters.find((f) => f.slotId === slotId);
   }
 
   public start(): void {
@@ -755,6 +891,14 @@ export class FreeForAllEngine {
 
   public destroy(): void {
     this.destroyed = true;
+    this.unsubOnlinePacket?.();
+    this.unsubOnlinePacket = null;
+    this.unsubOnlineGuestDrop?.();
+    this.unsubOnlineGuestDrop = null;
+    if (this.guestInputHeartbeat !== null) {
+      window.clearInterval(this.guestInputHeartbeat);
+      this.guestInputHeartbeat = null;
+    }
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -787,6 +931,9 @@ export class FreeForAllEngine {
 
   private playSfx(name: SfxEventName): void {
     sound.playByName(name);
+    if (this.online?.role === 'host') {
+      this.pendingSfx.push(name);
+    }
   }
 
   private triggerShake(duration: number, intensity: number): void {
@@ -799,10 +946,10 @@ export class FreeForAllEngine {
       this.cameraX = 0;
       return;
     }
-    const human = this.fighters[0];
-    if (!human) return;
+    const local = this.getLocalFighter();
+    if (!local) return;
     const maxCamX = this.stageWorldWidth - CANVAS_WIDTH;
-    const desired = Math.max(0, Math.min(maxCamX, human.x - CANVAS_WIDTH * 0.5));
+    const desired = Math.max(0, Math.min(maxCamX, local.x - CANVAS_WIDTH * 0.5));
     if (immediate) {
       this.cameraX = desired;
     } else {
@@ -811,7 +958,12 @@ export class FreeForAllEngine {
   }
 
   private step(rawDt: number): void {
-    if (this.paused || this.showCommandList) {
+    if (this.online?.role === 'guest') {
+      this.stepGuest(rawDt);
+      return;
+    }
+
+    if (!this.online && (this.paused || this.showCommandList)) {
       this.input.consumeFrameEdges();
       return;
     }
@@ -931,8 +1083,17 @@ export class FreeForAllEngine {
         }
       }
 
-      const inp = f.isHuman ? this.input.p1 : this.updateCpuAi(f, dt);
-      this.updateFighter(f, inp, dt);
+      const remoteEntry = f.isHuman && f.slotId > 1
+        ? this.remoteInputs.get(f.slotId)
+        : undefined;
+      const inp = !f.isHuman
+        ? this.updateCpuAi(f, dt)
+        : f.slotId === 1 || !this.online
+          ? this.input.p1
+          : remoteEntry
+            ? remoteEntry.state
+            : createBlankInput();
+      this.updateFighter(f, inp, dt, remoteEntry?.jumpQueued ?? false);
     }
 
     // Soft 2.5D separation so overlapping bodies stay distinct
@@ -948,9 +1109,61 @@ export class FreeForAllEngine {
     // VFX projectiles & summons
     this.updateVfx(dt);
 
-    // Smooth camera follows human fighter
+    // Smooth camera follows local fighter
     this.updateCamera(rawDt);
 
+    this.input.consumeFrameEdges();
+    if (this.online?.role === 'host') {
+      for (const entry of this.remoteInputs.values()) {
+        InputManager.consumePlayerEdges(entry.state);
+        entry.jumpQueued = false;
+      }
+      this.netStateAccum += rawDt;
+      if (this.netStateAccum >= 0.035) {
+        this.netStateAccum = 0;
+        this.broadcastHostState();
+      }
+    }
+
+    this.hudEmitAccum += rawDt;
+    if (this.hudEmitAccum >= 0.045) {
+      this.hudEmitAccum = 0;
+      this.emitHud(false);
+    }
+  }
+
+  private stepGuest(rawDt: number): void {
+    this.updateAmbientMotes(rawDt);
+    this.updatePopups(rawDt);
+    this.updateParticles(rawDt);
+
+    if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
+    if (this.screenFlashAlpha > 0) {
+      this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - rawDt * 2.4);
+    }
+    if (this.superFreezeTimer > 0) {
+      this.superFreezeTimer = Math.max(0, this.superFreezeTimer - rawDt);
+      if (this.superFreezeTimer <= 0) {
+        this.superFlashBanner = null;
+        this.superCasterIdx = null;
+      }
+    }
+
+    const lerp = Math.min(1, rawDt * 24);
+    for (const f of this.fighters) {
+      f.x += (f.targetX - f.x) * lerp;
+      f.footY += (f.targetFootY - f.footY) * lerp;
+      f.airOffsetY += (f.targetAirOffsetY - f.airOffsetY) * lerp;
+      if (f.displayHp > f.hp) {
+        f.displayHp = Math.max(f.hp, f.displayHp - 65 * rawDt);
+      } else {
+        f.displayHp = f.hp;
+      }
+      if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - rawDt);
+      if (f.invulnTimer > 0) f.invulnTimer = Math.max(0, f.invulnTimer - rawDt);
+    }
+
+    this.updateCamera(rawDt);
     this.input.consumeFrameEdges();
 
     this.hudEmitAccum += rawDt;
@@ -958,6 +1171,686 @@ export class FreeForAllEngine {
       this.hudEmitAccum = 0;
       this.emitHud(false);
     }
+  }
+
+  private broadcastHostState(): void {
+    if (this.online?.role !== 'host') return;
+    let leader = this.fighters[0];
+    for (const f of this.fighters) {
+      if (
+        !leader ||
+        f.kos > leader.kos ||
+        (f.kos === leader.kos && f.deaths < leader.deaths)
+      ) {
+        leader = f;
+      }
+    }
+    const mySlotId = this.online.mySlotId;
+    const tuples: NetFfaFighterTuple[] = this.fighters.map((f) => [
+      f.slotId,
+      f.config.id,
+      f.paletteVariant,
+      Math.round(f.x),
+      Math.round(f.footY),
+      Math.round(Math.max(0, -f.airOffsetY)),
+      f.facing,
+      f.action,
+      this.getSpriteCellIndex(f),
+      f.isDead && f.respawnTimer < RESPAWN_DELAY - 1.2
+        ? -1
+        : Math.max(0, Math.round(f.hp)),
+      f.maxHp,
+      Math.round(f.meter),
+      f.kos,
+      f.deaths,
+      Number(f.invulnTimer.toFixed(2)),
+      Number(f.hitFlashTimer.toFixed(2)),
+      f.isHuman,
+      f.label,
+    ]);
+
+    const superCaster =
+      this.superCasterIdx !== null ? this.fighters[this.superCasterIdx] : null;
+    const pkt: NetFfaStatePacket = {
+      type: 'ffa_state',
+      seq: ++this.netStateSeq,
+      fighters: tuples,
+      vfx: this.serializeVfxToNet(),
+      leaderSlotId: leader?.slotId ?? 1,
+      leaderLabel:
+        leader?.slotId === mySlotId
+          ? leader.label
+          : leader?.isHuman
+            ? leader.label
+            : leader?.config.shortName ?? 'CPU',
+      leaderKos: leader?.kos ?? 0,
+      phase: this.matchPhase,
+      timer: Math.round(this.elapsedSeconds),
+      announcement: this.announcement,
+      announcementSub: this.announcementSub,
+      superFlashBanner: this.superFlashBanner,
+      superFreeze: this.superFreezeTimer > 0,
+      superCasterSlotId: superCaster ? superCaster.slotId : null,
+      screenShake: this.shakeTimer > 0 ? Math.round(this.shakeIntensity) : 0,
+      screenFlashColor: this.screenFlashColor,
+      screenFlashAlpha: Number(this.screenFlashAlpha.toFixed(2)),
+      sfxQueue: this.pendingSfx.length > 0 ? [...this.pendingSfx] : [],
+    };
+    this.pendingSfx = [];
+    this.online.net.broadcast(pkt);
+  }
+
+  private serializeVfxToNet(): NetFfaVfxItem[] {
+    const out: NetFfaVfxItem[] = [];
+    for (const v of this.vfxList) {
+      if (v.kind === 'PPT') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'PPT',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          idx: v.vfxIndex,
+          layer: v.layer,
+          w: v.width,
+          h: v.height,
+          rot: Number(v.rotation.toFixed(3)),
+        });
+      } else if (v.kind === 'PIGEON') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'PIGEON',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: Number(v.scale.toFixed(2)),
+          age: Number(v.life.toFixed(2)),
+          rot: Number(v.phase.toFixed(2)),
+        });
+      } else if (v.kind === 'FIRE_PILLAR') {
+        if (v.delay > 0) continue;
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'FIRE_PILLAR',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.footY),
+          footY: Math.round(v.footY),
+          facing: 1,
+          scale: 1,
+          w: v.width,
+          h: v.maxHeight,
+          age: Number(v.age.toFixed(2)),
+          rot: v.duration,
+        });
+      } else if (v.kind === 'HIT_SPARK') {
+        out.push({
+          id: v.id,
+          t: 'HIT_SPARK',
+          owner: 1,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: 1,
+          scale: Number(v.scale.toFixed(2)),
+          rot: Number(v.rotation.toFixed(2)),
+          age: Number(v.age.toFixed(2)),
+          idx: Math.round(v.duration * 1000),
+          isGuard: v.isGuard,
+        });
+      } else if (v.kind === 'RAT') {
+        if (v.delay > 0) continue;
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'RAT',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.footY),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          age: Number(v.age.toFixed(2)),
+        });
+      } else if (v.kind === 'MIGUEL') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'MIGUEL',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          idx: v.mode === 'ANTI_AIR' ? 2 : 1,
+        });
+      } else if (v.kind === 'WASHING_MACHINE') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'WASHING_MACHINE',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.footY),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          age: Number(v.age.toFixed(2)),
+          rot: v.duration,
+        });
+      } else if (v.kind === 'WHIRLPOOL') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'WHIRLPOOL',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.footY),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          age: Number(v.age.toFixed(2)),
+          rot: v.duration,
+        });
+      } else if (v.kind === 'STAMP_MARK') {
+        out.push({
+          id: v.id,
+          t: 'STAMP_MARK',
+          owner: 1,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: 1,
+          scale: v.scale,
+          age: Number(v.age.toFixed(2)),
+          rot: v.duration,
+        });
+      } else if (v.kind === 'CCTV_CAM') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'CCTV_CAM',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          mount: v.mount,
+          aiming: !v.fired,
+          tx: Math.round(v.targetX),
+          ty: Math.round(v.targetY),
+          age: Number(v.age.toFixed(2)),
+          rot: v.duration,
+        });
+      } else if (v.kind === 'LASER_SHOT') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'LASER_SHOT',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: 1,
+          scale: 1,
+          rot: Number(v.angle.toFixed(3)),
+        });
+      } else if (v.kind === 'CARAMELO') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'CARAMELO',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.footY),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          idx: v.phase === 'BELT_CHARGE' ? 3 : 2,
+        });
+      } else if (v.kind === 'SONIC_WAVE') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'SONIC_WAVE',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          w: v.width,
+        });
+      } else if (v.kind === 'WIND_CONE') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'WIND_CONE',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          age: Number(v.age.toFixed(2)),
+        });
+      } else if (v.kind === 'FEATHER_BURST') {
+        out.push({
+          id: v.id,
+          t: 'FEATHER_BURST',
+          owner: 1,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: 1,
+          scale: Number(v.scale.toFixed(2)),
+          rot: Number(v.rotation.toFixed(2)),
+          age: Number(v.age.toFixed(2)),
+          idx: Math.round(v.duration * 1000),
+        });
+      }
+    }
+    return out;
+  }
+
+  private convertNetVfxToLocal(v: NetFfaVfxItem): FfaVfx | null {
+    const ownerIdx = this.fighters.findIndex((f) => f.slotId === v.owner);
+    const safeOwnerIdx = ownerIdx >= 0 ? ownerIdx : 0;
+    switch (v.t) {
+      case 'PPT':
+        return {
+          id: v.id,
+          kind: 'PPT',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          vx: 0,
+          facing: v.facing,
+          vfxIndex: v.idx === 2 ? 2 : 1,
+          layer: v.layer ?? 'front',
+          width: v.w ?? 158,
+          height: v.h ?? 112,
+          damage: 0,
+          hitDone: false,
+          life: 1,
+          rotation: v.rot ?? 0,
+        };
+      case 'PIGEON':
+        return {
+          id: v.id,
+          kind: 'PIGEON',
+          ownerIdx: safeOwnerIdx,
+          targetIdx: -1,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          startX: v.x,
+          startY: v.y,
+          orbitAngle: 0,
+          orbitRadius: 80,
+          phase: v.rot ?? 0,
+          life: v.age ?? 0,
+          maxLife: 1.55,
+          hitTimer: 0,
+          hitsRemaining: 0,
+          facing: v.facing,
+          scale: v.scale,
+        };
+      case 'FIRE_PILLAR':
+        return {
+          id: v.id,
+          kind: 'FIRE_PILLAR',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          delay: 0,
+          age: v.age ?? 0,
+          duration: v.rot ?? 0.95,
+          width: v.w ?? 145,
+          maxHeight: v.h ?? 330,
+          hitInterval: 0.2,
+          hitTimer: 0,
+          hitsRemaining: 0,
+          soundPlayed: true,
+        };
+      case 'HIT_SPARK':
+        return {
+          id: v.id,
+          kind: 'HIT_SPARK',
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          age: v.age ?? 0,
+          duration: Math.max(0.05, (v.idx ?? 180) / 1000),
+          scale: v.scale,
+          rotation: v.rot ?? 0,
+          isGuard: v.isGuard,
+        };
+      case 'RAT':
+        return {
+          id: v.id,
+          kind: 'RAT',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          vx: 0,
+          facing: v.facing,
+          delay: 0,
+          age: v.age ?? 0,
+          hitDone: false,
+          squeakPlayed: true,
+        };
+      case 'MIGUEL':
+        return {
+          id: v.id,
+          kind: 'MIGUEL',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          vx: 0,
+          vy: 0,
+          facing: v.facing,
+          mode: v.idx === 2 ? 'ANTI_AIR' : 'GROUND',
+          passedOwner: true,
+          hitsRemaining: 0,
+          hitCooldown: 0,
+          age: 0,
+          maxLife: 1.6,
+        };
+      case 'WASHING_MACHINE':
+        return {
+          id: v.id,
+          kind: 'WASHING_MACHINE',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          facing: v.facing,
+          age: v.age ?? 0,
+          duration: v.rot ?? 1.72,
+        };
+      case 'WHIRLPOOL':
+        return {
+          id: v.id,
+          kind: 'WHIRLPOOL',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          vx: 0,
+          facing: v.facing,
+          age: v.age ?? 0,
+          duration: v.rot ?? 1.65,
+          hitTimer: 0,
+          hitsLanded: 0,
+          maxHits: 6,
+        };
+      case 'STAMP_MARK':
+        return {
+          id: v.id,
+          kind: 'STAMP_MARK',
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          age: v.age ?? 0,
+          duration: v.rot ?? 0.42,
+          scale: v.scale,
+        };
+      case 'CCTV_CAM':
+        return {
+          id: v.id,
+          kind: 'CCTV_CAM',
+          ownerIdx: safeOwnerIdx,
+          mount: v.mount ?? 'top',
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          facing: v.facing,
+          aimDuration: 0.35,
+          age: v.age ?? 0,
+          duration: v.rot ?? 0.72,
+          targetIdx: -1,
+          targetX: v.tx ?? v.x,
+          targetY: v.ty ?? v.y,
+          fired: !v.aiming,
+        };
+      case 'LASER_SHOT':
+        return {
+          id: v.id,
+          kind: 'LASER_SHOT',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          vx: 0,
+          vy: 0,
+          angle: v.rot ?? 0,
+          hitDone: false,
+          life: 1,
+        };
+      case 'CARAMELO':
+        return {
+          id: v.id,
+          kind: 'CARAMELO',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          vx: 0,
+          facing: v.facing,
+          phase: v.idx === 3 ? 'BELT_CHARGE' : 'APPROACH',
+          hitsRemaining: 0,
+          hitCooldown: 0,
+          age: 0,
+          maxLife: 1.9,
+        };
+      case 'SONIC_WAVE':
+        return {
+          id: v.id,
+          kind: 'SONIC_WAVE',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          vx: 0,
+          facing: v.facing,
+          width: v.w ?? 128,
+          height: 128,
+          damage: 0,
+          hitDone: false,
+          life: 1,
+        };
+      case 'WIND_CONE':
+        return {
+          id: v.id,
+          kind: 'WIND_CONE',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          facing: v.facing,
+          age: v.age ?? 0,
+          duration: 0.9,
+        };
+      case 'FEATHER_BURST':
+        return {
+          id: v.id,
+          kind: 'FEATHER_BURST',
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          age: v.age ?? 0,
+          duration: Math.max(0.05, (v.idx ?? 450) / 1000),
+          scale: v.scale,
+          rotation: v.rot ?? 0,
+          vRot: 0,
+        };
+      default:
+        return null;
+    }
+  }
+
+  private applyGuestStateSnapshot(pkt: NetFfaStatePacket): void {
+    for (const sfx of pkt.sfxQueue) {
+      sound.playByName(sfx);
+    }
+
+    this.matchPhase = pkt.phase;
+    this.elapsedSeconds = pkt.timer;
+    this.announcement = pkt.announcement;
+    this.announcementSub = pkt.announcementSub;
+    this.superFlashBanner = pkt.superFlashBanner;
+    this.superFreezeTimer = pkt.superFreeze ? 0.14 : 0;
+    const caster =
+      pkt.superCasterSlotId !== null
+        ? this.getFighterBySlotId(pkt.superCasterSlotId)
+        : undefined;
+    this.superCasterIdx = caster ? caster.slotIndex : null;
+
+    if (pkt.screenShake > 0) {
+      this.triggerShake(0.14, pkt.screenShake);
+    }
+    this.screenFlashColor = pkt.screenFlashColor;
+    if (pkt.screenFlashAlpha > 0.05) {
+      this.screenFlashAlpha = Math.max(this.screenFlashAlpha, pkt.screenFlashAlpha);
+    }
+
+    const mySlotId = this.online?.mySlotId ?? 1;
+
+    for (const tuple of pkt.fighters) {
+      const [
+        slotId,
+        _fighterId,
+        _colorVariant,
+        tx,
+        tFootY,
+        jumpH,
+        facing,
+        animState,
+        animFrame,
+        hp,
+        maxHp,
+        special,
+        kos,
+        deaths,
+        invuln,
+        hitFlash,
+        isHuman,
+        label,
+      ] = tuple;
+
+      const f = this.getFighterBySlotId(slotId);
+      if (!f) continue;
+
+      if (kos > f.kos) {
+        const isMe = slotId === mySlotId;
+        this.koPopups.push({
+          x: f.x,
+          y: f.footY + f.airOffsetY - 175,
+          text: isMe ? '+1 K.O.!' : `${label} +1 K.O.!`,
+          color: isMe ? '#fde047' : '#38bdf8',
+          age: 0,
+          duration: 1.15,
+        });
+      }
+
+      const deadNow = hp <= 0;
+      const hiddenNow = hp < 0;
+      const respawnedOrTeleported =
+        (!deadNow && f.isDead) ||
+        Math.hypot(tx - f.x, tFootY - f.footY) > 220;
+
+      if (respawnedOrTeleported) {
+        f.x = tx;
+        f.footY = tFootY;
+        f.airOffsetY = -jumpH;
+      }
+
+      f.targetX = tx;
+      f.targetFootY = tFootY;
+      f.targetAirOffsetY = -jumpH;
+      f.facing = facing;
+      f.action = animState;
+      f.remoteCellIndex = animFrame;
+      f.isDead = deadNow;
+      f.respawnTimer = hiddenNow ? 0.2 : deadNow ? RESPAWN_DELAY : 0;
+      f.hp = Math.max(0, hp);
+      f.maxHp = maxHp;
+      f.meter = special;
+      f.kos = kos;
+      f.deaths = deaths;
+      f.invulnTimer = invuln;
+      f.hitFlashTimer = hitFlash;
+      f.isHuman = isHuman;
+      f.label = label;
+      f.grounded = jumpH <= 2;
+    }
+
+    const mappedVfx: FfaVfx[] = [];
+    for (const item of pkt.vfx) {
+      const converted = this.convertNetVfxToLocal(item);
+      if (converted) mappedVfx.push(converted);
+    }
+    this.vfxList = mappedVfx;
+    this.emitHud(false);
+  }
+
+  private handleGuestMatchOver(pkt: {
+    ranking: FfaLeaderboardEntry[];
+    winner: FfaLeaderboardEntry | null;
+    stageId: StageId;
+    playerCount: number;
+  }): void {
+    if (this.matchFinishedEmitted) return;
+    this.matchFinishedEmitted = true;
+    this.matchPhase = 'OVER';
+
+    const mySlotId = this.online?.mySlotId ?? 1;
+    const champ = pkt.winner ?? pkt.ranking[0];
+    const me = pkt.ranking.find((s) => s.slotId === mySlotId);
+    const iWon = Boolean(champ && champ.slotId === mySlotId);
+
+    const grade: 'S' | 'A' | 'B' | 'C' = iWon
+      ? (me?.deaths ?? 0) <= 3
+        ? 'S'
+        : 'A'
+      : (me?.kos ?? 0) >= 8
+        ? 'B'
+        : 'C';
+
+    const result: MatchResult = {
+      mode: 'FFA_ONLINE',
+      stageId: pkt.stageId,
+      winnerSlot: iWon ? 1 : 2,
+      winnerFighterId: champ?.fighterId ?? this.p1FighterId,
+      winnerAltPalette: (champ?.paletteVariant ?? 0) > 0,
+      perfectWin: iWon && (me?.deaths ?? 0) === 0,
+      roundsP1: me?.kos ?? 0,
+      roundsP2: champ?.kos ?? 0,
+      kwidDestroyed: false,
+      kwidFinalStage: 0,
+      kwidRemainingHpPct: 100,
+      timeRemaining: Math.round(this.elapsedSeconds),
+      p1Score: (me?.kos ?? 0) * 1000 + (me?.damageDealt ?? 0) * 10,
+      p2Score: 0,
+      p1FighterId: me?.fighterId ?? this.p1FighterId,
+      p2FighterId: null,
+      grade,
+      ffaPlayerCount: pkt.playerCount,
+      ffaLocalSlotId: mySlotId,
+      ffaStandings: pkt.ranking,
+    };
+
+    this.onMatchFinish(result);
   }
 
   private resolveAllPushboxes(): void {
@@ -1034,7 +1927,8 @@ export class FreeForAllEngine {
   private updateFighter(
     f: FfaFighter,
     inp: PlayerInputState,
-    dt: number
+    dt: number,
+    remoteJumpQueued = false
   ): void {
     if (f.hp <= 0 && !f.isDead) {
       this.handleFighterKO(f, f.lastAttackerIdx, -f.facing as 1 | -1);
@@ -1060,9 +1954,11 @@ export class FreeForAllEngine {
       f.spinAngle = 0;
     }
 
-    // Track human double-tap UP timestamps safely
+    // Track human double-tap UP timestamps safely (remote guests emit explicit jumpQueued)
     let doubleTapUpJump = false;
-    if (f.isHuman && inp.justPressed.up) {
+    if (f.isHuman && f.slotId > 1 && this.online?.role === 'host') {
+      doubleTapUpJump = remoteJumpQueued;
+    } else if (f.isHuman && inp.justPressed.up) {
       if (now - f.lastUpTapTime <= DOUBLE_TAP_UP_WINDOW) {
         doubleTapUpJump = true;
         f.lastUpTapTime = -10;
@@ -2515,11 +3411,16 @@ export class FreeForAllEngine {
     ) {
       const killer = this.fighters[attackerIdx];
       killer.kos += 1;
+      const mySlotId = this.online ? this.online.mySlotId : 1;
+      const killerIsMe = killer.slotId === mySlotId;
+      const killerLabel = killerIsMe
+        ? '+1 K.O.!'
+        : `${killer.isHuman ? killer.label : killer.config.shortName} +1 K.O.!`;
       this.koPopups.push({
         x: victim.x,
         y: victim.footY + victim.airOffsetY - 175,
-        text: killer.isHuman ? '+1 K.O.!' : `${killer.config.shortName} +1 K.O.!`,
-        color: killer.isHuman ? '#fde047' : '#38bdf8',
+        text: killerLabel,
+        color: killerIsMe ? '#fde047' : '#38bdf8',
         age: 0,
         duration: 1.15,
       });
@@ -2533,9 +3434,9 @@ export class FreeForAllEngine {
         this.screenFlashAlpha = 0.72;
         this.screenFlashColor = '#ffffff';
         this.announcement = 'FIM DE LUTA!';
-        this.announcementSub = killer.isHuman
+        this.announcementSub = killerIsMe
           ? `VOCE VENCEU COM ${FFA_KO_TARGET} K.O.s!`
-          : `${killer.config.name} ATINGIU ${FFA_KO_TARGET} K.O.s!`;
+          : `${killer.isHuman ? `${killer.label} (${killer.config.name})` : killer.config.name} ATINGIU ${FFA_KO_TARGET} K.O.s!`;
         this.playSfx('victory');
       }
     }
@@ -2626,6 +3527,8 @@ export class FreeForAllEngine {
       })
       .map((f) => ({
         slotIndex: f.slotIndex,
+        slotId: f.slotId,
+        label: f.label,
         fighterId: f.config.id,
         name: f.config.name,
         isHuman: f.isHuman,
@@ -2642,37 +3545,52 @@ export class FreeForAllEngine {
         standings.find((s) => s.slotIndex === this.championIdx)) ||
       standings[0];
 
-    const human = standings.find((s) => s.isHuman);
-    const humanWon = Boolean(champ?.isHuman);
-    const grade: 'S' | 'A' | 'B' | 'C' = humanWon
-      ? (human?.deaths ?? 0) <= 3
+    const mySlotId = this.online ? this.online.mySlotId : 1;
+    const localEntry =
+      standings.find((s) => s.slotId === mySlotId) ??
+      standings.find((s) => s.isHuman);
+    const localWon = Boolean(champ && champ.slotId === mySlotId);
+    const grade: 'S' | 'A' | 'B' | 'C' = localWon
+      ? (localEntry?.deaths ?? 0) <= 3
         ? 'S'
         : 'A'
-      : (human?.kos ?? 0) >= 8
+      : (localEntry?.kos ?? 0) >= 8
         ? 'B'
         : 'C';
 
     const result: MatchResult = {
-      mode: 'FFA_OFFLINE',
+      mode: this.online ? 'FFA_ONLINE' : 'FFA_OFFLINE',
       stageId: this.stageId,
-      winnerSlot: humanWon ? 1 : 2,
+      winnerSlot: localWon ? 1 : 2,
       winnerFighterId: champ?.fighterId ?? this.p1FighterId,
       winnerAltPalette: (champ?.paletteVariant ?? 0) > 0,
-      perfectWin: humanWon && (human?.deaths ?? 0) === 0,
-      roundsP1: human?.kos ?? 0,
+      perfectWin: localWon && (localEntry?.deaths ?? 0) === 0,
+      roundsP1: localEntry?.kos ?? 0,
       roundsP2: champ?.kos ?? 0,
       kwidDestroyed: false,
       kwidFinalStage: 0,
       kwidRemainingHpPct: 100,
       timeRemaining: Math.round(this.elapsedSeconds),
-      p1Score: (human?.kos ?? 0) * 1000 + (human?.damageDealt ?? 0) * 10,
+      p1Score: (localEntry?.kos ?? 0) * 1000 + (localEntry?.damageDealt ?? 0) * 10,
       p2Score: 0,
-      p1FighterId: this.p1FighterId,
+      p1FighterId: localEntry?.fighterId ?? this.p1FighterId,
       p2FighterId: null,
       grade,
       ffaPlayerCount: this.playerCount,
+      ffaLocalSlotId: mySlotId,
       ffaStandings: standings,
     };
+
+    if (this.online?.role === 'host') {
+      this.broadcastHostState();
+      this.online.net.broadcast({
+        type: 'ffa_over',
+        ranking: standings,
+        winner: champ ?? null,
+        stageId: this.stageId,
+        playerCount: this.playerCount,
+      });
+    }
 
     this.onMatchFinish(result);
   }
@@ -3591,7 +4509,10 @@ export class FreeForAllEngine {
   private renderFighter(f: FfaFighter): void {
     const ctx = this.ctx;
     const baseSprites = this.assets.fighters[f.config.id];
-    const cellIdx = this.getSpriteCellIndex(f);
+    const cellIdx =
+      this.online?.role === 'guest' && f.remoteCellIndex !== null
+        ? f.remoteCellIndex
+        : this.getSpriteCellIndex(f);
     const cell = f.cells[cellIdx] ?? f.cells[0];
     if (!cell) return;
 
@@ -3643,7 +4564,11 @@ export class FreeForAllEngine {
   private renderOverheadBar(f: FfaFighter): void {
     const ctx = this.ctx;
     const baseSprites = this.assets.fighters[f.config.id];
-    const cell = f.cells[this.getSpriteCellIndex(f)] ?? f.cells[0];
+    const cellIdx =
+      this.online?.role === 'guest' && f.remoteCellIndex !== null
+        ? f.remoteCellIndex
+        : this.getSpriteCellIndex(f);
+    const cell = f.cells[cellIdx] ?? f.cells[0];
     const drawH = cell ? Math.round(cell.height * baseSprites.scale * f.scaleY) : 210;
     const topY = Math.round(f.footY + f.airOffsetY - drawH - 12);
     const cx = Math.round(f.x);
@@ -3653,29 +4578,38 @@ export class FreeForAllEngine {
     const pct = Math.max(0, Math.min(1, f.hp / f.maxHp));
     const fillW = Math.round(barW * pct);
 
+    const mySlotId = this.online ? this.online.mySlotId : 1;
+    const isMe = f.slotId === mySlotId;
+    const isOtherHuman = f.isHuman && !isMe;
+
     ctx.save();
     // 1px black pixel frame
     ctx.fillStyle = '#080c18';
     ctx.fillRect(cx - barW / 2 - 1, topY - 1, barW + 2, barH + 2);
     ctx.fillStyle = '#450a0a';
     ctx.fillRect(cx - barW / 2, topY, barW, barH);
-    ctx.fillStyle = f.isHuman
+    ctx.fillStyle = isMe
       ? pct <= 0.3
         ? '#facc15'
         : '#38bdf8'
-      : pct <= 0.3
-        ? '#f97316'
-        : '#ef4444';
+      : isOtherHuman
+        ? pct <= 0.3
+          ? '#f97316'
+          : '#facc15'
+        : pct <= 0.3
+          ? '#f97316'
+          : '#ef4444';
     ctx.fillRect(cx - barW / 2, topY, fillW, barH);
 
-    // Crisp "VOCE" arrow/badge strictly over human fighter
-    if (f.isHuman) {
+    // Crisp "VOCE" over local player, "P1..P8" over remote humans, nothing over CPUs
+    if (isMe || isOtherHuman) {
+      const overheadText = isMe ? 'VOCE' : f.label;
       ctx.font = 'bold 10px "Press Start 2P", monospace';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#000000';
-      ctx.fillText('VOCE', cx + 1, topY - 6);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillText('VOCE', cx, topY - 7);
+      ctx.fillText(overheadText, cx + 1, topY - 6);
+      ctx.fillStyle = isMe ? '#38bdf8' : '#fde047';
+      ctx.fillText(overheadText, cx, topY - 7);
     }
     ctx.restore();
   }
@@ -3947,10 +4881,11 @@ export class FreeForAllEngine {
   }
 
   private emitHud(_force: boolean): void {
-    const human = this.fighters[0];
-    if (!human) return;
+    const local = this.getLocalFighter();
+    if (!local) return;
 
-    let leader = human;
+    const mySlotId = this.online ? this.online.mySlotId : 1;
+    let leader = local;
     for (const f of this.fighters) {
       if (
         f.kos > leader.kos ||
@@ -3960,8 +4895,15 @@ export class FreeForAllEngine {
       }
     }
 
+    const leaderLabel =
+      leader.slotId === mySlotId
+        ? 'VOCE'
+        : leader.isHuman
+          ? `${leader.label} ${leader.config.shortName}`
+          : leader.config.shortName;
+
     this.onHudUpdate({
-      mode: 'FFA_OFFLINE',
+      mode: this.online ? 'FFA_ONLINE' : 'FFA_OFFLINE',
       timer: Math.round(this.elapsedSeconds),
       roundNumber: 1,
       announcement: this.announcement,
@@ -3969,18 +4911,18 @@ export class FreeForAllEngine {
       superFlashBanner: this.superFlashBanner,
       p1: {
         slot: 1,
-        fighterId: human.config.id,
-        name: human.config.name,
-        archetype: human.config.archetype,
-        hp: Math.ceil(human.hp),
-        displayHp: human.displayHp,
-        maxHp: human.maxHp,
-        meter: Math.round(human.meter),
-        roundsWon: human.kos,
-        combo: human.comboCount,
-        score: human.kos * 1000,
+        fighterId: local.config.id,
+        name: local.config.name,
+        archetype: local.config.archetype,
+        hp: Math.ceil(local.hp),
+        displayHp: local.displayHp,
+        maxHp: local.maxHp,
+        meter: Math.round(local.meter),
+        roundsWon: local.kos,
+        combo: local.comboCount,
+        score: local.kos * 1000,
         isCpu: false,
-        isAltPalette: false,
+        isAltPalette: local.paletteVariant > 0,
       },
       p2: null,
       kwid: {
@@ -3993,10 +4935,12 @@ export class FreeForAllEngine {
       ffa: {
         playerCount: this.playerCount,
         koTarget: FFA_KO_TARGET,
-        humanKos: human.kos,
-        leaderName: leader.isHuman ? 'VOCE' : leader.config.shortName,
+        humanKos: local.kos,
+        leaderName: leaderLabel,
         leaderKos: leader.kos,
-        isHumanLeader: leader.isHuman,
+        isHumanLeader: leader.slotId === mySlotId,
+        localSlotId: local.slotId,
+        localLabel: this.online ? `P${local.slotId}` : 'VOCE',
       },
       paused: this.paused,
       showCommandList: this.showCommandList,

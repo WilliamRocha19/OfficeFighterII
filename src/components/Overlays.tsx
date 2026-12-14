@@ -668,12 +668,19 @@ export const SpecialsOverlay: React.FC<SpecialsOverlayProps> = ({
 
 interface OpponentDisconnectedOverlayProps {
   onReturnToMenu: () => void;
+  title?: string;
+  message?: string;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
 export const OpponentDisconnectedOverlay: React.FC<
   OpponentDisconnectedOverlayProps
-> = ({ onReturnToMenu, virtualInputRef }) => {
+> = ({
+  onReturnToMenu,
+  title = 'OPONENTE DESCONECTADO',
+  message = 'A CONEXAO P2P COM O OUTRO JOGADOR FOI ENCERRADA.',
+  virtualInputRef,
+}) => {
   const virtualPrevRef = useRef<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -715,10 +722,10 @@ export const OpponentDisconnectedOverlay: React.FC<
     <div className="absolute inset-0 z-50 bg-black/88 flex items-center justify-center p-5 select-none">
       <div className="pixel-arcade-panel !border-red-500 w-[560px] p-7 flex flex-col items-center text-center gap-5">
         <div className="font-arcade text-2xl text-red-400 arcade-text-shadow leading-snug">
-          OPONENTE DESCONECTADO
+          {title}
         </div>
         <p className="font-arcade text-[10px] text-slate-200 arcade-text-shadow-sm leading-relaxed">
-          A CONEXAO P2P COM O OUTRO JOGADOR FOI ENCERRADA.
+          {message}
         </p>
         <button
           type="button"

@@ -22,6 +22,7 @@ interface VictoryScreenProps {
   onChangeFighters: () => void;
   onMainMenu: () => void;
   isOnline?: boolean;
+  isOnlineHost?: boolean;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
 }
 
@@ -160,38 +161,50 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   onChangeFighters,
   onMainMenu,
   isOnline = false,
+  isOnlineHost = true,
   virtualInputRef,
 }) => {
   const isBonus = result.mode === 'BONUS_1P' || result.mode === 'BONUS_2P';
-  const isFfa = result.mode === 'FFA_OFFLINE';
+  const isFfa = result.mode === 'FFA_OFFLINE' || result.mode === 'FFA_ONLINE';
+  const isFfaOnlineGuest = result.mode === 'FFA_ONLINE' && !isOnlineHost;
   const arenaUrls = assets.arenaUrls32;
   const kwidPreviews = assets.kwidUrls32;
 
-  const actions = isFfa
-    ? [
-        { label: 'JOGAR NOVAMENTE', onClick: onRematch, primary: true },
-        { label: 'TROCAR LUTADOR', onClick: onChangeFighters, primary: false },
-        { label: 'MENU PRINCIPAL', onClick: onMainMenu, primary: false },
-      ]
-    : isBonus
+  const actions = isFfaOnlineGuest
+    ? [{ label: 'SAIR DA SALA', onClick: onMainMenu, primary: true }]
+    : isFfa
       ? [
           { label: 'JOGAR NOVAMENTE', onClick: onRematch, primary: true },
-          { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
+          {
+            label: isOnline ? 'TROCAR LUTADORES' : 'TROCAR LUTADOR',
+            onClick: onChangeFighters,
+            primary: false,
+          },
           {
             label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
             onClick: onMainMenu,
             primary: false,
           },
         ]
-      : [
-          { label: 'REVANCHE', onClick: onRematch, primary: true },
-          { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
-          {
-            label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
-            onClick: onMainMenu,
-            primary: false,
-          },
-        ];
+      : isBonus
+        ? [
+            { label: 'JOGAR NOVAMENTE', onClick: onRematch, primary: true },
+            { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
+            {
+              label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
+              onClick: onMainMenu,
+              primary: false,
+            },
+          ]
+        : [
+            { label: 'REVANCHE', onClick: onRematch, primary: true },
+            { label: 'TROCAR LUTADORES', onClick: onChangeFighters, primary: false },
+            {
+              label: isOnline ? 'SAIR DA SALA' : 'MENU PRINCIPAL',
+              onClick: onMainMenu,
+              primary: false,
+            },
+          ];
 
   const [cursor, setCursor] = useState(0);
   const virtualPrevRef = useRef<Record<string, boolean>>({});
@@ -266,6 +279,11 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
     const ffaStageId: StageId = result.stageId ?? 'escritorio';
     const stageBgUrl = arenaUrls[ffaStageId] ?? arenaUrls.escritorio;
     const useTwoCols = standings.length > 5;
+    const isMyEntry = (entry: (typeof standings)[number]) =>
+      result.ffaLocalSlotId
+        ? entry.slotId === result.ffaLocalSlotId
+        : entry.isHuman;
+    const champIsMe = isMyEntry(champion);
 
     return (
       <div className="relative w-full h-full overflow-hidden flex flex-col justify-between px-6 py-4 select-none bg-[#050814]">
@@ -286,7 +304,8 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
         {/* Top Header */}
         <div className="relative z-10 flex flex-col items-center text-center gap-1">
           <div className="font-arcade text-[10px] text-cyan-300 tracking-wider arcade-text-shadow-sm tabular-nums">
-            FREE-FOR-ALL · {result.ffaPlayerCount ?? standings.length} JOGADORES · META {FFA_KO_TARGET} K.O.s
+            {result.mode === 'FFA_ONLINE' ? 'FREE-FOR-ALL ONLINE' : 'FREE-FOR-ALL'} ·{' '}
+            {result.ffaPlayerCount ?? standings.length} JOGADORES · META {FFA_KO_TARGET} K.O.s
           </div>
           <PixelText
             text="PODIO FINAL"
@@ -329,11 +348,17 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
                 <span className="px-2.5 py-1 bg-yellow-300 text-black font-arcade text-[10px] border-2 border-white">
                   1º LUGAR · CAMPEAO
                 </span>
-                {champion.isHuman && (
+                {champIsMe ? (
                   <span className="px-2 py-0.5 bg-[#0099FF] text-black font-arcade text-[9px] border border-white">
-                    VOCE
+                    {champion.label && champion.label !== 'VOCE'
+                      ? `${champion.label} · VOCE`
+                      : 'VOCE'}
                   </span>
-                )}
+                ) : champion.isHuman ? (
+                  <span className="px-2 py-0.5 bg-amber-400 text-black font-arcade text-[9px] border border-white">
+                    {champion.label ?? `P${champion.slotId ?? champion.slotIndex + 1}`}
+                  </span>
+                ) : null}
                 <span className="ml-auto font-arcade text-[16px] text-yellow-300 tabular-nums arcade-text-shadow-sm">
                   {champion.kos} K.O.s
                 </span>
@@ -379,7 +404,8 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
               {standings.map((entry, idx) => {
                 const rank = idx + 1;
                 const isFirst = rank === 1;
-                const rowBorder = entry.isHuman
+                const isMe = isMyEntry(entry);
+                const rowBorder = isMe
                   ? 'border-sky-400 bg-[#0d2247]'
                   : isFirst
                     ? 'border-yellow-300 bg-[#1a1508]'
@@ -395,7 +421,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
 
                 return (
                   <div
-                    key={`${entry.slotIndex}-${entry.fighterId}`}
+                    key={`${entry.slotId ?? entry.slotIndex}-${entry.fighterId}`}
                     className={`border-2 px-3 py-1.5 flex items-center justify-between gap-2.5 ${rowBorder}`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -414,13 +440,19 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
                         <span className="font-arcade text-[11px] text-white truncate arcade-text-shadow-sm">
                           {entry.name}
                         </span>
-                        {entry.isHuman ? (
+                        {isMe ? (
                           <span className="px-1.5 py-0.5 bg-[#0099FF] text-black font-arcade text-[8px] border border-white shrink-0">
-                            VOCE
+                            {entry.label && entry.label !== 'VOCE'
+                              ? `${entry.label} · VOCE`
+                              : 'VOCE'}
+                          </span>
+                        ) : entry.isHuman ? (
+                          <span className="px-1.5 py-0.5 bg-amber-400 text-black font-arcade text-[8px] border border-white shrink-0">
+                            {entry.label ?? `P${entry.slotId ?? entry.slotIndex + 1}`}
                           </span>
                         ) : (
                           <span className="font-arcade text-[8px] text-slate-400 shrink-0">
-                            CPU {entry.slotIndex}
+                            CPU {entry.slotId ?? entry.slotIndex}
                           </span>
                         )}
                       </div>
@@ -442,32 +474,39 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
         </div>
 
         {/* Bottom Big Arcade Actions */}
-        <div className="relative z-10 flex items-center justify-center gap-4">
-          {actions.map((act, idx) => {
-            const active = cursor === idx;
-            return (
-              <button
-                key={act.label}
-                type="button"
-                onMouseEnter={() => {
-                  setCursor(idx);
-                  sound.menuMove();
-                }}
-                onClick={() => {
-                  sound.menuSelect();
-                  act.onClick();
-                }}
-                className={`pixel-arcade-btn px-6 py-3.5 font-arcade text-[13px] cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'pixel-btn-active border-white text-black'
-                    : 'bg-[#090d1c] border-slate-500 text-white hover:border-amber-400'
-                }`}
-              >
-                {active ? '▶ ' : ''}
-                {act.label}
-              </button>
-            );
-          })}
+        <div className="relative z-10 flex flex-col items-center gap-2">
+          {isFfaOnlineGuest && (
+            <div className="font-arcade text-[10px] text-cyan-300 animate-arcade-blink arcade-text-shadow-sm">
+              AGUARDANDO HOST INICIAR NOVA PARTIDA...
+            </div>
+          )}
+          <div className="flex items-center justify-center gap-4">
+            {actions.map((act, idx) => {
+              const active = cursor === idx;
+              return (
+                <button
+                  key={act.label}
+                  type="button"
+                  onMouseEnter={() => {
+                    setCursor(idx);
+                    sound.menuMove();
+                  }}
+                  onClick={() => {
+                    sound.menuSelect();
+                    act.onClick();
+                  }}
+                  className={`pixel-arcade-btn px-6 py-3.5 font-arcade text-[13px] cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'pixel-btn-active border-white text-black'
+                      : 'bg-[#090d1c] border-slate-500 text-white hover:border-amber-400'
+                  }`}
+                >
+                  {active ? '▶ ' : ''}
+                  {act.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     );

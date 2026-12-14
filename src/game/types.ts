@@ -31,7 +31,7 @@ export type ScreenState =
   | 'LOADING'
   | 'TITLE'
   | 'FFA_SETUP'
-  | 'FFA_ONLINE_SOON'
+  | 'FFA_ONLINE_LOBBY'
   | 'ONLINE_LOBBY'
   | 'SELECT'
   | 'STAGE_SELECT'
@@ -43,7 +43,8 @@ export type GameMode =
   | 'PVP'
   | 'BONUS_1P'
   | 'BONUS_2P'
-  | 'FFA_OFFLINE';
+  | 'FFA_OFFLINE'
+  | 'FFA_ONLINE';
 
 export type GraphicMode = '32bit';
 
@@ -220,6 +221,170 @@ export type NetPacket =
   | { type: 'pong'; t: number }
   | { type: 'leave' };
 
+export interface FfaRosterSlot {
+  slotId: number; // 1..8
+  fighterId: FighterId;
+  colorVariant: number; // 0, 1, 2...
+  isHuman: boolean;
+  label: string; // 'P1'..'P8' or 'CPU'
+}
+
+export interface NetFfaInputPacket {
+  type: 'ffa_input';
+  left: boolean;
+  right: boolean;
+  up: boolean;
+  down: boolean;
+  jumpTrigger: boolean;
+  jumpSeq: number;
+  punch: boolean;
+  kick: boolean;
+  heavy: boolean;
+  special: boolean;
+}
+
+export type NetFfaFighterTuple = [
+  number, // 0: slotId (1..8)
+  FighterId, // 1: fighterId
+  number, // 2: colorVariant
+  number, // 3: x
+  number, // 4: footY
+  number, // 5: jumpH (>= 0 above ground)
+  1 | -1, // 6: facing
+  FighterAction, // 7: animState
+  number, // 8: animFrame (sprite cell index 0..14)
+  number, // 9: hp (-1 when dead & hidden)
+  number, // 10: maxHp
+  number, // 11: special (0..100)
+  number, // 12: kos
+  number, // 13: deaths
+  number, // 14: invuln
+  number, // 15: hitFlash
+  boolean, // 16: isHuman
+  string, // 17: label ('P1'..'P8' | 'CPU')
+];
+
+export interface NetFfaVfxItem {
+  id: number;
+  t:
+    | 'PPT'
+    | 'PIGEON'
+    | 'FIRE_PILLAR'
+    | 'HIT_SPARK'
+    | 'RAT'
+    | 'MIGUEL'
+    | 'WASHING_MACHINE'
+    | 'WHIRLPOOL'
+    | 'STAMP_MARK'
+    | 'CCTV_CAM'
+    | 'LASER_SHOT'
+    | 'CARAMELO'
+    | 'SONIC_WAVE'
+    | 'WIND_CONE'
+    | 'FEATHER_BURST';
+  owner: number; // slotId 1..8
+  x: number;
+  y: number;
+  footY: number;
+  facing: 1 | -1;
+  scale: number;
+  idx?: number;
+  layer?: 'back' | 'front';
+  w?: number;
+  h?: number;
+  rot?: number;
+  alpha?: number;
+  isGuard?: boolean;
+  tx?: number;
+  ty?: number;
+  aiming?: boolean;
+  mount?: 'left' | 'top' | 'right';
+  age?: number;
+}
+
+export interface NetFfaStatePacket {
+  type: 'ffa_state';
+  seq: number;
+  fighters: NetFfaFighterTuple[];
+  vfx: NetFfaVfxItem[];
+  leaderSlotId: number;
+  leaderLabel: string;
+  leaderKos: number;
+  phase: 'INTRO' | 'FIGHTING' | 'FINISH' | 'OVER';
+  timer: number;
+  announcement: string | null;
+  announcementSub: string | null;
+  superFlashBanner: string | null;
+  superFreeze: boolean;
+  superCasterSlotId: number | null;
+  screenShake: number;
+  screenFlashColor: string;
+  screenFlashAlpha: number;
+  sfxQueue: SfxEventName[];
+}
+
+export type FfaNetPacket =
+  | {
+      type: 'ffa_welcome';
+      roomCode: string;
+      assignedSlotId: number;
+      totalPlayers: number;
+      humanSlots: number[];
+      cpuDifficulty: CpuDifficulty;
+    }
+  | {
+      type: 'ffa_lobby_update';
+      totalPlayers: number;
+      humanSlots: number[];
+      cpuDifficulty: CpuDifficulty;
+    }
+  | { type: 'ffa_reject'; reason: string }
+  | {
+      type: 'ffa_go_select';
+      totalPlayers: number;
+      humanSlots: number[];
+      cpuDifficulty: CpuDifficulty;
+    }
+  | {
+      type: 'ffa_pick';
+      slotId: number;
+      fighterId: FighterId | null;
+      confirmed: boolean;
+    }
+  | {
+      type: 'ffa_picks_status';
+      readySlots: number[];
+      totalHumans: number;
+      humanSlots: number[];
+    }
+  | { type: 'ffa_go_stage_select'; humanSlots: number[] }
+  | {
+      type: 'ffa_stage_state';
+      cursor: number;
+      isRouletting?: boolean;
+      previewStageId?: StageId;
+    }
+  | {
+      type: 'ffa_start';
+      stageId: StageId;
+      roster: FfaRosterSlot[];
+      cpuDifficulty: CpuDifficulty;
+      totalPlayers: number;
+    }
+  | NetFfaInputPacket
+  | NetFfaStatePacket
+  | {
+      type: 'ffa_over';
+      ranking: FfaLeaderboardEntry[];
+      winner: FfaLeaderboardEntry | null;
+      stageId: StageId;
+      playerCount: number;
+    }
+  | { type: 'ffa_ping'; t: number }
+  | { type: 'ffa_pong'; t: number }
+  | { type: 'ffa_leave' }
+  | { type: 'ffa_host_leave' };
+
 export type VirtualUiAction =
   | 'left'
   | 'right'
@@ -383,6 +548,8 @@ export interface HudKwidSnapshot {
 
 export interface FfaLeaderboardEntry {
   slotIndex: number;
+  slotId?: number;
+  label?: string;
   fighterId: FighterId;
   name: string;
   isHuman: boolean;
@@ -401,6 +568,8 @@ export interface FfaHudState {
   leaderName: string;
   leaderKos: number;
   isHumanLeader: boolean;
+  localSlotId?: number;
+  localLabel?: string;
 }
 
 export interface MatchHudState {
@@ -457,5 +626,6 @@ export interface MatchResult {
   finalScene?: VictorySceneSnapshot;
   // Free-For-All fields
   ffaPlayerCount?: number;
+  ffaLocalSlotId?: number;
   ffaStandings?: FfaLeaderboardEntry[];
 }
