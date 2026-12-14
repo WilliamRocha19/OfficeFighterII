@@ -1497,18 +1497,32 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
         {/* ================= CENTER FIXED 4x3 ROSTER GRID + 6 INVISIBLE LATERAL SLOTS ================= */}
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
-          {/* VS Badge above grid */}
-          <div className="mb-2 flex items-center gap-3">
-            <div className="h-[3px] w-14 bg-[#0099FF]" />
-            <span
-              className="font-arcade text-[17px] text-amber-300 italic tracking-widest"
-              style={{
-                textShadow: '3px 3px 0 #000, -1px -1px 0 #000',
-              }}
-            >
-              VS
-            </span>
-            <div className="h-[3px] w-14 bg-[#FF2222]" />
+          {/* VS Badge above grid — anchored in exact 25px slot so 4x3 grid & secret lateral slots NEVER shift */}
+          <div className="relative h-[25px] w-full flex items-end justify-center pointer-events-none">
+            <div className="absolute bottom-[24px] left-1/2 -translate-x-1/2 max-w-[374px] flex items-center justify-center gap-4">
+              <div className="w-[78px] h-[12px] shrink-0 bg-[#0099FF] border-2 border-[#080C18] shadow-[4px_4px_0_#080C18] overflow-hidden">
+                <div className="w-full h-[3px] bg-[#7DD3FC]" />
+              </div>
+
+              <div className="shrink-0">
+                <PixelText
+                  text="VS"
+                  nativeSize={16}
+                  scale={4}
+                  italic={true}
+                  slantStep={2}
+                  colors={['#FFFFFF', '#FFE838', '#FF7700', '#CC1100']}
+                  outlineColor="#080C18"
+                  shadowColor="#080C18"
+                  shadowOffset={2}
+                  align="center"
+                />
+              </div>
+
+              <div className="w-[78px] h-[12px] shrink-0 bg-[#FF2222] border-2 border-[#080C18] shadow-[4px_4px_0_#080C18] overflow-hidden">
+                <div className="w-full h-[3px] bg-[#FCA5A5]" />
+              </div>
+            </div>
           </div>
 
           {/* Strictly fixed 4x3 Grid Frame (never shifts or resizes) */}
