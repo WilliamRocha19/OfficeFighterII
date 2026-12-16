@@ -49,7 +49,7 @@ export interface FfaOnlineStageSession {
   onGuestBackToSelect?: () => void;
 }
 
-const FFA_CPU_POOL: FighterId[] = ['will', 'gabriel', 'caio', 'paulo', 'edgar'];
+const FFA_CPU_POOL: FighterId[] = ['will', 'gabriel', 'caio', 'paulo', 'edgar', 'vini'];
 
 function buildFfaOnlineRoster(
   totalPlayers: number,

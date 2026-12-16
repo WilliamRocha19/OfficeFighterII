@@ -37,7 +37,14 @@ const RESPAWN_DELAY = 2.0;
 const INVULN_DURATION = 2.0;
 const DOUBLE_TAP_UP_WINDOW = 0.26;
 const CHORD_WINDOW = 0.085;
-const VISIBLE_CPU_POOL: FighterId[] = ['will', 'gabriel', 'caio', 'paulo', 'edgar'];
+const VISIBLE_CPU_POOL: FighterId[] = [
+  'will',
+  'gabriel',
+  'caio',
+  'paulo',
+  'edgar',
+  'vini',
+];
 
 const ALL_KEYS: PlayerActionKey[] = [
   'up',
@@ -371,6 +378,37 @@ type FfaVfx =
       age: number;
       duration: number;
       color: string;
+    }
+  | {
+      id: number;
+      kind: 'EVICTION_WAVE';
+      ownerIdx: number;
+      x: number;
+      footY: number;
+      y: number;
+      vx: number;
+      facing: 1 | -1;
+      width: number;
+      height: number;
+      damage: number;
+      hitDone: boolean;
+      life: number;
+    }
+  | {
+      id: number;
+      kind: 'HABITESE';
+      ownerIdx: number;
+      targetIdx: number;
+      x: number;
+      footY: number;
+      facing: 1 | -1;
+      age: number;
+      phase: 'BLUEPRINT' | 'HOUSE' | 'EXPLOSION';
+      buildSoundPlayed: boolean;
+      explodeSoundPlayed: boolean;
+      houseHitsLanded: number;
+      houseHitTimer: number;
+      explosionHitDone: boolean;
     };
 
 interface Particle {
@@ -434,7 +472,9 @@ interface HitPayload {
     | 'laser'
     | 'caramelo'
     | 'toFraco'
-    | 'vooRasante';
+    | 'vooRasante'
+    | 'eviction'
+    | 'habitese';
 }
 
 export interface FfaOnlineEngineSession {
@@ -713,7 +753,8 @@ export class FreeForAllEngine {
             : createSkinSafeVariantCells(
                 baseSprites.cells,
                 variantIdx,
-                cfg.altPaletteMap
+                cfg.altPaletteMap,
+                id
               );
 
       const portraitUrl =
@@ -724,7 +765,8 @@ export class FreeForAllEngine {
             : createSkinSafeCellDataUrl(
                 baseSprites.cells[14],
                 variantIdx,
-                cfg.altPaletteMap
+                cfg.altPaletteMap,
+                id
               );
 
       const victoryUrl =
@@ -735,7 +777,8 @@ export class FreeForAllEngine {
             : createSkinSafeCellDataUrl(
                 baseSprites.cells[13],
                 variantIdx,
-                cfg.altPaletteMap
+                cfg.altPaletteMap,
+                id
               );
 
       const tX = slots.length > 1 ? idx / (slots.length - 1) : 0.5;
@@ -1515,6 +1558,33 @@ export class FreeForAllEngine {
           age: Number(v.age.toFixed(2)),
           idx: Math.round(v.duration * 1000),
         });
+      } else if (v.kind === 'EVICTION_WAVE') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'EVICTION_WAVE',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          w: v.width,
+        });
+      } else if (v.kind === 'HABITESE') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'HABITESE',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.footY),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          age: Number(v.age.toFixed(2)),
+          idx: v.phase === 'BLUEPRINT' ? 1 : v.phase === 'HOUSE' ? 2 : 3,
+        });
       }
     }
     return out;
@@ -1765,6 +1835,40 @@ export class FreeForAllEngine {
           color: ownerF?.config.accentColor ?? '#facc15',
         };
       }
+      case 'EVICTION_WAVE':
+        return {
+          id: v.id,
+          kind: 'EVICTION_WAVE',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          vx: 0,
+          facing: v.facing,
+          width: v.w ?? 156,
+          height: 140,
+          damage: 0,
+          hitDone: false,
+          life: 1,
+        };
+      case 'HABITESE':
+        return {
+          id: v.id,
+          kind: 'HABITESE',
+          ownerIdx: safeOwnerIdx,
+          targetIdx: -1,
+          x: v.x,
+          footY: v.footY,
+          facing: v.facing,
+          age: v.age ?? 0,
+          phase:
+            v.idx === 1 ? 'BLUEPRINT' : v.idx === 2 ? 'HOUSE' : 'EXPLOSION',
+          buildSoundPlayed: true,
+          explodeSoundPlayed: true,
+          houseHitsLanded: 4,
+          houseHitTimer: 1,
+          explosionHitDone: true,
+        };
       default:
         return null;
     }
@@ -2851,6 +2955,28 @@ export class FreeForAllEngine {
       });
       this.playSfx('toFraco');
       this.triggerShake(0.16, 5);
+    } else if (f.config.id === 'vini') {
+      // VINI — ORDEM DE DESPEJO (fast wave of papers/stamps with massive knockback)
+      f.actionDuration = 0.48;
+      f.scaleX = 1.12;
+      f.scaleY = 0.92;
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'EVICTION_WAVE',
+        ownerIdx: f.slotIndex,
+        x: f.x + f.facing * 74,
+        footY: f.footY,
+        y: f.footY + f.airOffsetY - 110,
+        vx: f.facing * 1060,
+        facing: f.facing,
+        width: 156,
+        height: 140,
+        damage: 16,
+        hitDone: false,
+        life: 1.7,
+      });
+      this.playSfx('evictionWave');
+      this.triggerShake(0.16, 6);
     } else {
       // PAULO — PPT
       f.actionDuration = 0.62;
@@ -3061,6 +3187,29 @@ export class FreeForAllEngine {
         scale: 1.05,
         rotation: 0,
         vRot: 5.5,
+      });
+    } else if (f.config.id === 'vini') {
+      // VINI — HABITE-SE! (3-phase construction trap on closest living opponent; zero Super Freeze in FFA)
+      f.actionDuration = 1.05;
+      const clampedTx = Math.max(
+        leftBound + 45,
+        Math.min(rightBound - 45, tx)
+      );
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'HABITESE',
+        ownerIdx: f.slotIndex,
+        targetIdx: target ? target.slotIndex : -1,
+        x: clampedTx,
+        footY: tFootY,
+        facing: f.facing,
+        age: 0,
+        phase: 'BLUEPRINT',
+        buildSoundPlayed: false,
+        explodeSoundPlayed: false,
+        houseHitsLanded: 0,
+        houseHitTimer: 0.04,
+        explosionHitDone: false,
       });
     } else {
       // PAULO — CHURRAS (spawns 3 pillars on closest target's position)
@@ -3488,7 +3637,9 @@ export class FreeForAllEngine {
       hitInfo.hitType === 'miguel' ||
       hitInfo.hitType === 'caramelo' ||
       hitInfo.hitType === 'toFraco' ||
-      hitInfo.hitType === 'stamp'
+      hitInfo.hitType === 'stamp' ||
+      hitInfo.hitType === 'eviction' ||
+      hitInfo.hitType === 'habitese'
     ) {
       this.playSfx('heavy');
     } else if (
@@ -4349,6 +4500,196 @@ export class FreeForAllEngine {
           v.y = owner.footY + owner.airOffsetY - 108;
         }
         if (v.age < v.duration) next.push(v);
+        continue;
+      }
+
+      if (v.kind === 'EVICTION_WAVE') {
+        v.x += v.vx * dt;
+        v.life -= dt;
+        const owner = this.fighters[v.ownerIdx];
+        if (Math.random() < 0.45) {
+          this.particles.push({
+            x: v.x - v.facing * 26 + (Math.random() - 0.5) * 18,
+            y: v.y + (Math.random() - 0.5) * 56,
+            vx: -v.facing * (70 + Math.random() * 110),
+            vy: -30 + (Math.random() - 0.5) * 80,
+            size: 5 + Math.random() * 4,
+            color: Math.random() < 0.65 ? '#fef3c7' : '#ef4444',
+            alpha: 0.9,
+            life: 0,
+            maxLife: 0.24,
+            gravity: 160,
+            shape: 'square',
+          });
+        }
+        if (!v.hitDone && owner) {
+          const box = {
+            left: v.x - v.width * 0.44,
+            right: v.x + v.width * 0.44,
+            top: v.y - v.height * 0.44,
+            bottom: v.y + v.height * 0.44,
+          };
+          const hit = this.applyBoxToAllEnemies(owner, v.footY, box, {
+            damage: v.damage,
+            knockbackX: 640,
+            knockbackY: -220,
+            hitstop: 0.085,
+            hitstun: 0.44,
+            isHeavy: true,
+            isSpecial: true,
+            hitType: 'eviction',
+          });
+          if (hit !== 'none') {
+            v.hitDone = true;
+            this.triggerShake(0.24, 10);
+          }
+        }
+        const off =
+          (v.facing === 1 && v.x > this.stageWorldWidth + 180) ||
+          (v.facing === -1 && v.x < -180);
+        if (!v.hitDone && !off && v.life > 0) next.push(v);
+        continue;
+      }
+
+      if (v.kind === 'HABITESE') {
+        v.age += dt;
+        const owner = this.fighters[v.ownerIdx];
+        const BLUEPRINT_END = 0.32;
+        const HOUSE_END = 0.87;
+        const TOTAL_END = 1.22;
+
+        if (v.age < BLUEPRINT_END) {
+          v.phase = 'BLUEPRINT';
+          if (owner) {
+            for (const f of this.fighters) {
+              if (
+                f.slotIndex === owner.slotIndex ||
+                f.isDead ||
+                f.hp <= 0 ||
+                f.invulnTimer > 0
+              ) {
+                continue;
+              }
+              if (
+                Math.abs(f.footY - v.footY) <= FFA_DEPTH_TOLERANCE + 16 &&
+                Math.abs(f.x - v.x) <= 95
+              ) {
+                f.x += (v.x - f.x) * Math.min(1, dt * 11);
+                f.footY += (v.footY - f.footY) * Math.min(1, dt * 11);
+                f.vx *= 0.25;
+                f.vz *= 0.25;
+              }
+            }
+          }
+        } else if (v.age < HOUSE_END) {
+          v.phase = 'HOUSE';
+          if (!v.buildSoundPlayed) {
+            v.buildSoundPlayed = true;
+            this.playSfx('habiteseBuild');
+            this.triggerShake(0.22, 6);
+          }
+          if (owner) {
+            // Pull & keep nearby targets trapped inside the shaking brick house
+            for (const f of this.fighters) {
+              if (
+                f.slotIndex === owner.slotIndex ||
+                f.isDead ||
+                f.hp <= 0 ||
+                f.invulnTimer > 0
+              ) {
+                continue;
+              }
+              if (
+                Math.abs(f.footY - v.footY) <= FFA_DEPTH_TOLERANCE + 18 &&
+                Math.abs(f.x - v.x) <= 105
+              ) {
+                f.x += (v.x - f.x) * Math.min(1, dt * 16);
+                f.footY += (v.footY - f.footY) * Math.min(1, dt * 16);
+                f.vx = 0;
+                f.vz = 0;
+                if (!f.grounded && f.airOffsetY < 0) {
+                  f.airOffsetY = Math.min(0, f.airOffsetY + 460 * dt);
+                  if (f.airOffsetY >= 0) {
+                    f.airOffsetY = 0;
+                    f.grounded = true;
+                    f.vy = 0;
+                  }
+                }
+              }
+            }
+
+            v.houseHitTimer -= dt;
+            if (v.houseHitsLanded < 4 && v.houseHitTimer <= 0) {
+              const box = {
+                left: v.x - 102,
+                right: v.x + 102,
+                top: v.footY - 210,
+                bottom: v.footY + 12,
+              };
+              this.applyBoxToAllEnemies(owner, v.footY, box, {
+                damage: 4,
+                knockbackX: 18,
+                knockbackY: 0,
+                hitstop: 0.02,
+                hitstun: 0.24,
+                isHeavy: false,
+                isSpecial: true,
+                hitType: 'habitese',
+              });
+              v.houseHitsLanded += 1;
+              v.houseHitTimer = 0.13;
+              this.triggerShake(0.09, 5);
+            }
+          }
+        } else {
+          v.phase = 'EXPLOSION';
+          if (!v.explodeSoundPlayed) {
+            v.explodeSoundPlayed = true;
+            this.playSfx('habiteseExplode');
+            this.triggerShake(0.32, 13);
+            this.screenFlashColor = '#fde68a';
+            this.screenFlashAlpha = 0.32;
+            const brickColors = ['#c2410c', '#ea580c', '#9a3412', '#f59e0b', '#e7e5e4'];
+            for (let i = 0; i < 18; i++) {
+              const ang = (i / 18) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+              const spd = 210 + Math.random() * 340;
+              this.particles.push({
+                x: v.x + (Math.random() - 0.5) * 40,
+                y: v.footY - 82 + (Math.random() - 0.5) * 54,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd - 170,
+                size: 6 + Math.random() * 6,
+                color: brickColors[i % brickColors.length],
+                alpha: 1,
+                life: 0,
+                maxLife: 0.44 + Math.random() * 0.22,
+                gravity: 960,
+                shape: 'square',
+              });
+            }
+          }
+          if (!v.explosionHitDone && owner) {
+            v.explosionHitDone = true;
+            const box = {
+              left: v.x - 125,
+              right: v.x + 125,
+              top: v.footY - 230,
+              bottom: v.footY + 14,
+            };
+            this.applyBoxToAllEnemies(owner, v.footY, box, {
+              damage: 12,
+              knockbackX: 590,
+              knockbackY: -395,
+              hitstop: 0.08,
+              hitstun: 0.52,
+              isHeavy: true,
+              isSpecial: true,
+              hitType: 'habitese',
+            });
+          }
+        }
+
+        if (v.age < TOTAL_END) next.push(v);
       }
     }
 
@@ -4368,7 +4709,9 @@ export class FreeForAllEngine {
       hitType === 'caramelo' ||
       hitType === 'miguel' ||
       hitType === 'toFraco' ||
-      hitType === 'vooRasante'
+      hitType === 'vooRasante' ||
+      hitType === 'eviction' ||
+      hitType === 'habitese'
         ? 12
         : 7;
     const colors =
@@ -4380,7 +4723,11 @@ export class FreeForAllEngine {
             ? ['#ffffff', '#cbd5e1', '#94a3b8']
             : hitType === 'whirlpool'
               ? ['#ffffff', '#7dd3fc', '#38bdf8']
-              : ['#fef08a', '#fb923c', '#ffffff'];
+              : hitType === 'eviction'
+                ? ['#fef3c7', '#ef4444', '#ffffff']
+                : hitType === 'habitese'
+                  ? ['#ea580c', '#c2410c', '#fde68a']
+                  : ['#fef08a', '#fb923c', '#ffffff'];
 
     for (let i = 0; i < count; i++) {
       this.particles.push({
@@ -4578,6 +4925,20 @@ export class FreeForAllEngine {
 
     for (const v of this.vfxList) {
       if (v.kind === 'PPT' && v.layer === 'back') continue;
+      if (v.kind === 'HABITESE') {
+        const sortY =
+          v.phase === 'BLUEPRINT'
+            ? v.footY - 2
+            : v.phase === 'HOUSE'
+              ? v.footY + 3
+              : 9500;
+        drawQueue.push({
+          sortY,
+          priority: v.phase === 'BLUEPRINT' ? 0 : 3,
+          draw: () => this.drawVfxItem(v),
+        });
+        continue;
+      }
       const isOverlayVfx =
         v.kind === 'HIT_SPARK' ||
         v.kind === 'CCTV_CAM' ||
@@ -5024,6 +5385,64 @@ export class FreeForAllEngine {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(px - 2, py - 2, 4, 4);
       }
+      ctx.restore();
+      return;
+    }
+
+    if (v.kind === 'EVICTION_WAVE') {
+      const cell = this.assets.viniVfx[0];
+      if (!cell) return;
+      const w = v.width;
+      const h = Math.round((cell.height / cell.width) * w);
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.kind === 'HABITESE') {
+      if (v.phase === 'BLUEPRINT') {
+        const cell = this.assets.viniVfx[1];
+        if (!cell) return;
+        const p = Math.min(1, v.age / 0.14);
+        const w = Math.round(206 * (0.28 + 0.72 * p));
+        const h = Math.round((cell.height / cell.width) * w);
+        ctx.save();
+        ctx.translate(Math.round(v.x), Math.round(v.footY + 4));
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h * 0.72), w, h);
+        ctx.restore();
+        return;
+      }
+
+      if (v.phase === 'HOUSE') {
+        const cell = this.assets.viniVfx[2];
+        if (!cell) return;
+        const houseAge = Math.max(0, v.age - 0.32);
+        const growP = Math.min(1, houseAge / 0.14);
+        const w = 198;
+        const fullH = Math.round((cell.height / cell.width) * w);
+        const curH = Math.max(24, Math.round(fullH * (0.18 + 0.82 * growP)));
+        const shakeX = Math.round(Math.sin(houseAge * 72) * 5);
+        const shakeY = Math.round(Math.cos(houseAge * 62) * 3);
+        ctx.save();
+        ctx.translate(Math.round(v.x) + shakeX, Math.round(v.footY + 10) + shakeY);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), -curH, w, curH);
+        ctx.restore();
+        return;
+      }
+
+      const cell = this.assets.viniVfx[3];
+      if (!cell) return;
+      const expAge = Math.max(0, v.age - 0.87);
+      const p = Math.min(1, expAge / 0.35);
+      const w = Math.round(244 * (0.78 + p * 0.42));
+      const h = Math.round((cell.height / cell.width) * w);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - Math.max(0, (p - 0.55) / 0.45));
+      ctx.translate(Math.round(v.x), Math.round(v.footY - 76));
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
       ctx.restore();
     }
   }

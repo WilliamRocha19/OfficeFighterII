@@ -317,6 +317,38 @@ interface FeatherBurstEntity {
   vRot: number;
 }
 
+interface EvictionWaveEntity {
+  id: number;
+  kind: 'EVICTION_WAVE';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  vx: number;
+  facing: 1 | -1;
+  width: number;
+  height: number;
+  damage: number;
+  hitDone: boolean;
+  life: number;
+}
+
+interface HabiteseEntity {
+  id: number;
+  kind: 'HABITESE';
+  ownerSlot: 1 | 2;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  isKwidTarget: boolean;
+  age: number;
+  phase: 'BLUEPRINT' | 'HOUSE' | 'EXPLOSION';
+  buildSoundPlayed: boolean;
+  explodeSoundPlayed: boolean;
+  houseHitsLanded: number;
+  houseHitTimer: number;
+  explosionHitDone: boolean;
+}
+
 interface GuestInterpolatedVfx extends NetVfxState {
   renderX: number;
   renderY: number;
@@ -338,7 +370,9 @@ type VfxEntity =
   | CarameloEntity
   | SonicWaveEntity
   | WindConeEntity
-  | FeatherBurstEntity;
+  | FeatherBurstEntity
+  | EvictionWaveEntity
+  | HabiteseEntity;
 
 interface Particle {
   x: number;
@@ -1128,6 +1162,63 @@ export class OfficeFighterEngine {
           rot: Math.round(v.rotation * 100) / 100,
           alpha: Math.round(Math.max(0, 1 - p * 0.85) * 100) / 100,
         });
+      } else if (v.kind === 'EVICTION_WAVE') {
+        out.push({
+          id: v.id,
+          t: 18,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          facing: v.facing,
+          scale: 1,
+          w: v.width,
+          h: v.height,
+        });
+      } else if (v.kind === 'HABITESE') {
+        if (v.phase === 'BLUEPRINT') {
+          const pop = Math.min(1, v.age / 0.1);
+          const baseW = v.isKwidTarget ? 345 : 225;
+          out.push({
+            id: v.id,
+            t: 19,
+            x: Math.round(v.x),
+            y: Math.round(v.y),
+            facing: 1,
+            scale: Math.round(pop * 100) / 100,
+            layer: 'back',
+            w: baseW,
+            alpha: 0.96,
+          });
+        } else if (v.phase === 'HOUSE') {
+          const phaseAge = Math.max(0, v.age - 0.32);
+          const grow = Math.min(1, phaseAge / 0.14);
+          const rumbleX = Math.round(Math.sin(v.age * 92) * 6);
+          const baseW = v.isKwidTarget ? 380 : 250;
+          out.push({
+            id: v.id,
+            t: 20,
+            x: Math.round(v.x + rumbleX),
+            y: Math.round(v.y),
+            facing: 1,
+            scale: Math.round(grow * 100) / 100,
+            layer: 'front',
+            w: baseW,
+          });
+        } else {
+          const phaseAge = Math.max(0, v.age - 0.87);
+          const p = Math.min(1, phaseAge / 0.35);
+          const baseW = v.isKwidTarget ? 390 : 280;
+          out.push({
+            id: v.id,
+            t: 21,
+            x: Math.round(v.x),
+            y: Math.round(v.y - (v.isKwidTarget ? 115 : 125)),
+            facing: 1,
+            scale: Math.round((0.8 + p * 0.45) * 100) / 100,
+            layer: 'front',
+            w: baseW,
+            alpha: Math.round(Math.max(0, 1 - Math.max(0, (p - 0.45) / 0.55)) * 100) / 100,
+          });
+        }
       }
     }
     return out;
@@ -2101,6 +2192,29 @@ export class OfficeFighterEngine {
       });
       this.playSfx('toFraco');
       this.triggerShake(0.16, 5);
+    } else if (f.config.id === 'vini') {
+      // VINI — Especial 1: "ORDEM DE DESPEJO"
+      // Pose slot 8 (slapping giant eviction notice forward), fires fast paper/stamp shockwave with huge knockback!
+      f.actionDuration = 0.56;
+      f.scaleX = 1.12;
+      f.scaleY = 0.92;
+      const gy = this.getGroundY();
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'EVICTION_WAVE',
+        ownerSlot: f.slot,
+        x: f.x + f.facing * 74,
+        y: Math.min(gy - 96, f.y - 110),
+        vx: f.facing * 1060,
+        facing: f.facing,
+        width: 168,
+        height: 150,
+        damage: this.kwid.active ? 20 : 16,
+        hitDone: false,
+        life: 1.8,
+      });
+      this.playSfx('evictionWave');
+      this.triggerShake(0.18, 6);
     } else {
       // PAULO — Especial 1: "PPT"
       f.actionDuration = 0.62;
@@ -2320,6 +2434,30 @@ export class OfficeFighterEngine {
         scale: 1.05,
         rotation: 0,
         vRot: 5.5,
+      });
+    } else if (f.config.id === 'vini') {
+      // VINI — Super: "HABITE-SE!"
+      // Pose slot 9 (hard hat throwing blueprint): 3-phase Blueprint -> Brick House (4 internal hits) -> Rubble Explosion!
+      f.actionDuration = 1.05;
+      const clampedX = Math.max(
+        leftBound + 75,
+        Math.min(rightBound - 75, targetPos.x)
+      );
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'HABITESE',
+        ownerSlot: f.slot,
+        x: clampedX,
+        y: gy + 6,
+        facing: f.facing,
+        isKwidTarget: this.kwid.active,
+        age: 0,
+        phase: 'BLUEPRINT',
+        buildSoundPlayed: false,
+        explodeSoundPlayed: false,
+        houseHitsLanded: 0,
+        houseHitTimer: 0.06,
+        explosionHitDone: false,
       });
     } else {
       // PAULO — Super: "CHURRAS"
@@ -2622,7 +2760,9 @@ export class OfficeFighterEngine {
         | 'laser'
         | 'caramelo'
         | 'toFraco'
-        | 'vooRasante';
+        | 'vooRasante'
+        | 'eviction'
+        | 'habitese';
     }
   ): 'hit' | 'block' | 'none' {
     if (this.kwid.active) {
@@ -2742,7 +2882,9 @@ export class OfficeFighterEngine {
         | 'laser'
         | 'caramelo'
         | 'toFraco'
-        | 'vooRasante';
+        | 'vooRasante'
+        | 'eviction'
+        | 'habitese';
     },
     sparkX: number,
     sparkY: number
@@ -2867,7 +3009,9 @@ export class OfficeFighterEngine {
       hitInfo.hitType === 'fire' ||
       hitInfo.hitType === 'miguel' ||
       hitInfo.hitType === 'caramelo' ||
-      hitInfo.hitType === 'toFraco'
+      hitInfo.hitType === 'toFraco' ||
+      hitInfo.hitType === 'eviction' ||
+      hitInfo.hitType === 'habitese'
     ) {
       this.playSfx('heavy');
     } else if (hitInfo.hitType === 'stamp') {
@@ -2924,7 +3068,9 @@ export class OfficeFighterEngine {
         | 'laser'
         | 'caramelo'
         | 'toFraco'
-        | 'vooRasante';
+        | 'vooRasante'
+        | 'eviction'
+        | 'habitese';
     },
     sparkX: number,
     sparkY: number
@@ -3788,6 +3934,242 @@ export class OfficeFighterEngine {
         if (v.age < v.duration) {
           next.push(v);
         }
+        continue;
+      }
+
+      if (v.kind === 'EVICTION_WAVE') {
+        v.x += v.vx * dt;
+        v.life -= dt;
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+
+        // Fluttering notice papers & red stamp sparks trailing behind the wave
+        if (Math.random() < 0.72) {
+          this.particles.push({
+            x: v.x - v.facing * 26 + (Math.random() - 0.5) * 24,
+            y: v.y + (Math.random() - 0.5) * 86,
+            vx: -v.facing * (85 + Math.random() * 140),
+            vy: -40 + (Math.random() - 0.5) * 110,
+            size: 6 + Math.random() * 5,
+            color:
+              Math.random() < 0.5
+                ? '#fef3c7'
+                : Math.random() < 0.65
+                  ? '#ef4444'
+                  : '#f97316',
+            alpha: 0.95,
+            life: 0,
+            maxLife: 0.28,
+            gravity: 160,
+            shape: 'square',
+          });
+        }
+
+        if (!v.hitDone && owner) {
+          const box = {
+            left: v.x - v.width * 0.44,
+            right: v.x + v.width * 0.44,
+            top: v.y - v.height * 0.46,
+            bottom: v.y + v.height * 0.46,
+          };
+          const hit = this.applyAttackBoxToTargets(owner, box, {
+            damage: v.damage,
+            knockbackX: 640,
+            knockbackY: -220,
+            hitstop: 0.085,
+            hitstun: 0.44,
+            isHeavy: true,
+            isSpecial: true,
+            hitType: 'eviction',
+          });
+          if (hit !== 'none') {
+            v.hitDone = true;
+            this.triggerShake(0.24, 11);
+          }
+        }
+
+        const offScreen =
+          (v.facing === 1 && v.x > this.stageWorldWidth + 200) ||
+          (v.facing === -1 && v.x < -200);
+        if (!v.hitDone && !offScreen && v.life > 0) {
+          next.push(v);
+        }
+        continue;
+      }
+
+      if (v.kind === 'HABITESE') {
+        v.age += dt;
+        const owner = v.ownerSlot === 1 ? this.p1 : this.p2;
+        const opp = v.ownerSlot === 1 ? this.p2 : this.p1;
+        const gy = this.getGroundY();
+        const leftBound = this.getStageLeftBound();
+        const rightBound = this.getStageRightBound();
+
+        const BLUEPRINT_END = 0.32;
+        const HOUSE_END = 0.87;
+        const TOTAL_END = 1.22;
+
+        if (v.age < BLUEPRINT_END) {
+          v.phase = 'BLUEPRINT';
+          // Track opponent slightly during initial blueprint unroll, then snare them briefly!
+          if (!v.isKwidTarget && opp && opp.action !== 'KO') {
+            if (v.age < 0.09) {
+              v.x = Math.max(
+                leftBound + 75,
+                Math.min(rightBound - 75, opp.x)
+              );
+            }
+            if (Math.abs(opp.x - v.x) < 135 && opp.y > gy - 115) {
+              opp.x += (v.x - opp.x) * Math.min(1, dt * 14);
+              opp.vx = 0;
+              if (opp.grounded && opp.action !== 'HURT') {
+                opp.action = 'HURT';
+                opp.actionTimer = 0;
+                opp.actionDuration = 0.24;
+              }
+            }
+          }
+          if (Math.random() < 0.55) {
+            this.particles.push({
+              x: v.x + (Math.random() - 0.5) * (v.isKwidTarget ? 280 : 180),
+              y: gy - 6,
+              vx: (Math.random() - 0.5) * 60,
+              vy: -60 - Math.random() * 80,
+              size: 5 + Math.random() * 4,
+              color: Math.random() < 0.55 ? '#60a5fa' : '#ffffff',
+              alpha: 0.9,
+              life: 0,
+              maxLife: 0.3,
+              gravity: 80,
+              shape: 'square',
+            });
+          }
+        } else if (v.age < HOUSE_END) {
+          v.phase = 'HOUSE';
+          if (!v.buildSoundPlayed) {
+            v.buildSoundPlayed = true;
+            this.playSfx('habiteseBuild');
+            this.triggerShake(0.22, 7);
+          }
+
+          // Keep opponent trapped inside the shaking brick house during construction!
+          if (!v.isKwidTarget && opp && opp.action !== 'KO') {
+            if (Math.abs(opp.x - v.x) < 145) {
+              opp.x += (v.x - opp.x) * Math.min(1, dt * 16);
+              opp.vx = 0;
+              if (opp.y < gy) {
+                opp.y = Math.min(gy, opp.y + 420 * dt);
+              }
+            }
+          }
+
+          // Dust & brick chips flying from shaking house
+          if (Math.random() < 0.65) {
+            this.particles.push({
+              x: v.x + (Math.random() - 0.5) * (v.isKwidTarget ? 300 : 190),
+              y: gy - 40 - Math.random() * 140,
+              vx: (Math.random() - 0.5) * 180,
+              vy: -80 - Math.random() * 120,
+              size: 5 + Math.random() * 5,
+              color: Math.random() < 0.5 ? '#d97706' : '#e2e8f0',
+              alpha: 0.9,
+              life: 0,
+              maxLife: 0.32,
+              gravity: 540,
+              shape: 'square',
+            });
+          }
+
+          // 4 rapid internal hits inside the brick house (each >= 0.125s apart)
+          if (owner && v.houseHitsLanded < 4) {
+            v.houseHitTimer -= dt;
+            if (v.houseHitTimer <= 0) {
+              const halfW = v.isKwidTarget ? 195 : 132;
+              const box = {
+                left: v.x - halfW,
+                right: v.x + halfW,
+                top: gy - 245,
+                bottom: gy + 10,
+              };
+              const hit = this.applyAttackBoxToTargets(owner, box, {
+                damage: v.isKwidTarget ? 6 : 4,
+                knockbackX: 8,
+                knockbackY: 0,
+                hitstop: 0.02,
+                hitstun: 0.28,
+                isHeavy: false,
+                isSpecial: true,
+                hitType: 'habitese',
+              });
+              if (hit !== 'none') {
+                v.houseHitsLanded += 1;
+                v.houseHitTimer = 0.13;
+                this.triggerShake(0.12, 6);
+              } else {
+                v.houseHitTimer = 0.05;
+              }
+            }
+          }
+        } else {
+          v.phase = 'EXPLOSION';
+          if (!v.explodeSoundPlayed) {
+            v.explodeSoundPlayed = true;
+            this.playSfx('habiteseExplode');
+            this.triggerShake(0.34, 14);
+            this.screenFlashAlpha = 0.45;
+            this.screenFlashColor = '#fed7aa';
+
+            // Brick, roof tile & dust rubble explosion particles
+            for (let i = 0; i < 22; i++) {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 160 + Math.random() * 380;
+              this.particles.push({
+                x: v.x + (Math.random() - 0.5) * 90,
+                y: gy - 110 + (Math.random() - 0.5) * 90,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd - 190,
+                size: 7 + Math.random() * 7,
+                color:
+                  i % 3 === 0
+                    ? '#c2410c'
+                    : i % 3 === 1
+                      ? '#f59e0b'
+                      : '#e2e8f0',
+                alpha: 1,
+                life: 0,
+                maxLife: 0.55 + Math.random() * 0.35,
+                gravity: 960,
+                rotation: Math.random() * Math.PI * 2,
+                vRot: (Math.random() - 0.5) * 14,
+                shape: 'shard',
+              });
+            }
+          }
+
+          if (!v.explosionHitDone && owner) {
+            v.explosionHitDone = true;
+            const halfW = v.isKwidTarget ? 225 : 175;
+            const box = {
+              left: v.x - halfW,
+              right: v.x + halfW,
+              top: gy - 270,
+              bottom: gy + 12,
+            };
+            this.applyAttackBoxToTargets(owner, box, {
+              damage: v.isKwidTarget ? 18 : 12,
+              knockbackX: 590,
+              knockbackY: -395,
+              hitstop: 0.09,
+              hitstun: 0.52,
+              isHeavy: true,
+              isSpecial: true,
+              hitType: 'habitese',
+            });
+          }
+        }
+
+        if (v.age < TOTAL_END) {
+          next.push(v);
+        }
       }
     }
 
@@ -4057,7 +4439,9 @@ export class OfficeFighterEngine {
       hitType === 'caramelo' ||
       hitType === 'miguel' ||
       hitType === 'toFraco' ||
-      hitType === 'vooRasante'
+      hitType === 'vooRasante' ||
+      hitType === 'eviction' ||
+      hitType === 'habitese'
         ? 14
         : 8;
     const colors =
@@ -4069,15 +4453,17 @@ export class OfficeFighterEngine {
             ? ['#ffffff', '#cbd5e1', '#94a3b8']
             : hitType === 'whirlpool'
               ? ['#ffffff', '#7dd3fc', '#38bdf8']
-              : hitType === 'stamp' || hitType === 'laser'
-                ? ['#ef4444', '#fca5a5', '#fde047']
-                : hitType === 'caramelo' || hitType === 'miguel'
-                  ? ['#fde047', '#f59e0b', '#ffffff']
-                  : hitType === 'toFraco'
-                    ? ['#38bdf8', '#facc15', '#ffffff']
-                    : hitType === 'vooRasante'
-                      ? ['#334155', '#f8fafc', '#facc15']
-                      : ['#fef08a', '#fb923c', '#ffffff'];
+              : hitType === 'stamp' || hitType === 'laser' || hitType === 'eviction'
+                ? ['#ef4444', '#fef3c7', '#f97316']
+                : hitType === 'habitese'
+                  ? ['#c2410c', '#f59e0b', '#e2e8f0']
+                  : hitType === 'caramelo' || hitType === 'miguel'
+                    ? ['#fde047', '#f59e0b', '#ffffff']
+                    : hitType === 'toFraco'
+                      ? ['#38bdf8', '#facc15', '#ffffff']
+                      : hitType === 'vooRasante'
+                        ? ['#334155', '#f8fafc', '#facc15']
+                        : ['#fef08a', '#fb923c', '#ffffff'];
 
     for (let i = 0; i < count; i++) {
       this.particles.push({
@@ -4555,6 +4941,20 @@ export class OfficeFighterEngine {
           ctx.restore();
           continue;
         }
+        if (v.t === 19) {
+          // Vini Habite-se Phase 1: Blueprint on ground (drawn behind fighters)
+          if (layer !== 'back') continue;
+          const cell = this.assets.viniVfx[1];
+          if (!cell) continue;
+          const w = Math.round((v.w ?? 225) * Math.max(0.2, v.scale));
+          const h = Math.round((cell.height / cell.width) * w * 0.62);
+          ctx.save();
+          ctx.globalAlpha = v.alpha ?? 0.96;
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h * 0.72), w, h);
+          ctx.restore();
+          continue;
+        }
         if (layer !== 'front') continue;
         if (v.t === 0) {
           const cell = this.assets.vfx[0];
@@ -4766,6 +5166,50 @@ export class OfficeFighterEngine {
             size
           );
           ctx.restore();
+          continue;
+        }
+        if (v.t === 18) {
+          // Vini Eviction Shockwave ("Ordem de Despejo")
+          const cell = this.assets.viniVfx[0];
+          if (!cell) continue;
+          const w = v.w ?? 168;
+          const h = Math.round((cell.height / cell.width) * w);
+          ctx.save();
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.scale(v.facing, 1);
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 20) {
+          // Vini Habite-se Phase 2: Growing & Shaking Brick House
+          const cell = this.assets.viniVfx[2];
+          if (!cell) continue;
+          const fullW = v.w ?? 250;
+          const fullH = Math.round((cell.height / cell.width) * fullW);
+          const grow = Math.max(0.15, v.scale);
+          const drawH = Math.round(fullH * grow);
+          ctx.save();
+          ctx.fillStyle = 'rgba(0,0,0,0.48)';
+          ctx.beginPath();
+          ctx.ellipse(Math.round(v.renderX), Math.round(v.renderY - 4), fullW * 0.46, 14, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.drawImage(cell.canvas, Math.round(-fullW / 2), -drawH, fullW, drawH);
+          ctx.restore();
+          continue;
+        }
+        if (v.t === 21) {
+          // Vini Habite-se Phase 3: Rubble & Brick Explosion
+          const cell = this.assets.viniVfx[3];
+          if (!cell) continue;
+          const w = Math.round((v.w ?? 280) * v.scale);
+          const h = Math.round((cell.height / cell.width) * w);
+          ctx.save();
+          ctx.globalAlpha = v.alpha ?? 1;
+          ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+          ctx.restore();
         }
       }
       return;
@@ -4787,6 +5231,22 @@ export class OfficeFighterEngine {
           v.width,
           v.height
         );
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'HABITESE' && v.phase === 'BLUEPRINT') {
+        if (layer !== 'back') continue;
+        const cell = this.assets.viniVfx[1];
+        if (!cell) continue;
+        const pop = Math.min(1, v.age / 0.1);
+        const baseW = v.isKwidTarget ? 345 : 225;
+        const w = Math.round(baseW * Math.max(0.2, pop));
+        const h = Math.round((cell.height / cell.width) * w * 0.62);
+        ctx.save();
+        ctx.globalAlpha = 0.96;
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h * 0.72), w, h);
         ctx.restore();
         continue;
       }
@@ -5069,6 +5529,67 @@ export class OfficeFighterEngine {
           size
         );
         ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'EVICTION_WAVE') {
+        const cell = this.assets.viniVfx[0];
+        if (!cell) continue;
+        const w = v.width;
+        const h = Math.round((cell.height / cell.width) * w);
+        ctx.save();
+        ctx.translate(Math.round(v.x), Math.round(v.y));
+        ctx.scale(v.facing, 1);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+        ctx.restore();
+        continue;
+      }
+
+      if (v.kind === 'HABITESE') {
+        if (v.phase === 'HOUSE') {
+          const cell = this.assets.viniVfx[2];
+          if (!cell) continue;
+          const phaseAge = Math.max(0, v.age - 0.32);
+          const grow = Math.min(1, phaseAge / 0.14);
+          const fullW = v.isKwidTarget ? 380 : 250;
+          const fullH = Math.round((cell.height / cell.width) * fullW);
+          const drawH = Math.round(fullH * Math.max(0.15, grow));
+          const rumbleX = Math.round(Math.sin(v.age * 92) * 6);
+          ctx.save();
+          ctx.fillStyle = 'rgba(0,0,0,0.48)';
+          ctx.beginPath();
+          ctx.ellipse(
+            Math.round(v.x),
+            Math.round(v.y - 4),
+            fullW * 0.46,
+            14,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+          ctx.translate(Math.round(v.x + rumbleX), Math.round(v.y));
+          ctx.drawImage(cell.canvas, Math.round(-fullW / 2), -drawH, fullW, drawH);
+          ctx.restore();
+        } else if (v.phase === 'EXPLOSION') {
+          const cell = this.assets.viniVfx[3];
+          if (!cell) continue;
+          const phaseAge = Math.max(0, v.age - 0.87);
+          const p = Math.min(1, phaseAge / 0.35);
+          const baseW = v.isKwidTarget ? 390 : 280;
+          const scale = 0.8 + p * 0.45;
+          const w = Math.round(baseW * scale);
+          const h = Math.round((cell.height / cell.width) * w);
+          const alpha = Math.max(0, 1 - Math.max(0, (p - 0.45) / 0.55));
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(
+            Math.round(v.x),
+            Math.round(v.y - (v.isKwidTarget ? 115 : 125))
+          );
+          ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+          ctx.restore();
+        }
       }
     }
   }

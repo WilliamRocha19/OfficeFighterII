@@ -452,9 +452,77 @@ function recolorCellsWithLocks(
   });
 }
 
+function recolorViniClothesFallback(
+  cells: SpriteCell[],
+  shirtHue: number,
+  shirtSatScale: number,
+  shirtLightScale: number,
+  jeansHue: number,
+  jeansSat: number,
+  jeansLightScale: number
+): SpriteCell[] {
+  return cells.map((cell) => {
+    const out = document.createElement('canvas');
+    out.width = cell.width;
+    out.height = cell.height;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return { canvas: out, width: cell.width, height: cell.height };
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(cell.canvas, 0, 0);
+
+    const imgData = ctx.getImageData(0, 0, out.width, out.height);
+    const d = imgData.data;
+
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const [h, s, l] = rgbToHsl(r, g, b);
+
+      // Protect dark outlines and deep blacks
+      if (l < 0.16 || (r <= 42 && g <= 42 && b <= 42)) continue;
+
+      // Vini's terracotta t-shirt band (distinct from lighter peach skin l > 0.56 / b >= 95 & dark brown hair/boots l < 0.28)
+      if (
+        r > g &&
+        g > b &&
+        h >= 13 &&
+        h <= 26 &&
+        s >= 0.37 &&
+        l >= 0.28 &&
+        l <= 0.56 &&
+        b < 95
+      ) {
+        const newS = Math.max(0.18, Math.min(0.55, s * shirtSatScale));
+        const newL = Math.max(0.2, Math.min(0.62, l * shirtLightScale));
+        const [nr, ng, nb] = hslToRgb(shirtHue, newS, newL);
+        d[i] = nr;
+        d[i + 1] = ng;
+        d[i + 2] = nb;
+        continue;
+      }
+
+      // Vini's blue jeans (and lanyard blue) -> sleek graphite / alternate denim
+      if (h >= 190 && h <= 238 && s >= 0.14 && l >= 0.17 && l <= 0.64) {
+        const newL = Math.max(0.17, Math.min(0.58, l * jeansLightScale));
+        const [nr, ng, nb] = hslToRgb(jeansHue, jeansSat, newL);
+        d[i] = nr;
+        d[i + 1] = ng;
+        d[i + 2] = nb;
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    return { canvas: out, width: cell.width, height: cell.height };
+  });
+}
+
 function createAltPaletteCells(
   cells: SpriteCell[],
-  altPaletteMap?: Record<string, string>
+  altPaletteMap?: Record<string, string>,
+  fighterId?: FighterId
 ): SpriteCell[] {
   const exactPairs: Array<
     [number, number, number, number, number, number]
@@ -510,6 +578,11 @@ function createAltPaletteCells(
     });
   }
 
+  if (fighterId === 'vini') {
+    // Vini P2 mirror fallback: petrol-blue shirt + sleek graphite jeans, skin/face/arms untouched!
+    return recolorViniClothesFallback(cells, 196, 0.88, 0.84, 215, 0.08, 0.76);
+  }
+
   return recolorCellsWithLocks(cells, 346, 0.2, 0.36, 135);
 }
 
@@ -520,13 +593,25 @@ function createAltPaletteCells(
 export function createSkinSafeVariantCells(
   cells: SpriteCell[],
   variantIdx: number,
-  altPaletteMap?: Record<string, string>
+  altPaletteMap?: Record<string, string>,
+  fighterId?: FighterId
 ): SpriteCell[] {
   if (variantIdx <= 0) return cells;
-  if (variantIdx === 1) return createAltPaletteCells(cells, altPaletteMap);
+  if (variantIdx === 1) return createAltPaletteCells(cells, altPaletteMap, fighterId);
 
   const slot = (variantIdx - 2) % FFA_NEUTRAL_SHIRT_HUES.length;
   const neutralHue = FFA_NEUTRAL_SHIRT_HUES[slot];
+  if (fighterId === 'vini') {
+    return recolorViniClothesFallback(
+      cells,
+      neutralHue,
+      0.86,
+      0.88,
+      215,
+      0.12,
+      0.78
+    );
+  }
   const colorShift = FFA_COLOR_HUE_SHIFTS[slot];
   return recolorCellsWithLocks(cells, neutralHue, 0.36, 0.42, colorShift);
 }
@@ -534,19 +619,25 @@ export function createSkinSafeVariantCells(
 export function createSkinSafeCellDataUrl(
   cell: SpriteCell | undefined,
   variantIdx: number,
-  altPaletteMap?: Record<string, string>
+  altPaletteMap?: Record<string, string>,
+  fighterId?: FighterId
 ): string {
   if (!cell) return '';
   if (variantIdx <= 0) return cell.canvas.toDataURL('image/png');
-  const swapped = createSkinSafeVariantCells([cell], variantIdx, altPaletteMap)[0];
+  const swapped = createSkinSafeVariantCells(
+    [cell],
+    variantIdx,
+    altPaletteMap,
+    fighterId
+  )[0];
   return swapped?.canvas.toDataURL('image/png') ?? '';
 }
 
 export async function loadAndProcessAssets(
   onProgress?: (pct: number, label: string) => void
 ): Promise<GameAssets> {
-  // 23 total image assets processed strictly 1 image per frame (non-blocking main thread)
-  const totalSteps = 24;
+  // 27 total image assets processed strictly 1 image per frame (non-blocking main thread)
+  const totalSteps = 27;
   let completedSteps = 0;
 
   const reportStep = async (label: string) => {
@@ -600,6 +691,12 @@ export async function loadAndProcessAssets(
       portraitUrl: ASSET_URLS.edgarPortrait,
     },
     {
+      id: 'vini',
+      label: 'Vini',
+      sheetUrl: ASSET_URLS.viniSheet,
+      portraitUrl: ASSET_URLS.viniPortrait,
+    },
+    {
       id: 'angolek',
       label: 'Angolek',
       sheetUrl: ASSET_URLS.angolekSheet,
@@ -625,7 +722,7 @@ export async function loadAndProcessAssets(
     const prepared = prepareSourceCanvas(img);
     const cells = sliceAndTrimGrid(prepared, 5, 3, 2);
     const altMap = getFighterConfig(spec.id).altPaletteMap;
-    const altCells = createAltPaletteCells(cells, altMap);
+    const altCells = createAltPaletteCells(cells, altMap, spec.id);
     fighterCellsMap.set(spec.id, { cells, altCells });
     await finishStep(`Sprites prontos: ${spec.label}`);
   }
@@ -636,7 +733,7 @@ export async function loadAndProcessAssets(
     const portraitImg = await tryLoadImage(spec.portraitUrl);
     const big = portraitImg ? processStandalonePortrait(portraitImg) : null;
     const altMap = getFighterConfig(spec.id).altPaletteMap;
-    const alt = big ? createAltPaletteCells([big], altMap)[0] : null;
+    const alt = big ? createAltPaletteCells([big], altMap, spec.id)[0] : null;
     fighterBigMap.set(spec.id, { big, alt });
     await finishStep(`Retrato pronto: ${spec.label}`);
   }
@@ -676,6 +773,16 @@ export async function loadAndProcessAssets(
     2
   );
   await finishStep('VFX prontos: Edgar');
+
+  await reportStep('Processando VFX: Vini...');
+  const viniVfxImg = await loadImage(ASSET_URLS.viniVfxSheet);
+  const viniVfxCells = sliceAndTrimGrid(
+    prepareSourceCanvas(viniVfxImg),
+    4,
+    1,
+    2
+  );
+  await finishStep('VFX prontos: Vini');
 
   await reportStep('Processando VFX: Angolek...');
   const angolekVfxImg = await loadImage(ASSET_URLS.angolekVfxSheet);
@@ -764,6 +871,7 @@ export async function loadAndProcessAssets(
     caio: buildFighterSprites('caio'),
     paulo: buildFighterSprites('paulo'),
     edgar: buildFighterSprites('edgar'),
+    vini: buildFighterSprites('vini'),
     angolek: buildFighterSprites('angolek'),
   };
 
@@ -794,6 +902,7 @@ export async function loadAndProcessAssets(
     caioVfx: caioVfxCells,
     edgarVfx: edgarVfxCells,
     angolekVfx: angolekVfxCells,
+    viniVfx: viniVfxCells,
     kwid: kwidCells,
     kwidUrls,
     kwidUrls16: kwidUrls32,

@@ -387,6 +387,37 @@ class RetroSoundEngine {
     this.playTone(1650, 2150, 0.07, 'square', 0.12, 0.04);
   }
 
+  public evictionWave(): void {
+    // Crisp heavy stamp/notice slap + sweeping paper shockwave (Vini Especial 1)
+    this.playTone(175, 42, 0.16, 'sawtooth', 0.28, 0);
+    this.playNoise(0.09, 0.3, 'highpass', 1600, 3400, 0);
+    this.playTone(540, 180, 0.26, 'sawtooth', 0.18, 0.04);
+    this.playNoise(0.28, 0.24, 'bandpass', 2600, 520, 0.04, 1.4);
+    this.playTone(320, 95, 0.24, 'triangle', 0.16, 0.08);
+  }
+
+  public habiteseBuild(): void {
+    // 4 rapid dry brick-laying / construction thuds (Vini Super — Phase 2)
+    const times = [0, 0.115, 0.23, 0.345];
+    times.forEach((t, idx) => {
+      const pitch = 210 + idx * 38;
+      this.playTone(pitch, 72, 0.085, 'square', 0.2, t);
+      this.playTone(pitch * 0.65, 48, 0.09, 'triangle', 0.22, t);
+      this.playNoise(0.065, 0.22, 'bandpass', 1500 + idx * 240, 420, t, 1.5);
+    });
+  }
+
+  public habiteseExplode(): void {
+    // Deep demolition blast + crumbling brick & tile rubble scatter (Vini Super — Phase 3)
+    this.playTone(155, 26, 0.56, 'sawtooth', 0.34, 0);
+    this.playTone(92, 24, 0.5, 'triangle', 0.3, 0);
+    this.playNoise(0.62, 0.36, 'lowpass', 2100, 110, 0);
+    this.playNoise(0.38, 0.22, 'bandpass', 2600, 580, 0.08, 1.2);
+    for (let i = 0; i < 4; i++) {
+      this.playTone(480 - i * 65, 110, 0.07, 'square', 0.11, 0.07 + i * 0.065);
+    }
+  }
+
   public playByName(name: SfxEventName): void {
     switch (name) {
       case 'whiff':
@@ -475,6 +506,15 @@ class RetroSoundEngine {
         break;
       case 'vooRasante':
         this.vooRasanteDive();
+        break;
+      case 'evictionWave':
+        this.evictionWave();
+        break;
+      case 'habiteseBuild':
+        this.habiteseBuild();
+        break;
+      case 'habiteseExplode':
+        this.habiteseExplode();
         break;
     }
   }
