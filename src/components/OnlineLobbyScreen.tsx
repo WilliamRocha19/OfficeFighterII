@@ -1,16 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  Check,
-  Copy,
-  Gamepad2,
-  Maximize2,
-  Minimize2,
-  RefreshCw,
-  Volume2,
-  VolumeX,
-  Wifi,
-} from 'lucide-react';
+import { Check, Copy, RefreshCw, Wifi } from 'lucide-react';
+import { BackCornerButton, TopCornerControls } from './TopCornerControls';
 import {
   NetworkManager,
   NetworkStatus,
@@ -316,60 +306,22 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
         }}
       />
 
-      {/* TOP UTILITY BAR (52px) — Large touch-friendly 32-bit arcade buttons */}
-      <div className="relative z-40 h-[52px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-3 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={handleBack}
-          className="flex items-center gap-2 h-[42px] px-4 pixel-arcade-btn bg-[#0d162c] border-[#64748b] text-white hover:border-amber-300 hover:text-amber-300 font-arcade text-[11px] cursor-pointer whitespace-nowrap"
-        >
-          <ArrowLeft size={18} />
-          <span>VOLTAR</span>
-        </button>
+      {/* LARGE 92x92 TOP-LEFT VOLTAR & TOP-RIGHT VERTICAL UTILITY STACK */}
+      <BackCornerButton onClick={handleBack} />
+      <TopCornerControls
+        isMuted={isMuted}
+        onToggleMute={onToggleMute}
+        touchControlsEnabled={touchControlsEnabled}
+        onToggleTouchControls={onToggleTouchControls}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={onToggleFullscreen}
+      />
 
+      {/* TOP STATUS STRIP (40px) */}
+      <div className="relative z-40 h-[40px] shrink-0 bg-[#070b18] border-b-2 border-slate-700 px-[116px] flex items-center justify-center">
         <div className="flex items-center gap-2.5 font-arcade text-[11px] tracking-wider text-sky-300 arcade-text-shadow-sm">
           <Wifi size={16} className="text-emerald-400" />
           <span>LOBBY ONLINE · P2P DIRETO</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleFullscreen}
-            title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-            className="flex items-center gap-2 h-[42px] px-4 pixel-arcade-btn bg-[#0d162c] border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[10px] cursor-pointer whitespace-nowrap"
-          >
-            {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-            <span>{isFullscreen ? 'SAIR' : 'TELA CHEIA'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              sound.unlock();
-              sound.menuMove();
-              onToggleTouchControls();
-            }}
-            title={
-              touchControlsEnabled
-                ? 'Ocultar Controles Virtuais'
-                : 'Mostrar Controles Virtuais'
-            }
-            className={`flex items-center justify-center w-[44px] h-[42px] pixel-arcade-btn cursor-pointer ${
-              touchControlsEnabled
-                ? 'bg-[#0b2748] border-sky-400 text-sky-300'
-                : 'bg-[#0d162c] border-[#64748b] text-slate-200 hover:border-amber-300 hover:text-amber-300'
-            }`}
-          >
-            <Gamepad2 size={20} />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMute}
-            title={isMuted ? 'Ativar Som' : 'Silenciar'}
-            className="flex items-center justify-center w-[44px] h-[42px] pixel-arcade-btn bg-[#0d162c] border-[#64748b] text-slate-100 hover:border-amber-300 hover:text-amber-300 cursor-pointer"
-          >
-            {isMuted ? <VolumeX size={20} /> : <Volume2 size={20} />}
-          </button>
         </div>
       </div>
 

@@ -1,12 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  Gamepad2,
-  Maximize2,
-  Minimize2,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
 import { ASSET_URLS } from '../game/roster';
 import { sound } from '../game/sound';
 import {
@@ -17,6 +9,7 @@ import {
   VirtualUiInputHandler,
 } from '../game/types';
 import { PWAInstallButton } from './PWAInstallButton';
+import { BackCornerButton, TopCornerControls } from './TopCornerControls';
 
 interface TitleScreenProps {
   assets: GameAssets;
@@ -303,76 +296,42 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }}
       />
 
-      {/* TOP ARCADE CABINET BAR — Large Touch-Friendly 32-BIT Buttons */}
-      <div className="relative z-30 flex items-center justify-between px-5 pt-3">
-        <div className="flex items-center gap-2.5">
-          {subMenu !== 'MAIN' ? (
-            <button
-              type="button"
-              onClick={() => {
-                sound.unlock();
-                returnToMain();
-              }}
-              className="pixel-arcade-btn flex items-center gap-2 px-4 h-[44px] bg-[#0b1224] border-slate-400 text-white hover:border-amber-300 hover:text-amber-300 cursor-pointer font-arcade text-[11px] whitespace-nowrap"
-            >
-              <ArrowLeft size={17} />
-              <span>VOLTAR</span>
-            </button>
-          ) : (
-            <div className="px-3 h-[42px] flex items-center bg-[#090d1c] border-[3px] border-slate-500 shadow-[3px_3px_0_#000] font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm tracking-wider">
-              CREDIT 09
-            </div>
-          )}
-          <PWAInstallButton />
-        </div>
-
-        <button
-          type="button"
+      {/* TOP-LEFT LARGE VOLTAR BUTTON (92x92 square) ON SUBMENUS */}
+      {subMenu !== 'MAIN' && (
+        <BackCornerButton
           onClick={() => {
             sound.unlock();
-            onToggleFullscreen();
+            returnToMain();
           }}
-          title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-          className="pixel-arcade-btn flex items-center gap-2.5 px-4 h-[44px] bg-[#0b1224] border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black cursor-pointer font-arcade text-[11px] tracking-wide whitespace-nowrap"
-        >
-          {isFullscreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
-          <span>{isFullscreen ? 'SAIR TELA CHEIA' : 'TELA CHEIA'}</span>
-        </button>
+        />
+      )}
 
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              sound.unlock();
-              sound.menuMove();
-              onToggleTouchControls();
-            }}
-            title={
-              touchControlsEnabled
-                ? 'Ocultar Controles Virtuais'
-                : 'Mostrar Controles Virtuais'
-            }
-            className={`pixel-arcade-btn flex items-center justify-center w-[46px] h-[44px] cursor-pointer ${
-              touchControlsEnabled
-                ? 'bg-[#0b2b52] border-sky-400 text-sky-300'
-                : 'bg-[#0b1224] border-slate-400 text-slate-100 hover:border-amber-400 hover:text-amber-300'
-            }`}
-          >
-            <Gamepad2 size={21} />
-          </button>
-          <button
-            type="button"
-            onClick={() => onToggleMute()}
-            title={isMuted ? 'Ativar Som' : 'Silenciar'}
-            className="pixel-arcade-btn flex items-center justify-center w-[46px] h-[44px] bg-[#0b1224] border-slate-400 text-slate-100 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
-          >
-            {isMuted ? <VolumeX size={21} /> : <Volume2 size={21} />}
-          </button>
-        </div>
+      {/* TOP-LEFT CREDIT / PWA INSTALL STRIP */}
+      <div
+        className={`absolute top-3 z-40 flex items-center gap-2.5 ${
+          subMenu !== 'MAIN' ? 'left-[116px]' : 'left-3'
+        }`}
+      >
+        {subMenu === 'MAIN' && (
+          <div className="px-3.5 h-[56px] flex items-center bg-[#090d1c] border-[3px] border-slate-500 shadow-[3px_3px_0_#000] font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm tracking-wider">
+            CREDIT 09
+          </div>
+        )}
+        <PWAInstallButton />
       </div>
 
+      {/* TOP-RIGHT VERTICAL STACK: SOM -> CONTROLE -> TELA CHEIA (92x92 squares) */}
+      <TopCornerControls
+        isMuted={isMuted}
+        onToggleMute={onToggleMute}
+        touchControlsEnabled={touchControlsEnabled}
+        onToggleTouchControls={onToggleTouchControls}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={onToggleFullscreen}
+      />
+
       {/* CENTER HERO: NATIVE PIXEL-ART LOGO + CLEAN MENU */}
-      <div className="relative z-30 flex flex-col items-center justify-center flex-1 px-6">
+      <div className="relative z-30 flex flex-col items-center justify-center flex-1 px-[120px] pt-10">
         <div
           className={`w-full flex flex-col items-center ${
             subMenu === 'MAIN' ? '-mt-4 mb-1' : '-mt-6 mb-3'

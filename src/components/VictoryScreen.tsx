@@ -13,6 +13,7 @@ import {
   VirtualUiInputHandler,
 } from '../game/types';
 import { PixelText } from './PixelText';
+import { TopCornerControls } from './TopCornerControls';
 
 interface VictoryScreenProps {
   result: MatchResult;
@@ -21,6 +22,12 @@ interface VictoryScreenProps {
   onPlayBonus: () => void;
   onChangeFighters: () => void;
   onMainMenu: () => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  isMuted: boolean;
+  onToggleMute: () => void;
+  touchControlsEnabled: boolean;
+  onToggleTouchControls: () => void;
   isOnline?: boolean;
   isOnlineHost?: boolean;
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
@@ -160,6 +167,12 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   onRematch,
   onChangeFighters,
   onMainMenu,
+  isFullscreen,
+  onToggleFullscreen,
+  isMuted,
+  onToggleMute,
+  touchControlsEnabled,
+  onToggleTouchControls,
   isOnline = false,
   isOnlineHost = true,
   virtualInputRef,
@@ -286,7 +299,15 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
     const champIsMe = isMyEntry(champion);
 
     return (
-      <div className="relative w-full h-full overflow-hidden flex flex-col justify-between px-6 py-4 select-none bg-[#050814]">
+      <div className="relative w-full h-full overflow-hidden flex flex-col justify-between px-[116px] py-4 select-none bg-[#050814]">
+        <TopCornerControls
+          isMuted={isMuted}
+          onToggleMute={onToggleMute}
+          touchControlsEnabled={touchControlsEnabled}
+          onToggleTouchControls={onToggleTouchControls}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={onToggleFullscreen}
+        />
         <img
           src={stageBgUrl}
           alt="Arena Free-For-All"
@@ -322,7 +343,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
         </div>
 
         {/* Center Spotlight (1st Place) + Ranked Classification Table */}
-        <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-3 w-full max-w-[1060px] mx-auto my-2">
+        <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-3 w-full max-w-[1040px] mx-auto my-2">
           {/* 1ST PLACE SPOTLIGHT CARD */}
           <div className="w-full pixel-arcade-panel !border-yellow-300 bg-[#090d1c]/95 px-5 py-3 flex items-center gap-5 shadow-[6px_6px_0_#000]">
             {/* Portrait [14] + Victory Pose [13] */}
@@ -528,7 +549,15 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
             : 'text-slate-300 border-slate-400';
 
     return (
-      <div className="relative w-full h-full overflow-hidden flex flex-col justify-between p-6 select-none bg-[#050814]">
+      <div className="relative w-full h-full overflow-hidden flex flex-col justify-between px-[116px] py-6 select-none bg-[#050814]">
+        <TopCornerControls
+          isMuted={isMuted}
+          onToggleMute={onToggleMute}
+          touchControlsEnabled={touchControlsEnabled}
+          onToggleTouchControls={onToggleTouchControls}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={onToggleFullscreen}
+        />
         <img
           src={arenaUrls.kwid}
           alt="Estacionamento Diretoria"
@@ -705,11 +734,20 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
 
   return (
     <div className="relative w-full h-full overflow-hidden select-none bg-black">
+      <TopCornerControls
+        isMuted={isMuted}
+        onToggleMute={onToggleMute}
+        touchControlsEnabled={touchControlsEnabled}
+        onToggleTouchControls={onToggleTouchControls}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={onToggleFullscreen}
+      />
+
       {/* Layers 1, 2 & 3: Arena -> Dark Overlay (0.65) -> Illuminated Fighters ([12] KO & [13] VICTORY) */}
       <VictorySceneCanvas scene={sceneSnapshot} assets={assets} />
 
       {/* Layer 4: Compact Upper/Center UI (leaves the floor & both illuminated fighters unobstructed!) */}
-      <div className="relative z-10 w-full flex flex-col items-center pt-5 px-6">
+      <div className="relative z-10 w-full flex flex-col items-center pt-5 px-[116px]">
         {/* Top Classic Header */}
         <div className="text-center">
           <div className="font-arcade text-xs text-cyan-300 tracking-widest arcade-text-shadow-sm">

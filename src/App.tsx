@@ -14,8 +14,17 @@ import {
   FfaOnlineStageSession,
   StageSelectScreen,
 } from './components/StageSelectScreen';
+import { IOSInstallModal } from './components/IOSInstallModal';
 import { TitleScreen } from './components/TitleScreen';
 import { VictoryScreen } from './components/VictoryScreen';
+import {
+  canUseNativeFullscreen,
+  exitAppFullscreen,
+  getActiveFullscreenElement,
+  isInstalledPwaMode,
+  isIOSDevice,
+  requestAppFullscreen,
+} from './game/device';
 import { OfficeFighterEngine } from './game/engine';
 import { FreeForAllEngine } from './game/ffaEngine';
 import { InputManager, PlayerActionKey } from './game/input';
@@ -200,7 +209,10 @@ export default function App() {
   const [ffaOnlinePingMs, setFfaOnlinePingMs] = useState<number | null>(null);
   const [ffaHostDisconnected, setFfaHostDisconnected] = useState(false);
 
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => Boolean(getActiveFullscreenElement())
+  );
+  const [showIosFullscreenGuide, setShowIosFullscreenGuide] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>(() =>
     readSavedCpuDifficulty()
@@ -555,6 +567,7 @@ export default function App() {
     window.visualViewport?.addEventListener('resize', updateViewport);
     window.visualViewport?.addEventListener('scroll', updateViewport);
     document.addEventListener('fullscreenchange', handleOrientation);
+    document.addEventListener('webkitfullscreenchange', handleOrientation);
 
     return () => {
       if (orientTimeout !== null) window.clearTimeout(orientTimeout);
@@ -564,6 +577,7 @@ export default function App() {
       window.visualViewport?.removeEventListener('resize', updateViewport);
       window.visualViewport?.removeEventListener('scroll', updateViewport);
       document.removeEventListener('fullscreenchange', handleOrientation);
+      document.removeEventListener('webkitfullscreenchange', handleOrientation);
     };
   }, []);
 
@@ -598,20 +612,47 @@ export default function App() {
     };
   }, []);
 
-  // Track native browser fullscreen state
+  // Track native browser fullscreen state (standard + WebKit for iPadOS + error recovery)
   useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+    const syncFsState = () => {
+      setIsFullscreen(Boolean(getActiveFullscreenElement()));
     };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('fullscreenchange', syncFsState);
+    document.addEventListener('webkitfullscreenchange', syncFsState);
+    document.addEventListener('fullscreenerror', syncFsState);
+    document.addEventListener('webkitfullscreenerror', syncFsState);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFsState);
+      document.removeEventListener('webkitfullscreenchange', syncFsState);
+      document.removeEventListener('fullscreenerror', syncFsState);
+      document.removeEventListener('webkitfullscreenerror', syncFsState);
+    };
   }, []);
 
   const toggleFullscreen = useCallback(() => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+    // 1. ALWAYS allow exiting active fullscreen first — never trap the user!
+    if (getActiveFullscreenElement()) {
+      void exitAppFullscreen().finally(() => {
+        setIsFullscreen(Boolean(getActiveFullscreenElement()));
+      });
+      return;
+    }
+
+    // 2. If genuinely running as an installed PWA (launched fullscreen/standalone), no-op
+    if (isInstalledPwaMode()) {
+      return;
+    }
+
+    // 3. Otherwise request native fullscreen (desktop, Android, iPad) or show iOS guide on iPhone
+    if (canUseNativeFullscreen()) {
+      void requestAppFullscreen().then((ok) => {
+        setIsFullscreen(Boolean(getActiveFullscreenElement()));
+        if (!ok && isIOSDevice()) {
+          setShowIosFullscreenGuide(true);
+        }
+      });
+    } else if (isIOSDevice()) {
+      setShowIosFullscreenGuide(true);
     }
   }, []);
 
@@ -1618,6 +1659,12 @@ export default function App() {
                       ? exitOnlineToTitle
                       : () => setScreen('TITLE')
                 }
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                isMuted={isMuted}
+                onToggleMute={toggleMute}
+                touchControlsEnabled={touchControlsEnabled}
+                onToggleTouchControls={toggleTouchControls}
                 virtualInputRef={uiVirtualInputRef}
               />
             )}
@@ -1664,6 +1711,13 @@ export default function App() {
           onPausePress={handleVirtualPause}
         />
       )}
+
+      {/* iOS Fullscreen Guide Modal (rendered at document.body via portal for true mobile fullscreen) */}
+      <IOSInstallModal
+        open={showIosFullscreenGuide}
+        reason="fullscreen"
+        onClose={() => setShowIosFullscreenGuide(false)}
+      />
     </main>
   );
 }

@@ -1,5 +1,4 @@
 import React from 'react';
-import { Gamepad2, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import {
   CPU_DIFFICULTY_LABELS,
   CpuDifficulty,
@@ -8,6 +7,7 @@ import {
   OnlineRole,
 } from '../game/types';
 import { PixelText } from './PixelText';
+import { TopCornerControls } from './TopCornerControls';
 
 interface CombatHudProps {
   hud: MatchHudState;
@@ -156,36 +156,19 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between px-5 pt-3 pb-1.5 select-none">
+      {/* TOP-RIGHT VERTICAL STACK: SOM -> CONTROLE -> TELA CHEIA (92x92 translucent squares during combat) */}
+      <TopCornerControls
+        isMuted={isMuted}
+        onToggleMute={onToggleMute}
+        touchControlsEnabled={touchControlsEnabled}
+        onToggleTouchControls={onToggleTouchControls}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={onToggleFullscreen}
+        translucent={true}
+      />
 
       {/* TOP HUD CLUSTER */}
       <div className="relative z-10 w-full">
-        {/* Touch-friendly 32-BIT Gamepad + Mute icons top-right corner */}
-        <div className="pointer-events-auto absolute top-0 right-0 z-30 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleTouchControls}
-            title={
-              touchControlsEnabled
-                ? 'Ocultar Controles Virtuais'
-                : 'Mostrar Controles Virtuais'
-            }
-            className={`pixel-arcade-btn flex items-center justify-center w-[44px] h-[42px] cursor-pointer ${
-              touchControlsEnabled
-                ? 'bg-[#0b2b52] border-sky-400 text-sky-300'
-                : 'bg-[#090d1c] border-slate-400 text-slate-100 hover:border-amber-400 hover:text-amber-300'
-            }`}
-          >
-            <Gamepad2 size={20} />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMute}
-            title={isMuted ? 'Ativar Som' : 'Silenciar'}
-            className="pixel-arcade-btn flex items-center justify-center w-[44px] h-[42px] bg-[#090d1c] border-slate-400 text-slate-100 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
-          >
-            {isMuted ? <VolumeX size={20} /> : <Volume2 size={20} />}
-          </button>
-        </div>
 
         {isFfa && ffa ? (
           /* ================= FREE-FOR-ALL HUD (1P + LEADER ONLY) ================= */
@@ -239,17 +222,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               </div>
             </div>
 
-            {/* Top-Center: FULL button + Compact Leader Counter */}
-            <div className="flex flex-col items-center -mt-1">
-              <button
-                type="button"
-                onClick={onToggleFullscreen}
-                title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-                className="pixel-arcade-btn pointer-events-auto mb-1.5 flex items-center gap-1.5 px-3 h-[34px] bg-[#090d1c] border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[9px] cursor-pointer whitespace-nowrap"
-              >
-                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-                <span>{isFullscreen ? 'SAIR' : 'FULL'}</span>
-              </button>
+            {/* Top-Center: Compact Leader Counter */}
+            <div className="flex flex-col items-center">
 
               <div
                 className={`px-3.5 py-1.5 bg-[#090d1c] border-[3px] font-arcade text-[12px] tabular-nums arcade-text-shadow-sm shadow-[4px_4px_0_#000] whitespace-nowrap ${
@@ -338,17 +312,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               </div>
             </div>
 
-            {/* TOP CENTER: TOUCH-FRIENDLY FULLSCREEN BUTTON ABOVE TIMER */}
-            <div className="flex flex-col items-center -mt-1">
-              <button
-                type="button"
-                onClick={onToggleFullscreen}
-                title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-                className="pixel-arcade-btn pointer-events-auto mb-1.5 flex items-center gap-1.5 px-3 h-[34px] bg-[#090d1c] border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[9px] cursor-pointer whitespace-nowrap"
-              >
-                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-                <span>{isFullscreen ? 'SAIR' : 'FULL'}</span>
-              </button>
+            {/* TOP CENTER: ROUND TIMER */}
+            <div className="flex flex-col items-center">
 
               <div
                 className={`px-3 py-1 bg-[#090d1c] border-[3px] border-amber-400 font-arcade text-2xl tabular-nums arcade-text-shadow shadow-[4px_4px_0_#000] min-w-[78px] text-center ${
@@ -460,17 +425,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 </div>
               </div>
 
-              {/* TOP CENTER: TOUCH-FRIENDLY FULLSCREEN BUTTON ABOVE TIMER */}
-              <div className="flex flex-col items-center -mt-1">
-                <button
-                  type="button"
-                  onClick={onToggleFullscreen}
-                  title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
-                  className="pixel-arcade-btn pointer-events-auto mb-1.5 flex items-center gap-1.5 px-3 h-[34px] bg-[#090d1c] border-amber-400 text-amber-300 hover:bg-amber-400 hover:text-black font-arcade text-[9px] cursor-pointer whitespace-nowrap"
-                >
-                  {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-                  <span>{isFullscreen ? 'SAIR' : 'FULL'}</span>
-                </button>
+              {/* TOP CENTER: BONUS TIMER */}
+              <div className="flex flex-col items-center">
                 <div
                   className={`px-3 py-1 bg-[#090d1c] border-[3px] border-amber-400 font-arcade text-2xl tabular-nums arcade-text-shadow shadow-[4px_4px_0_#000] min-w-[78px] text-center ${
                     hud.timer <= 10 ? 'text-red-400 animate-arcade-blink' : 'text-amber-300'
