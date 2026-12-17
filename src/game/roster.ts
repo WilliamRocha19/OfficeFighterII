@@ -34,6 +34,7 @@ export const ASSET_URLS = {
   arenaToriiDia: '/assets/aistudio/arena_torii_dia.png',
   arenaToriiNoite: '/assets/aistudio/arena_torii_noite.png',
   arenaKwid: '/assets/aistudio/arena_kwid.png',
+  arenaQuinto: '/assets/aistudio/arena_quinto.png',
   appLogo: '/assets/aistudio/app_logo.png',
 } as const;
 
@@ -42,6 +43,7 @@ export const PLAYABLE_STAGE_IDS: StageId[] = [
   'torii_dia',
   'torii_noite',
   'estacionamento',
+  'quinto',
 ];
 
 export const STAGES_LIST: StageConfig[] = [
@@ -84,6 +86,16 @@ export const STAGES_LIST: StageConfig[] = [
     floorMinY: 0.73,
     floorMaxY: 0.95,
     imageUrl: ASSET_URLS.arenaKwid,
+  },
+  {
+    id: 'quinto',
+    name: 'O PAVIMENTO',
+    shortName: 'O PAVIMENTO',
+    location: 'ANDAR COMPLETO • SCROLL',
+    groundY: GROUND_Y,
+    floorMinY: 0.75,
+    floorMaxY: 0.96,
+    imageUrl: ASSET_URLS.arenaQuinto,
   },
   {
     id: 'random',

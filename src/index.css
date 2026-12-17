@@ -179,6 +179,22 @@
   animation: ffaSuperSlide 0.14s steps(3, end) forwards;
 }
 
+@keyframes stagePanHorizontal {
+  0% {
+    object-position: 14% 50%;
+  }
+  50% {
+    object-position: 86% 50%;
+  }
+  100% {
+    object-position: 14% 50%;
+  }
+}
+
+.animate-stage-pan {
+  animation: stagePanHorizontal 12s ease-in-out infinite;
+}
+
 /* 32-BIT Stepped Pixel Color Bands (Zero Smooth CSS Gradients) */
 .pixel-bar-hp {
   background-image: linear-gradient(
@@ -299,7 +315,8 @@
   .animate-sfa3-slide-left,
   .animate-sfa3-slide-right,
   .animate-sfa3-flash,
-  .animate-ffa-super-slide {
+  .animate-ffa-super-slide,
+  .animate-stage-pan {
     animation: none;
   }
 }

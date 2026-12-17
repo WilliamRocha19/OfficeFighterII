@@ -636,8 +636,8 @@ export function createSkinSafeCellDataUrl(
 export async function loadAndProcessAssets(
   onProgress?: (pct: number, label: string) => void
 ): Promise<GameAssets> {
-  // 27 total image assets processed strictly 1 image per frame (non-blocking main thread)
-  const totalSteps = 27;
+  // 28 total image assets processed strictly 1 image per frame (non-blocking main thread)
+  const totalSteps = 28;
   let completedSteps = 0;
 
   const reportStep = async (label: string) => {
@@ -816,6 +816,10 @@ export async function loadAndProcessAssets(
   const arenaKwid = await loadImage(ASSET_URLS.arenaKwid);
   await finishStep('Arena pronta: Estacionamento Kwid');
 
+  await reportStep('Carregando arena: O Pavimento...');
+  const arenaQuinto = await loadImage(ASSET_URLS.arenaQuinto);
+  await finishStep('Arena pronta: O Pavimento');
+
   await reportStep('Carregando logo principal...');
   await tryLoadImage(ASSET_URLS.appLogo);
   await finishStep('Logo pronta');
@@ -889,6 +893,7 @@ export async function loadAndProcessAssets(
     torii_dia: ASSET_URLS.arenaToriiDia,
     torii_noite: ASSET_URLS.arenaToriiNoite,
     estacionamento: ASSET_URLS.arenaKwid,
+    quinto: ASSET_URLS.arenaQuinto,
     kwid: ASSET_URLS.arenaKwid,
   };
 
@@ -912,6 +917,7 @@ export async function loadAndProcessAssets(
       torii_dia: arenaToriiDia,
       torii_noite: arenaToriiNoite,
       estacionamento: arenaKwid,
+      quinto: arenaQuinto,
       kwid: arenaKwid,
     },
     arenaUrls16: arenaUrls32,

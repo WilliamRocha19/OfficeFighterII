@@ -323,6 +323,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           'torii_dia',
           'torii_noite',
           'estacionamento',
+          'quinto',
           'escritorio',
           finalStage,
         ];
@@ -432,6 +433,10 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         moveCursor(-1);
       } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
         moveCursor(1);
+      } else if (e.code === 'KeyW' || e.code === 'ArrowUp') {
+        moveCursor(-3);
+      } else if (e.code === 'KeyS' || e.code === 'ArrowDown') {
+        moveCursor(3);
       } else if (
         e.code === 'KeyG' ||
         e.code === 'Enter' ||
@@ -466,10 +471,14 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
 
       if (!canControl) return;
 
-      if (action === 'left' || action === 'up') {
+      if (action === 'left') {
         moveCursor(-1);
-      } else if (action === 'right' || action === 'down') {
+      } else if (action === 'right') {
         moveCursor(1);
+      } else if (action === 'up') {
+        moveCursor(-3);
+      } else if (action === 'down') {
+        moveCursor(3);
       } else if (
         action === 'punch' ||
         action === 'heavy' ||
@@ -602,7 +611,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
       </div>
 
       {/* MAIN CONTENT COLUMN (116px side clearance for 92x92 corner buttons) */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-between px-[116px] py-4">
+      <div className="relative z-10 flex-1 flex flex-col items-center justify-between px-[116px] py-2.5">
         {/* ARCADE TITLE HEADER */}
         <div className="w-full max-w-[1040px] flex items-center justify-between">
           {/* P1 Selected Fighter Mini Chip */}
@@ -678,21 +687,25 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         </div>
 
         {/* LARGE CENTERED STAGE PREVIEW FRAME */}
-        <div className="relative w-[680px] h-[324px] border-4 border-amber-400 bg-[#070b18] shadow-[8px_8px_0_#000] overflow-hidden">
+        <div className="relative w-[680px] h-[268px] border-4 border-amber-400 bg-[#070b18] shadow-[8px_8px_0_#000] overflow-hidden">
           <img
             src={activePreviewUrl}
             alt={activeMeta.name}
             referrerPolicy="no-referrer"
-            className={`w-full h-full object-cover pixelated transition-opacity duration-150 ${
+            className={`w-full h-full object-cover object-center pixelated transition-opacity duration-150 ${
               showingRandomIdle ? 'opacity-40' : 'opacity-100'
+            } ${
+              activeStageIdForImage === 'quinto' && !showingRandomIdle
+                ? 'animate-stage-pan'
+                : ''
             }`}
           />
 
           {/* Random "?" Overlay when hovering ALEATORIO */}
           {showingRandomIdle && (
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-12">
-              <div className="w-[106px] h-[106px] bg-[#070b18]/90 border-4 border-yellow-300 shadow-[6px_6px_0_#000] flex items-center justify-center">
-                <span className="font-arcade text-[54px] text-yellow-300 arcade-text-shadow">
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-10">
+              <div className="w-[96px] h-[96px] bg-[#070b18]/90 border-4 border-yellow-300 shadow-[6px_6px_0_#000] flex items-center justify-center">
+                <span className="font-arcade text-[48px] text-yellow-300 arcade-text-shadow">
                   ?
                 </span>
               </div>
@@ -714,13 +727,20 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
             </div>
           )}
 
+          {/* Discreet SCROLL Badge on Ultra-Panoramic Stage Preview */}
+          {activeStageIdForImage === 'quinto' && !showingRandomIdle && (
+            <div className="absolute top-3 right-3 z-20 px-2.5 py-1 bg-[#090d1c]/90 border-2 border-sky-300 font-arcade text-[9px] text-sky-300 shadow-[3px_3px_0_#000] tracking-wider">
+              ◄ SCROLL ►
+            </div>
+          )}
+
           {/* Bottom High-Contrast Scrim with Stage Name, Location & Confirm CTA */}
-          <div className="absolute inset-x-0 bottom-0 z-10 px-5 pt-9 pb-3.5 bg-gradient-to-t from-black via-black/88 to-transparent flex items-end justify-between gap-4">
+          <div className="absolute inset-x-0 bottom-0 z-10 px-5 pt-8 pb-3 bg-gradient-to-t from-black via-black/88 to-transparent flex items-end justify-between gap-4">
             <div className="min-w-0">
-              <div className="font-arcade text-[20px] leading-tight text-yellow-300 arcade-text-shadow truncate">
+              <div className="font-arcade text-[19px] leading-tight text-yellow-300 arcade-text-shadow truncate">
                 {activeMeta.name}
               </div>
-              <div className="mt-1.5 font-arcade text-[10px] text-sky-200 arcade-text-shadow-sm tracking-wide">
+              <div className="mt-1 font-arcade text-[9px] text-sky-200 arcade-text-shadow-sm tracking-wide">
                 {activeMeta.location}
               </div>
             </div>
@@ -730,7 +750,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
                 type="button"
                 disabled={isLocked || isRouletting}
                 onClick={() => handleConfirm()}
-                className="shrink-0 pixel-arcade-btn pixel-btn-active border-white text-black px-5 py-3 font-arcade text-[11px] cursor-pointer whitespace-nowrap disabled:opacity-60"
+                className="shrink-0 pixel-arcade-btn pixel-btn-active border-white text-black px-5 py-2.5 font-arcade text-[11px] cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
                 ▶ LUTAR AQUI!
               </button>
@@ -742,13 +762,14 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           </div>
         </div>
 
-        {/* 5 CLICKABLE STAGE THUMBNAIL CARDS IN ONE ROW */}
-        <div className="w-full max-w-[1140px] grid grid-cols-5 gap-3">
+        {/* SYMMETRICAL 3x2 STAGE THUMBNAIL GRID (6 CARDS) */}
+        <div className="w-full max-w-[1040px] grid grid-cols-3 gap-2.5">
           {STAGES_LIST.map((stage, idx) => {
             const active = cursor === idx;
             const thumbUrl = stage.isRandom
               ? null
               : arenaUrls[stage.id as StageId];
+            const isScrollStage = stage.id === 'quinto';
 
             return (
               <button
@@ -767,29 +788,29 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
                   canControl ? 'cursor-pointer' : 'cursor-default'
                 } ${
                   active
-                    ? 'border-4 border-yellow-300 -translate-y-1 shadow-[6px_6px_0_#000] bg-[#142042]'
+                    ? 'border-4 border-yellow-300 -translate-y-0.5 shadow-[5px_5px_0_#000] bg-[#142042]'
                     : 'border-[3px] border-slate-600 shadow-[4px_4px_0_#000] opacity-85 hover:opacity-100 hover:border-amber-300'
                 }`}
               >
-                {/* Thumbnail Box (16:9) */}
-                <div className="relative w-full h-[96px] bg-[#050814] border-2 border-black overflow-hidden">
+                {/* Thumbnail Box */}
+                <div className="relative w-full h-[78px] bg-[#050814] border-2 border-black overflow-hidden">
                   {thumbUrl ? (
                     <img
                       src={thumbUrl}
                       alt={stage.name}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover pixelated"
+                      className="w-full h-full object-cover object-center pixelated"
                     />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center bg-[#0d162c]">
                       <span
-                        className={`font-arcade text-[34px] leading-none arcade-text-shadow ${
+                        className={`font-arcade text-[30px] leading-none arcade-text-shadow ${
                           active ? 'text-yellow-300' : 'text-sky-300'
                         }`}
                       >
                         ?
                       </span>
-                      <span className="mt-1.5 font-arcade text-[7px] text-slate-300">
+                      <span className="mt-1 font-arcade text-[7px] text-slate-300">
                         SORTEIO
                       </span>
                     </div>
@@ -800,18 +821,24 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
                       ▶
                     </div>
                   )}
+
+                  {isScrollStage && (
+                    <div className="absolute top-1 right-1 px-1.5 py-0.5 bg-[#090d1c]/90 text-sky-300 font-arcade text-[7px] border border-sky-300">
+                      SCROLL
+                    </div>
+                  )}
                 </div>
 
                 {/* Card Label */}
-                <div className="mt-2 px-0.5">
+                <div className="mt-1.5 px-0.5">
                   <div
-                    className={`font-arcade text-[9px] truncate arcade-text-shadow-sm ${
+                    className={`font-arcade text-[10px] truncate arcade-text-shadow-sm ${
                       active ? 'text-yellow-300' : 'text-white'
                     }`}
                   >
                     {stage.isRandom ? '? ALEATORIO' : stage.shortName}
                   </div>
-                  <div className="mt-1 font-arcade text-[7px] text-slate-300 truncate">
+                  <div className="mt-0.5 font-arcade text-[7px] text-slate-300 truncate">
                     {stage.location}
                   </div>
                 </div>
@@ -824,7 +851,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         <div className="font-arcade text-[9px] text-slate-300 arcade-text-shadow-sm tracking-wide">
           {isAnyGuest
             ? 'AGUARDE O HOST CONFIRMAR A ARENA PARA INICIAR A LUTA'
-            : 'A/D OU ◄► ESCOLHER ARENA  •  G / ENTER CONFIRMAR  •  ESC / H VOLTAR'}
+            : 'WASD / SETAS ESCOLHER ARENA  •  G / ENTER CONFIRMAR  •  ESC / H VOLTAR'}
         </div>
       </div>
     </div>

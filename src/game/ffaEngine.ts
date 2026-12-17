@@ -661,6 +661,24 @@ export class FreeForAllEngine {
       return;
     }
 
+    if (this.stageId === 'quinto') {
+      const worldW = Math.max(CANVAS_WIDTH, this.stageWorldWidth);
+      for (let i = 0; i < 34; i++) {
+        const cool = i % 3 === 0;
+        this.ambientMotes.push({
+          x: 60 + Math.random() * (worldW - 120),
+          y: 110 + Math.random() * 440,
+          vx: cool ? 14 + Math.random() * 18 : -8 + Math.random() * 16,
+          vy: cool ? 6 + Math.random() * 10 : -7 - Math.random() * 11,
+          size: 3 + (i % 2),
+          kind: cool ? 'cold' : 'warm',
+          alpha: 0.16 + Math.random() * 0.18,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      return;
+    }
+
     for (let i = 0; i < 24; i++) {
       const cold = i < 14;
       this.ambientMotes.push({
@@ -736,8 +754,15 @@ export class FreeForAllEngine {
       });
     }
 
-    const spanX = Math.max(420, rightBound - leftBound);
     const centerWorldX = this.stageWorldWidth * 0.5;
+    const isWideArena = this.stageWorldWidth > CANVAS_WIDTH;
+    const spawnLeft = isWideArena
+      ? Math.max(leftBound, centerWorldX - 500)
+      : leftBound;
+    const spawnRight = isWideArena
+      ? Math.min(rightBound, centerWorldX + 500)
+      : rightBound;
+    const spawnSpanX = Math.max(360, spawnRight - spawnLeft);
 
     this.fighters = slots.map((slot, idx) => {
       const id = slot.fighterId;
@@ -784,8 +809,8 @@ export class FreeForAllEngine {
       const tX = slots.length > 1 ? idx / (slots.length - 1) : 0.5;
       const x =
         idx === 0 && !this.online
-          ? Math.max(leftBound, Math.min(rightBound, centerWorldX - 240))
-          : leftBound + tX * spanX;
+          ? Math.max(spawnLeft, Math.min(spawnRight, centerWorldX - 240))
+          : spawnLeft + tX * spawnSpanX;
       const depthBand = (idx % 3) / 2; // 0, 0.5, 1
       const spanZ = Math.max(40, this.floorMaxY - this.floorMinY - 56);
       const footY = Math.round(
@@ -3736,14 +3761,39 @@ export class FreeForAllEngine {
     const leftBound = this.getLeftBound() + 45;
     const rightBound = this.getRightBound() - 45;
 
+    // On ultra-wide arenas, keep respawns within +-800px of the active brawl center so action stays hot
+    let actionCenterX = this.stageWorldWidth * 0.5;
+    if (this.stageWorldWidth > CANVAS_WIDTH) {
+      let sumX = 0;
+      let livingCount = 0;
+      for (const other of this.fighters) {
+        if (other.slotIndex === f.slotIndex || other.isDead) continue;
+        sumX += other.x;
+        livingCount += 1;
+      }
+      if (livingCount > 0) {
+        actionCenterX = sumX / livingCount;
+      }
+    }
+
+    const respawnLeft =
+      this.stageWorldWidth > CANVAS_WIDTH
+        ? Math.max(leftBound, actionCenterX - 800)
+        : leftBound;
+    const respawnRight =
+      this.stageWorldWidth > CANVAS_WIDTH
+        ? Math.min(rightBound, actionCenterX + 800)
+        : rightBound;
+
     // Pick safest open point among 12 candidate spots maximizing distance to nearest living fighter
-    let bestX = this.stageWorldWidth * 0.5;
+    let bestX = Math.max(respawnLeft, Math.min(respawnRight, actionCenterX));
     let bestY = (this.floorMinY + this.floorMaxY) * 0.5;
     let bestMinDist = -1;
 
     const spanZ = Math.max(40, this.floorMaxY - this.floorMinY - 48);
+    const spanRespawnX = Math.max(120, respawnRight - respawnLeft);
     for (let c = 0; c < 12; c++) {
-      const cx = leftBound + Math.random() * Math.max(100, rightBound - leftBound);
+      const cx = respawnLeft + Math.random() * spanRespawnX;
       const cy =
         this.floorMinY +
         24 +
@@ -3772,7 +3822,7 @@ export class FreeForAllEngine {
     f.vz = 0;
     f.vy = 0;
     f.grounded = true;
-    f.facing = bestX <= this.stageWorldWidth * 0.5 ? 1 : -1;
+    f.facing = bestX <= actionCenterX ? 1 : -1;
     f.action = 'IDLE';
     f.actionTimer = 0;
     f.actionDuration = 0;
@@ -4792,6 +4842,14 @@ export class FreeForAllEngine {
         if (m.x > CANVAS_WIDTH - 40) m.x = 40;
         if (m.y < 140) m.y = 540;
         if (m.y > 590) m.y = 180;
+      } else if (this.stageId === 'quinto') {
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        const maxX = Math.max(CANVAS_WIDTH, this.stageWorldWidth) - 40;
+        if (m.x < 40) m.x = maxX;
+        if (m.x > maxX) m.x = 40;
+        if (m.y < 95) m.y = 550;
+        if (m.y > 580) m.y = 110;
       } else if (m.kind === 'cold') {
         m.x += m.vx * dt;
         m.y += m.vy * dt;
@@ -4992,6 +5050,94 @@ export class FreeForAllEngine {
     }
 
     ctx.restore();
+
+    // 9. Screen-space discreet pixel directional arrows for off-screen opponents on wide arenas
+    if (this.stageWorldWidth > CANVAS_WIDTH && this.matchPhase !== 'OVER') {
+      this.renderOffscreenIndicators(camX);
+    }
+  }
+
+  private renderOffscreenIndicators(camX: number): void {
+    const local = this.getLocalFighter();
+    let leftCount = 0;
+    let rightCount = 0;
+
+    for (const f of this.fighters) {
+      if (f.isDead || f.hp <= 0) continue;
+      if (local && f.slotIndex === local.slotIndex) continue;
+      if (f.x < camX - 24) {
+        leftCount += 1;
+      } else if (f.x > camX + CANVAS_WIDTH + 24) {
+        rightCount += 1;
+      }
+    }
+
+    if (leftCount === 0 && rightCount === 0) return;
+
+    const ctx = this.ctx;
+    const now = performance.now();
+    const bob = Math.round(Math.sin(now * 0.009) * 3);
+    const pulseBright = Math.floor(now / 260) % 2 === 0;
+    const cy = 356; // Safely below 92x92 top corner buttons and above bottom HUD/controls
+
+    const drawEdgeBadge = (side: 'left' | 'right', count: number) => {
+      const boxW = count > 1 ? 52 : 34;
+      const boxH = 30;
+      const bx =
+        side === 'left'
+          ? 12 + Math.min(0, bob)
+          : CANVAS_WIDTH - 12 - boxW + Math.max(0, bob);
+      const by = cy - Math.floor(boxH / 2);
+
+      ctx.save();
+      ctx.globalAlpha = 0.86;
+      // Crisp 2px pixel shadow & dark arcade frame
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(bx + 2, by + 2, boxW, boxH);
+      ctx.fillStyle = '#090d1c';
+      ctx.fillRect(bx, by, boxW, boxH);
+
+      // Amber pixel border
+      ctx.fillStyle = pulseBright ? '#facc15' : '#f59e0b';
+      ctx.fillRect(bx, by, boxW, 2);
+      ctx.fillRect(bx, by + boxH - 2, boxW, 2);
+      ctx.fillRect(bx, by, 2, boxH);
+      ctx.fillRect(bx + boxW - 2, by, 2, boxH);
+
+      // Crisp pixel-art chevron arrow (◄ or ►)
+      const arrowColor = pulseBright ? '#fef08a' : '#facc15';
+      const arrowY = cy;
+      ctx.fillStyle = arrowColor;
+      if (side === 'left') {
+        const tipX = bx + 8;
+        for (let step = 0; step < 6; step++) {
+          ctx.fillRect(tipX + step * 2, arrowY - step - 1, 2, (step + 1) * 2);
+        }
+        if (count > 1) {
+          ctx.font = 'bold 11px "Press Start 2P", monospace';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(String(count), bx + 26, cy + 1);
+        }
+      } else {
+        const tipX = bx + boxW - 10;
+        for (let step = 0; step < 6; step++) {
+          ctx.fillRect(tipX - step * 2, arrowY - step - 1, 2, (step + 1) * 2);
+        }
+        if (count > 1) {
+          ctx.font = 'bold 11px "Press Start 2P", monospace';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(String(count), bx + boxW - 24, cy + 1);
+        }
+      }
+      ctx.restore();
+    };
+
+    if (leftCount > 0) drawEdgeBadge('left', leftCount);
+    if (rightCount > 0) drawEdgeBadge('right', rightCount);
   }
 
   private renderFighterShadow(f: FfaFighter): void {

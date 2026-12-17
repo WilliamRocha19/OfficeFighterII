@@ -509,6 +509,7 @@ export class OfficeFighterEngine {
     this.onMatchFinish = opts.onMatchFinish;
     this.online = opts.online ?? null;
 
+    this.stageWorldWidth = this.computeStageWorldWidth();
     this.initAmbientMotes();
     this.setupMatch(opts.p1Fighter, opts.p2Fighter);
 
@@ -603,6 +604,25 @@ export class OfficeFighterEngine {
           size: 3 + (i % 3),
           kind: 'warm',
           alpha: 0.22 + Math.random() * 0.28,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      return;
+    }
+
+    if (this.stageId === 'quinto') {
+      // Subtle bright office sunlight & AC duct motes spanning the full ultra-panoramic floor
+      const worldW = Math.max(CANVAS_WIDTH, this.stageWorldWidth);
+      for (let i = 0; i < 34; i++) {
+        const cool = i % 3 === 0;
+        this.ambientMotes.push({
+          x: 60 + Math.random() * (worldW - 120),
+          y: 110 + Math.random() * 470,
+          vx: cool ? 14 + Math.random() * 18 : -8 + Math.random() * 16,
+          vy: cool ? 6 + Math.random() * 10 : -7 - Math.random() * 11,
+          size: 3 + (i % 2),
+          kind: cool ? 'cold' : 'warm',
+          alpha: 0.16 + Math.random() * 0.18,
           phase: Math.random() * Math.PI * 2,
         });
       }
@@ -1343,10 +1363,12 @@ export class OfficeFighterEngine {
       this.shakeIntensity = pkt.screenShake;
     }
     if (typeof pkt.cameraX === 'number') {
-      if (Math.abs(this.cameraX - pkt.cameraX) > 260) {
-        this.cameraX = pkt.cameraX;
+      const maxCamX = Math.max(0, this.stageWorldWidth - CANVAS_WIDTH);
+      const clampedCam = Math.max(0, Math.min(maxCamX, pkt.cameraX));
+      if (Math.abs(this.cameraX - clampedCam) > 260) {
+        this.cameraX = clampedCam;
       }
-      this.targetCameraX = pkt.cameraX;
+      this.targetCameraX = clampedCam;
     }
 
     // Reconcile VFX list preserving renderX/renderY for smooth 60 FPS lerp
@@ -4555,6 +4577,14 @@ export class OfficeFighterEngine {
         if (m.x > CANVAS_WIDTH - 40) m.x = 40;
         if (m.y < 140) m.y = 540;
         if (m.y > 590) m.y = 180;
+      } else if (this.stageId === 'quinto') {
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        const maxX = Math.max(CANVAS_WIDTH, this.stageWorldWidth) - 40;
+        if (m.x < 40) m.x = maxX;
+        if (m.x > maxX) m.x = 40;
+        if (m.y < 95) m.y = 560;
+        if (m.y > 590) m.y = 110;
       } else if (m.kind === 'cold') {
         m.x += m.vx * dt;
         m.y += m.vy * dt;

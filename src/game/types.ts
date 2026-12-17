@@ -14,7 +14,12 @@ export const FFA_DEPTH_TOLERANCE = 58; // ~23px on 288p grid
 export const FFA_KO_TARGET = 15;
 export const FFA_MAX_HP_RATIO = 0.7;
 
-export type StageId = 'escritorio' | 'torii_dia' | 'torii_noite' | 'estacionamento';
+export type StageId =
+  | 'escritorio'
+  | 'torii_dia'
+  | 'torii_noite'
+  | 'estacionamento'
+  | 'quinto';
 export type StageOptionId = StageId | 'random';
 
 export interface StageConfig {
@@ -468,6 +473,7 @@ export interface GameAssets {
     torii_dia: HTMLImageElement;
     torii_noite: HTMLImageElement;
     estacionamento: HTMLImageElement;
+    quinto: HTMLImageElement;
     kwid: HTMLImageElement;
   };
   arenaUrls16: {
@@ -475,6 +481,7 @@ export interface GameAssets {
     torii_dia: string;
     torii_noite: string;
     estacionamento: string;
+    quinto: string;
     kwid: string;
   };
   arenaUrls32: {
@@ -482,6 +489,7 @@ export interface GameAssets {
     torii_dia: string;
     torii_noite: string;
     estacionamento: string;
+    quinto: string;
     kwid: string;
   };
 }
