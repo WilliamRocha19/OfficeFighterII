@@ -28,8 +28,11 @@ import {
 } from './types';
 
 const GRAVITY = 2250;
-const ROUND_TIME_NORMAL = 99;
+const ROUND_TIME_NORMAL = 60;
 const ROUND_TIME_BONUS = 40;
+const NORMAL_1V1_HP_MULT = 1.5;
+const TENTH_HOUR_FREEZE_DURATION = 1.3;
+const TENTH_HOUR_PULSE_DURATION = 0.16;
 const COMBO_CANCEL_WINDOW = 0.26;
 const MAX_FIGHTER_SEPARATION = 1120;
 
@@ -46,6 +49,7 @@ interface RuntimeFighter {
   grounded: boolean;
   hp: number;
   displayHp: number;
+  maxHp: number;
   meter: number;
   roundsWon: number;
   score: number;
@@ -464,6 +468,13 @@ export class OfficeFighterEngine {
   private screenFlashColor = '#ffffff';
   private slowMoTimer = 0;
 
+  // 10ª HORA! Sudden Death state (normal 1v1 only)
+  private tenthHourActive = false;
+  private tenthHourFreezeTimer = 0;
+  private tenthHourDrainAccum = 0;
+  private tenthHourPulseFlash = 0;
+  private redTintCanvas: HTMLCanvasElement | null = null;
+
   private paused = false;
   private showCommandList = false;
   private rafId: number | null = null;
@@ -697,10 +708,13 @@ export class OfficeFighterEngine {
     isAltPalette: boolean
   ): RuntimeFighter {
     const config = getFighterConfig(id);
-    const groundY =
-      this.mode === 'BONUS_1P' || this.mode === 'BONUS_2P'
-        ? KWID_GROUND_Y
-        : getStageConfig(this.stageId).groundY;
+    const isBonus = this.mode === 'BONUS_1P' || this.mode === 'BONUS_2P';
+    const groundY = isBonus
+      ? KWID_GROUND_Y
+      : getStageConfig(this.stageId).groundY;
+    const maxHp = isBonus
+      ? config.maxHp
+      : Math.round(config.maxHp * NORMAL_1V1_HP_MULT);
     return {
       slot,
       config,
@@ -712,8 +726,9 @@ export class OfficeFighterEngine {
       vy: 0,
       facing: slot === 1 ? 1 : -1,
       grounded: true,
-      hp: config.maxHp,
-      displayHp: config.maxHp,
+      hp: maxHp,
+      displayHp: maxHp,
+      maxHp,
       meter: 0,
       roundsWon: 0,
       score: 0,
@@ -799,6 +814,10 @@ export class OfficeFighterEngine {
     this.superCasterSlot = null;
     this.slowMoTimer = 0;
     this.fightBannerTimer = 0;
+    this.tenthHourActive = false;
+    this.tenthHourFreezeTimer = 0;
+    this.tenthHourDrainAccum = 0;
+    this.tenthHourPulseFlash = 0;
 
     // Reset fighters centered in world (for 1280px arenas: 330 & 950)
     const center = this.stageWorldWidth * 0.5;
@@ -847,8 +866,8 @@ export class OfficeFighterEngine {
     f.vy = 0;
     f.facing = facing;
     f.grounded = true;
-    f.hp = f.config.maxHp;
-    f.displayHp = f.config.maxHp;
+    f.hp = f.maxHp;
+    f.displayHp = f.maxHp;
     // Keep 35% of meter between rounds like classic arcade sequels, start round 1 at 0 (bonus starts with 50% for instant fun!)
     if (this.kwid.active) {
       f.meter = 50;
@@ -978,7 +997,7 @@ export class OfficeFighterEngine {
       animFrame: this.getSpriteCellIndex(f),
       hp: Math.ceil(f.hp),
       displayHp: Math.round(f.displayHp * 10) / 10,
-      maxHp: f.config.maxHp,
+      maxHp: f.maxHp,
       special: Math.round(f.meter),
       roundsWon: f.roundsWon,
       score: f.score,
@@ -1292,6 +1311,9 @@ export class OfficeFighterEngine {
       winner,
       sfxQueue,
       cameraX: Math.round(this.cameraX * 10) / 10,
+      tenthHourActive: this.tenthHourActive,
+      tenthHourFreezeTimer: Math.round(this.tenthHourFreezeTimer * 100) / 100,
+      tenthHourPulseFlash: Math.round(this.tenthHourPulseFlash * 100) / 100,
     };
 
     this.online.net.send(packet);
@@ -1321,6 +1343,7 @@ export class OfficeFighterEngine {
     f.action = netF.animState;
     f.hp = netF.hp;
     f.displayHp = netF.displayHp;
+    f.maxHp = netF.maxHp;
     f.meter = netF.special;
     f.roundsWon = netF.roundsWon;
     f.score = netF.score;
@@ -1356,6 +1379,9 @@ export class OfficeFighterEngine {
     this.superFlashBanner = pkt.superFlashBanner;
     this.superFreezeTimer = pkt.superFreeze ? 0.22 : 0;
     this.superCasterSlot = pkt.superCasterSlot;
+    this.tenthHourActive = Boolean(pkt.tenthHourActive);
+    this.tenthHourFreezeTimer = pkt.tenthHourFreezeTimer ?? 0;
+    this.tenthHourPulseFlash = pkt.tenthHourPulseFlash ?? 0;
     this.screenFlashAlpha = pkt.superFlash;
     this.screenFlashColor = pkt.screenFlashColor || '#ffffff';
     if (pkt.screenShake > 0) {
@@ -1448,6 +1474,12 @@ export class OfficeFighterEngine {
     if (this.screenFlashAlpha > 0) {
       this.screenFlashAlpha = Math.max(0, this.screenFlashAlpha - dt * 2.5);
     }
+    if (this.tenthHourFreezeTimer > 0) {
+      this.tenthHourFreezeTimer = Math.max(0, this.tenthHourFreezeTimer - dt);
+    }
+    if (this.tenthHourPulseFlash > 0) {
+      this.tenthHourPulseFlash = Math.max(0, this.tenthHourPulseFlash - dt);
+    }
 
     this.updateAmbientMotes(dt);
     this.updateKwid(dt);
@@ -1466,7 +1498,25 @@ export class OfficeFighterEngine {
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
     }
+    if (this.tenthHourPulseFlash > 0) {
+      this.tenthHourPulseFlash = Math.max(0, this.tenthHourPulseFlash - rawDt);
+    }
     this.updateHitSparksRealTime(rawDt);
+
+    // 10ª HORA! dramatic Time-Stop pause (~1.3s)
+    if (this.tenthHourFreezeTimer > 0) {
+      this.tenthHourFreezeTimer = Math.max(0, this.tenthHourFreezeTimer - rawDt);
+      if (this.tenthHourFreezeTimer <= 0) {
+        this.emitHud(true);
+      } else {
+        this.hudEmitAccum += rawDt;
+        if (this.hudEmitAccum >= 0.05) {
+          this.hudEmitAccum = 0;
+          this.emitHud(false);
+        }
+      }
+      return;
+    }
 
     // Super freeze dramatic pause
     if (this.superFreezeTimer > 0) {
@@ -1521,7 +1571,31 @@ export class OfficeFighterEngine {
     }
 
     if (this.roundPhase === 'FIGHTING') {
-      this.timer = Math.max(0, this.timer - dt);
+      if (this.kwid.active) {
+        this.timer = Math.max(0, this.timer - dt);
+      } else if (!this.tenthHourActive) {
+        this.timer = Math.max(0, this.timer - dt);
+        if (this.timer <= 0 && this.p2) {
+          // Activate 10ª HORA! Sudden Death with ~1.3s Time-Stop instead of Time Over
+          this.timer = 0;
+          this.tenthHourActive = true;
+          this.tenthHourFreezeTimer = TENTH_HOUR_FREEZE_DURATION;
+          this.tenthHourDrainAccum = 0;
+          this.tenthHourPulseFlash = 0;
+          this.screenFlashAlpha = 0.72;
+          this.screenFlashColor = '#ef4444';
+          this.shakeTimer = Math.max(this.shakeTimer, 0.35);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 6);
+          this.playSfx('tenthHourSiren');
+          this.emitHud(true);
+          if (this.online?.role === 'host') {
+            this.sendHostSnapshot();
+          }
+          return;
+        }
+      } else {
+        this.timer = 0;
+      }
 
       // Update fighters
       const p1Input = this.input.p1;
@@ -1568,6 +1642,20 @@ export class OfficeFighterEngine {
       this.updateParticles(dt);
       this.updateCamera(dt);
 
+      // 10ª HORA! 1 HP/sec continuous drain ignoring guard + soft red sprite pulse
+      if (!this.kwid.active && this.tenthHourActive && this.p2) {
+        this.tenthHourDrainAccum += dt;
+        while (this.tenthHourDrainAccum >= 1.0) {
+          this.tenthHourDrainAccum -= 1.0;
+          if (this.p1.hp > 0 && this.p2.hp > 0) {
+            this.p1.hp = Math.max(0, this.p1.hp - 1);
+            this.p2.hp = Math.max(0, this.p2.hp - 1);
+            this.tenthHourPulseFlash = TENTH_HOUR_PULSE_DURATION;
+            this.playSfx('tenthHourPulse');
+          }
+        }
+      }
+
       // Check round end conditions
       this.checkRoundEnd();
     } else if (this.roundPhase === 'ROUND_END') {
@@ -1606,7 +1694,7 @@ export class OfficeFighterEngine {
   }
 
   private updateTrailingBars(dt: number): void {
-    const drain = 34 * dt;
+    const drain = 42 * dt;
     if (this.p1.displayHp > this.p1.hp) {
       this.p1.displayHp = Math.max(this.p1.hp, this.p1.displayHp - drain);
     } else {
@@ -4261,18 +4349,22 @@ export class OfficeFighterEngine {
 
     const p1Dead = this.p1.hp <= 0;
     const p2Dead = this.p2.hp <= 0;
-    const timeUp = this.timer <= 0;
 
-    if (!p1Dead && !p2Dead && !timeUp) return;
+    if (!p1Dead && !p2Dead) return;
+
+    // Stop red drain pulse immediately once someone hits K.O.
+    this.tenthHourPulseFlash = 0;
 
     // Guarantee KO pose invariant on round end
     if (p1Dead && this.p1.action !== 'KO') {
       this.p1.action = 'KO';
+      this.p1.vx = -this.p1.facing * 240;
       this.p1.spinAngle = 0;
       this.p1.canCancelWindow = 0;
     }
     if (p2Dead && this.p2.action !== 'KO') {
       this.p2.action = 'KO';
+      this.p2.vx = -this.p2.facing * 240;
       this.p2.spinAngle = 0;
       this.p2.canCancelWindow = 0;
     }
@@ -4283,31 +4375,27 @@ export class OfficeFighterEngine {
 
     if (p1Dead && p2Dead) {
       this.announcement = 'DOUBLE K.O.!';
-      this.announcementSub = 'EMPATE NA MESA ÚNICA';
+      this.announcementSub = this.tenthHourActive
+        ? 'EMPATE NA 10ª HORA!'
+        : 'EMPATE NA MESA ÚNICA';
       this.playSfx('ko');
-    } else if (p2Dead || (timeUp && this.p1.hp > this.p2.hp)) {
+    } else if (p2Dead) {
       this.p1.roundsWon += 1;
       this.p1.action = 'VICTORY';
       this.p1.vx = 0;
-      const isPerfect = this.p1.hp >= this.p1.config.maxHp;
+      const isPerfect = this.p1.hp >= this.p1.maxHp;
       this.perfectFlag = isPerfect;
-      this.announcement = timeUp ? 'TIME OVER!' : isPerfect ? 'PERFECT!' : 'K.O.!';
+      this.announcement = isPerfect ? 'PERFECT!' : 'K.O.!';
       this.announcementSub = `${this.p1.config.name} VENCE O ROUND!`;
-      if (timeUp) this.playSfx('victory');
-      else this.playSfx('ko');
-    } else if (p1Dead || (timeUp && this.p2.hp > this.p1.hp)) {
+      this.playSfx('ko');
+    } else if (p1Dead) {
       this.p2.roundsWon += 1;
       this.p2.action = 'VICTORY';
       this.p2.vx = 0;
-      const isPerfect = this.p2.hp >= this.p2.config.maxHp;
+      const isPerfect = this.p2.hp >= this.p2.maxHp;
       this.perfectFlag = isPerfect;
-      this.announcement = timeUp ? 'TIME OVER!' : isPerfect ? 'PERFECT!' : 'K.O.!';
+      this.announcement = isPerfect ? 'PERFECT!' : 'K.O.!';
       this.announcementSub = `${this.p2.config.name} VENCE O ROUND!`;
-      if (timeUp) this.playSfx('victory');
-      else this.playSfx('ko');
-    } else {
-      this.announcement = 'TIME OVER!';
-      this.announcementSub = 'EMPATE!';
       this.playSfx('ko');
     }
 
@@ -4623,11 +4711,25 @@ export class OfficeFighterEngine {
     ctx.save();
 
     // Camera Shake offset (snapped to integer pixels to avoid sub-pixel jitter)
+    let shakeOx = 0;
+    let shakeOy = 0;
     if (this.shakeTimer > 0) {
       const mag = this.shakeIntensity * Math.min(1, this.shakeTimer * 4);
-      const ox = Math.round((Math.random() - 0.5) * 2 * mag);
-      const oy = Math.round((Math.random() - 0.5) * 2 * mag);
-      ctx.translate(ox, oy);
+      shakeOx += Math.round((Math.random() - 0.5) * 2 * mag);
+      shakeOy += Math.round((Math.random() - 0.5) * 2 * mag);
+    }
+    // 10ª HORA! subtle continuous building tremor (±1.5px to ±2px) while round is active
+    if (
+      this.tenthHourActive &&
+      !this.kwid.active &&
+      this.roundPhase === 'FIGHTING'
+    ) {
+      const t = performance.now() * 0.045;
+      shakeOx += Math.round(Math.sin(t * 1.7) * 1.6 + Math.cos(t * 3.1) * 0.4);
+      shakeOy += Math.round(Math.cos(t * 2.3) * 1.4);
+    }
+    if (shakeOx !== 0 || shakeOy !== 0) {
+      ctx.translate(shakeOx, shakeOy);
     }
 
     // Horizontal camera pan for wide stages (0 for standard 16:9 stages)
@@ -4685,10 +4787,19 @@ export class OfficeFighterEngine {
       }
     }
 
+    // 10ª HORA! background-only tense darkening (BEHIND fighters so characters remain 100% lit!)
+    if (this.tenthHourActive && !this.kwid.active) {
+      ctx.fillStyle =
+        this.tenthHourFreezeTimer > 0
+          ? 'rgba(42, 0, 0, 0.46)'
+          : 'rgba(25, 0, 0, 0.36)';
+      ctx.fillRect(camX - 8, -8, CANVAS_WIDTH + 16, CANVAS_HEIGHT + 16);
+    }
+
     // Super Freeze dark dramatic backdrop (covers visible viewport at camX)
     if (this.superFreezeTimer > 0) {
       ctx.fillStyle = 'rgba(4, 8, 22, 0.72)';
-      ctx.fillRect(camX, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      ctx.fillRect(camX - 8, -8, CANVAS_WIDTH + 16, CANVAS_HEIGHT + 16);
 
       const caster =
         this.superCasterSlot === 1
@@ -4869,22 +4980,62 @@ export class OfficeFighterEngine {
       ctx.filter = 'brightness(2.2) contrast(1.1)';
     }
 
-    // Mid-air whirlpool spin rotation (Caio CICLO PESADO)
-    if (Math.abs(f.spinAngle) > 0.01) {
-      ctx.translate(0, Math.round(-drawH * 0.5));
-      ctx.rotate(f.spinAngle);
-      ctx.drawImage(
-        cell.canvas,
-        Math.round(-drawW / 2),
-        Math.round(-drawH / 2),
-        drawW,
-        drawH
-      );
-    } else {
-      // Bottom-center anchoring strictly at (0, 0)
-      ctx.drawImage(cell.canvas, Math.round(-drawW / 2), -drawH, drawW, drawH);
-    }
+    const drawCellSprite = (source: HTMLCanvasElement) => {
+      if (Math.abs(f.spinAngle) > 0.01) {
+        ctx.save();
+        ctx.translate(0, Math.round(-drawH * 0.5));
+        ctx.rotate(f.spinAngle);
+        ctx.drawImage(
+          source,
+          Math.round(-drawW / 2),
+          Math.round(-drawH / 2),
+          drawW,
+          drawH
+        );
+        ctx.restore();
+      } else {
+        // Bottom-center anchoring strictly at (0, 0)
+        ctx.drawImage(source, Math.round(-drawW / 2), -drawH, drawW, drawH);
+      }
+    };
+
+    drawCellSprite(cell.canvas);
     ctx.filter = 'none';
+
+    // 10ª HORA! soft pixel-exact red pulse tint on 1-HP/sec drain tick (~160ms, works on iOS Safari too!)
+    if (
+      this.tenthHourPulseFlash > 0 &&
+      !this.kwid.active &&
+      f.action !== 'KO' &&
+      f.hp > 0
+    ) {
+      if (!this.redTintCanvas) {
+        this.redTintCanvas = document.createElement('canvas');
+      }
+      const tc = this.redTintCanvas;
+      if (tc.width !== cell.width || tc.height !== cell.height) {
+        tc.width = cell.width;
+        tc.height = cell.height;
+      }
+      const tCtx = tc.getContext('2d');
+      if (tCtx) {
+        tCtx.imageSmoothingEnabled = false;
+        tCtx.globalCompositeOperation = 'source-over';
+        tCtx.clearRect(0, 0, tc.width, tc.height);
+        tCtx.drawImage(cell.canvas, 0, 0);
+        tCtx.globalCompositeOperation = 'source-atop';
+        tCtx.fillStyle = '#ef4444';
+        tCtx.fillRect(0, 0, tc.width, tc.height);
+        tCtx.globalCompositeOperation = 'source-over';
+
+        const pulseAlpha =
+          0.46 * Math.min(1, this.tenthHourPulseFlash / TENTH_HOUR_PULSE_DURATION);
+        ctx.save();
+        ctx.globalAlpha = pulseAlpha;
+        drawCellSprite(tc);
+        ctx.restore();
+      }
+    }
 
     // Guard shield arc feedback
     if (f.action === 'GUARD') {
@@ -5733,7 +5884,7 @@ export class OfficeFighterEngine {
       archetype: f.config.archetype,
       hp: Math.ceil(f.hp),
       displayHp: f.displayHp,
-      maxHp: f.config.maxHp,
+      maxHp: f.maxHp,
       meter: Math.round(f.meter),
       roundsWon: f.roundsWon,
       combo: f.comboCount,
@@ -5760,6 +5911,8 @@ export class OfficeFighterEngine {
       },
       paused: this.paused,
       showCommandList: this.showCommandList,
+      tenthHourActive: this.tenthHourActive && !this.kwid.active,
+      tenthHourFreeze: this.tenthHourFreezeTimer > 0 && !this.kwid.active,
     });
   }
 }

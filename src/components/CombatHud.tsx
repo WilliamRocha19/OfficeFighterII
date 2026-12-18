@@ -151,7 +151,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
       ? 'pixel-bar-hp-low'
       : 'pixel-bar-hp';
   const p2HpFill =
-    hud.p2 && hud.p2.hp <= 25 ? 'pixel-bar-hp-low' : 'pixel-bar-hp';
+    hud.p2 && hud.p2.hp <= Math.max(18, hud.p2.maxHp * 0.25)
+      ? 'pixel-bar-hp-low'
+      : 'pixel-bar-hp';
   const hpFrameClass = 'pixel-bevel-bar';
 
   return (
@@ -312,15 +314,18 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               </div>
             </div>
 
-            {/* TOP CENTER: ROUND TIMER */}
+            {/* TOP CENTER: ROUND TIMER / 10ª HORA ALERT */}
             <div className="flex flex-col items-center">
-
               <div
-                className={`px-3 py-1 bg-[#090d1c] border-[3px] border-amber-400 font-arcade text-2xl tabular-nums arcade-text-shadow shadow-[4px_4px_0_#000] min-w-[78px] text-center ${
-                  hud.timer <= 10 ? 'text-red-400 animate-arcade-blink' : 'text-amber-300'
+                className={`px-3 py-1 border-[3px] font-arcade tabular-nums arcade-text-shadow shadow-[4px_4px_0_#000] min-w-[78px] text-center ${
+                  hud.tenthHourActive
+                    ? 'bg-[#2a0404] border-red-500 text-red-400 text-xl animate-arcade-blink'
+                    : hud.timer <= 10
+                      ? 'bg-[#090d1c] border-amber-400 text-red-400 text-2xl animate-arcade-blink'
+                      : 'bg-[#090d1c] border-amber-400 text-amber-300 text-2xl'
                 }`}
               >
-                {String(hud.timer).padStart(2, '0')}
+                {hud.tenthHourActive ? '10ªH' : String(hud.timer).padStart(2, '0')}
               </div>
 
               {isOnline && (
@@ -506,6 +511,26 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
       {/* CENTER ARCADE ANNOUNCEMENTS */}
       <div className="relative z-10 flex flex-col items-center justify-center flex-1">
+        {!isFfa && !isBonus && hud.tenthHourFreeze && (
+          <div className="flex flex-col items-center text-center mb-3">
+            <PixelText
+              text="10ª HORA!"
+              nativeSize={24}
+              scale={4}
+              italic={true}
+              slantStep={2}
+              colors={['#FFF7A8', '#FACC15', '#F97316', '#DC2626']}
+              outlineColor="#080C18"
+              shadowColor="#080C18"
+              shadowOffset={2}
+              align="center"
+            />
+            <div className="mt-3 font-arcade text-xs text-yellow-200 bg-[#2a0404] border-[3px] border-red-500 px-5 py-1.5 arcade-text-shadow-sm shadow-[4px_4px_0_#000] tracking-wider">
+              PRÉDIO EM ALERTA • -1 HP POR SEGUNDO!
+            </div>
+          </div>
+        )}
+
         {!isFfa && hud.superFlashBanner && (
           <div className="px-6 py-2.5 bg-[#090d1c] border-y-4 border-yellow-300 font-arcade text-2xl text-yellow-300 arcade-text-shadow tracking-wider mb-3 shadow-[0_6px_0_#000]">
             {hud.superFlashBanner}

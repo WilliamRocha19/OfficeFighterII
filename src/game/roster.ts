@@ -89,9 +89,9 @@ export const STAGES_LIST: StageConfig[] = [
   },
   {
     id: 'quinto',
-    name: 'O PAVIMENTO',
-    shortName: 'O PAVIMENTO',
-    location: 'ANDAR COMPLETO • SCROLL',
+    name: 'QUINTO ANDAR',
+    shortName: 'QUINTO ANDAR',
+    location: '5º ANDAR • SCROLL',
     groundY: GROUND_Y,
     floorMinY: 0.75,
     floorMaxY: 0.96,

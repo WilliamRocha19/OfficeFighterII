@@ -418,6 +418,28 @@ class RetroSoundEngine {
     }
   }
 
+  public tenthHourSiren(): void {
+    // Dramatic retro corporate emergency siren + low structural rumble (10ª HORA! activation)
+    this.playTone(110, 48, 0.55, 'sawtooth', 0.26, 0);
+    this.playNoise(0.45, 0.2, 'lowpass', 900, 140, 0);
+    // Triple alternating urgent arcade alarm klaxon sweeps
+    const cycles = [0, 0.34, 0.68];
+    cycles.forEach((t) => {
+      this.playTone(620, 980, 0.17, 'square', 0.18, t);
+      this.playTone(625, 985, 0.17, 'sawtooth', 0.12, t);
+      this.playTone(980, 540, 0.16, 'square', 0.16, t + 0.17);
+    });
+    // Final tense accent sting
+    this.playTone(880, 1175, 0.2, 'square', 0.17, 1.02);
+    this.playTone(130, 52, 0.28, 'triangle', 0.22, 1.02);
+  }
+
+  public tenthHourPulse(): void {
+    // Discreet crisp retro warning heartbeat/pulse on each 1-HP/sec drain tick
+    this.playTone(540, 380, 0.065, 'square', 0.09, 0);
+    this.playTone(145, 78, 0.085, 'triangle', 0.11, 0);
+  }
+
   public playByName(name: SfxEventName): void {
     switch (name) {
       case 'whiff':
@@ -515,6 +537,12 @@ class RetroSoundEngine {
         break;
       case 'habiteseExplode':
         this.habiteseExplode();
+        break;
+      case 'tenthHourSiren':
+        this.tenthHourSiren();
+        break;
+      case 'tenthHourPulse':
+        this.tenthHourPulse();
         break;
     }
   }

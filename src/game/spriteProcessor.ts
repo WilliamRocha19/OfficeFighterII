@@ -816,9 +816,9 @@ export async function loadAndProcessAssets(
   const arenaKwid = await loadImage(ASSET_URLS.arenaKwid);
   await finishStep('Arena pronta: Estacionamento Kwid');
 
-  await reportStep('Carregando arena: O Pavimento...');
+  await reportStep('Carregando arena: Quinto Andar...');
   const arenaQuinto = await loadImage(ASSET_URLS.arenaQuinto);
-  await finishStep('Arena pronta: O Pavimento');
+  await finishStep('Arena pronta: Quinto Andar');
 
   await reportStep('Carregando logo principal...');
   await tryLoadImage(ASSET_URLS.appLogo);

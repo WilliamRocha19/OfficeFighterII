@@ -98,7 +98,9 @@ export type SfxEventName =
   | 'vooRasante'
   | 'evictionWave'
   | 'habiteseBuild'
-  | 'habiteseExplode';
+  | 'habiteseExplode'
+  | 'tenthHourSiren'
+  | 'tenthHourPulse';
 
 export interface NetP2InputPacket {
   type: 'p2_input';
@@ -210,6 +212,9 @@ export interface NetGameStatePacket {
   winner: 1 | 2 | 'DRAW' | null;
   sfxQueue: SfxEventName[];
   cameraX?: number;
+  tenthHourActive?: boolean;
+  tenthHourFreezeTimer?: number;
+  tenthHourPulseFlash?: number;
 }
 
 export type NetPacket =
@@ -606,6 +611,8 @@ export interface MatchHudState {
   ffa?: FfaHudState;
   paused: boolean;
   showCommandList: boolean;
+  tenthHourActive?: boolean;
+  tenthHourFreeze?: boolean;
 }
 
 export interface VictoryFighterSnapshot {
