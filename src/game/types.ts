@@ -100,7 +100,11 @@ export type SfxEventName =
   | 'habiteseBuild'
   | 'habiteseExplode'
   | 'tenthHourSiren'
-  | 'tenthHourPulse';
+  | 'tenthHourPulse'
+  | 'miguelCodeSolo'
+  | 'miguelCaffeineCap'
+  | 'miguelCaffeineAura'
+  | 'miguelCaffeinePunch';
 
 export interface NetP2InputPacket {
   type: 'p2_input';
@@ -175,8 +179,35 @@ export interface NetVfxState {
   // 8: caio washing machine, 9: caio whirlpool, 10: caio stamp mark,
   // 11: edgar cctv camera, 12: edgar laser shot, 13: edgar caramelo run, 14: edgar caramelo belt,
   // 15: angolek sonic wave, 16: angolek wind cone, 17: angolek spotted feathers,
-  // 18: vini eviction shockwave, 19: vini habite-se blueprint, 20: vini habite-se house, 21: vini habite-se explosion
-  t: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21;
+  // 18: vini eviction shockwave, 19: vini habite-se blueprint, 20: vini habite-se house, 21: vini habite-se explosion,
+  // 22: miguel print("Hello World") code line, 23: miguel bottle cap + coffee splash, 24: miguel golden aura, 25: miguel golden dash trail
+  t:
+    | 0
+    | 1
+    | 2
+    | 3
+    | 4
+    | 5
+    | 6
+    | 7
+    | 8
+    | 9
+    | 10
+    | 11
+    | 12
+    | 13
+    | 14
+    | 15
+    | 16
+    | 17
+    | 18
+    | 19
+    | 20
+    | 21
+    | 22
+    | 23
+    | 24
+    | 25;
   x: number;
   y: number;
   facing: 1 | -1;
@@ -300,7 +331,11 @@ export interface NetFfaVfxItem {
     | 'FEATHER_BURST'
     | 'SUPER_RING'
     | 'EVICTION_WAVE'
-    | 'HABITESE';
+    | 'HABITESE'
+    | 'CODE_SOLO'
+    | 'CAFFEINE_CAP'
+    | 'CAFFEINE_AURA'
+    | 'CAFFEINE_TRAIL';
   owner: number; // slotId 1..8
   x: number;
   y: number;
@@ -421,7 +456,15 @@ export type VirtualUiInputHandler = (
   pressed: boolean
 ) => void;
 
-export type FighterId = 'will' | 'gabriel' | 'caio' | 'paulo' | 'edgar' | 'vini' | 'angolek';
+export type FighterId =
+  | 'will'
+  | 'gabriel'
+  | 'caio'
+  | 'paulo'
+  | 'edgar'
+  | 'vini'
+  | 'miguel'
+  | 'angolek';
 
 export type FighterAction =
   | 'IDLE'
@@ -469,6 +512,7 @@ export interface GameAssets {
   edgarVfx: SpriteCell[]; // 4 cells: [0] cctv camera, [1] laser shot, [2] caramelo run, [3] caramelo belt
   angolekVfx: SpriteCell[]; // 3 cells: [0] sonic wave, [1] wind cone, [2] spotted feathers
   viniVfx: SpriteCell[]; // 4 cells: [0] eviction wave, [1] blueprint, [2] brick house, [3] rubble explosion
+  miguelVfx: SpriteCell[]; // 4 cells: [0] print("Hello World"), [1] bottle cap + coffee splash, [2] golden aura, [3] golden dash trail
   kwid: SpriteCell[]; // 4 cells: [0] intact, [1] light, [2] heavy, [3] burning wreck
   kwidUrls: string[];
   kwidUrls16: string[];
@@ -537,7 +581,9 @@ export interface FighterConfig {
   maxHp: number;
   scale: number; // Proportional visual height/width multiplier anchored at feet (1.0 standard, 1.13 taller)
   sheetUrl: string;
+  sheetP2?: string;
   bigPortraitUrl?: string;
+  portraitP2?: string;
   altPaletteMap?: Record<string, string>;
   special1: SpecialMoveMeta;
   special2: SpecialMoveMeta;

@@ -60,6 +60,7 @@ const FFA_REMATCH_CPU_POOL: FighterId[] = [
   'paulo',
   'edgar',
   'vini',
+  'miguel',
 ];
 
 function buildFfaOnlineRematchRoster(

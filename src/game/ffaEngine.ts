@@ -44,6 +44,7 @@ const VISIBLE_CPU_POOL: FighterId[] = [
   'paulo',
   'edgar',
   'vini',
+  'miguel',
 ];
 
 const ALL_KEYS: PlayerActionKey[] = [
@@ -132,6 +133,9 @@ interface FfaFighter {
   diveDir: 1 | -1;
   diveHitCooldown: number;
   diveHitsLanded: number;
+  caffeineDir: 1 | -1;
+  caffeinePunchStep: number;
+  caffeineAuraPlayed: boolean;
 
   // Hit/combo/invuln/respawn
   hitFlashTimer: number;
@@ -409,6 +413,58 @@ type FfaVfx =
       houseHitsLanded: number;
       houseHitTimer: number;
       explosionHitDone: boolean;
+    }
+  | {
+      id: number;
+      kind: 'CODE_SOLO';
+      ownerIdx: number;
+      x: number;
+      footY: number;
+      y: number;
+      vx: number;
+      facing: 1 | -1;
+      width: number;
+      height: number;
+      damage: number;
+      hitCounts: Map<number, number>;
+      hitCooldowns: Map<number, number>;
+      maxHitsPerTarget: number;
+      life: number;
+    }
+  | {
+      id: number;
+      kind: 'CAFFEINE_CAP';
+      x: number;
+      footY: number;
+      y: number;
+      vx: number;
+      vy: number;
+      facing: 1 | -1;
+      age: number;
+      duration: number;
+      rotation: number;
+      vRot: number;
+    }
+  | {
+      id: number;
+      kind: 'CAFFEINE_AURA';
+      ownerIdx: number;
+      x: number;
+      footY: number;
+      y: number;
+      age: number;
+      duration: number;
+    }
+  | {
+      id: number;
+      kind: 'CAFFEINE_TRAIL';
+      x: number;
+      footY: number;
+      y: number;
+      facing: 1 | -1;
+      age: number;
+      duration: number;
+      scale: number;
     };
 
 interface Particle {
@@ -474,7 +530,9 @@ interface HitPayload {
     | 'toFraco'
     | 'vooRasante'
     | 'eviction'
-    | 'habitese';
+    | 'habitese'
+    | 'codeSolo'
+    | 'caffeinePunch';
 }
 
 export interface FfaOnlineEngineSession {
@@ -862,6 +920,9 @@ export class FreeForAllEngine {
         diveDir: 1,
         diveHitCooldown: 0,
         diveHitsLanded: 0,
+        caffeineDir: 1,
+        caffeinePunchStep: 0,
+        caffeineAuraPlayed: false,
         hitFlashTimer: 0,
         invulnTimer: 0,
         respawnTimer: 0,
@@ -1610,6 +1671,60 @@ export class FreeForAllEngine {
           age: Number(v.age.toFixed(2)),
           idx: v.phase === 'BLUEPRINT' ? 1 : v.phase === 'HOUSE' ? 2 : 3,
         });
+      } else if (v.kind === 'CODE_SOLO') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'CODE_SOLO',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: 1, // NEVER mirror print("Hello World")
+          scale: 1,
+          w: v.width,
+        });
+      } else if (v.kind === 'CAFFEINE_CAP') {
+        out.push({
+          id: v.id,
+          t: 'CAFFEINE_CAP',
+          owner: 0,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: 1,
+          rot: Number(v.rotation.toFixed(2)),
+          age: Number(v.age.toFixed(2)),
+          idx: Math.round(v.duration * 1000),
+        });
+      } else if (v.kind === 'CAFFEINE_AURA') {
+        const owner = this.fighters[v.ownerIdx]?.slotId ?? 1;
+        out.push({
+          id: v.id,
+          t: 'CAFFEINE_AURA',
+          owner,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: 1,
+          scale: 1,
+          age: Number(v.age.toFixed(2)),
+          idx: Math.round(v.duration * 1000),
+        });
+      } else if (v.kind === 'CAFFEINE_TRAIL') {
+        out.push({
+          id: v.id,
+          t: 'CAFFEINE_TRAIL',
+          owner: 0,
+          x: Math.round(v.x),
+          y: Math.round(v.y),
+          footY: Math.round(v.footY),
+          facing: v.facing,
+          scale: Number(v.scale.toFixed(2)),
+          age: Number(v.age.toFixed(2)),
+          idx: Math.round(v.duration * 1000),
+        });
       }
     }
     return out;
@@ -1893,6 +2008,62 @@ export class FreeForAllEngine {
           houseHitsLanded: 4,
           houseHitTimer: 1,
           explosionHitDone: true,
+        };
+      case 'CODE_SOLO':
+        return {
+          id: v.id,
+          kind: 'CODE_SOLO',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          vx: 0,
+          facing: 1,
+          width: v.w ?? 290,
+          height: 56,
+          damage: 0,
+          hitCounts: new Map<number, number>(),
+          hitCooldowns: new Map<number, number>(),
+          maxHitsPerTarget: 4,
+          life: 1,
+        };
+      case 'CAFFEINE_CAP':
+        return {
+          id: v.id,
+          kind: 'CAFFEINE_CAP',
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          vx: 0,
+          vy: 0,
+          facing: v.facing,
+          age: v.age ?? 0,
+          duration: Math.max(0.1, (v.idx ?? 460) / 1000),
+          rotation: v.rot ?? 0,
+          vRot: 0,
+        };
+      case 'CAFFEINE_AURA':
+        return {
+          id: v.id,
+          kind: 'CAFFEINE_AURA',
+          ownerIdx: safeOwnerIdx,
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          age: v.age ?? 0,
+          duration: Math.max(0.1, (v.idx ?? 1180) / 1000),
+        };
+      case 'CAFFEINE_TRAIL':
+        return {
+          id: v.id,
+          kind: 'CAFFEINE_TRAIL',
+          x: v.x,
+          footY: v.footY,
+          y: v.y,
+          facing: v.facing,
+          age: v.age ?? 0,
+          duration: Math.max(0.08, (v.idx ?? 180) / 1000),
+          scale: v.scale || 1,
         };
       default:
         return null;
@@ -2298,6 +2469,85 @@ export class FreeForAllEngine {
         f.action = 'IDLE';
         f.actionTimer = 0;
         this.playSfx('land');
+      }
+      return;
+    }
+
+    // Super: Miguel's BOOST DE CAFEÍNA — Phase 1 coffee power-up (~420ms) + Phase 2 4-punch dash barrage (~760ms)
+    if (f.action === 'SPECIAL_2' && f.config.id === 'miguel') {
+      const PHASE1_END = 0.42;
+      if (f.actionTimer < PHASE1_END) {
+        f.vx = 0;
+        f.vz = 0;
+        if (!f.caffeineAuraPlayed && f.actionTimer >= 0.12) {
+          f.caffeineAuraPlayed = true;
+          this.playSfx('miguelCaffeineAura');
+          this.triggerShake(0.16, 4);
+        }
+        if (Math.random() < 0.6) {
+          this.particles.push({
+            x: f.x + (Math.random() - 0.5) * 84,
+            y: f.footY + f.airOffsetY - 6 - Math.random() * 24,
+            vx: (Math.random() - 0.5) * 45,
+            vy: -155 - Math.random() * 180,
+            size: 5 + Math.random() * 5,
+            color: Math.random() < 0.65 ? '#facc15' : '#fef08a',
+            alpha: 0.95,
+            life: 0,
+            maxLife: 0.32,
+            gravity: -60,
+            shape: 'square',
+          });
+        }
+      } else {
+        const phase2Time = f.actionTimer - PHASE1_END;
+        const targetStep = Math.min(4, Math.floor(phase2Time / 0.1875) + 1);
+        if (targetStep > f.caffeinePunchStep) {
+          f.caffeinePunchStep = targetStep;
+          f.alreadyHitIds.clear();
+          const isFinisher = targetStep === 4;
+          f.vx = f.caffeineDir * (isFinisher ? 780 : 650);
+          f.scaleX = isFinisher ? 1.16 : 1.08;
+          f.scaleY = isFinisher ? 0.9 : 0.95;
+          this.playSfx('miguelCaffeinePunch');
+          this.triggerShake(isFinisher ? 0.2 : 0.09, isFinisher ? 8 : 4);
+          this.vfxList.push({
+            id: this.nextVfxId++,
+            kind: 'CAFFEINE_TRAIL',
+            x: f.x + f.caffeineDir * (isFinisher ? 104 : 88),
+            footY: f.footY,
+            y: f.footY + f.airOffsetY - 124,
+            facing: f.caffeineDir,
+            age: 0,
+            duration: isFinisher ? 0.24 : 0.17,
+            scale: isFinisher ? 1.28 : 1.0,
+          });
+        }
+
+        f.x = Math.max(leftBound, Math.min(rightBound, f.x + f.vx * dt));
+        f.vx *= Math.max(0, 1 - dt * 5.8);
+        if (Math.random() < 0.65) {
+          this.particles.push({
+            x: f.x - f.caffeineDir * 22 + (Math.random() - 0.5) * 30,
+            y: f.footY + f.airOffsetY - 20 - Math.random() * 140,
+            vx: -f.caffeineDir * (130 + Math.random() * 150),
+            vy: -40 - Math.random() * 75,
+            size: 5 + Math.random() * 5,
+            color: Math.random() < 0.55 ? '#facc15' : '#f97316',
+            alpha: 0.95,
+            life: 0,
+            maxLife: 0.24,
+            gravity: 60,
+            shape: 'square',
+          });
+        }
+      }
+
+      if (f.actionTimer >= f.actionDuration) {
+        f.vx = 0;
+        f.action = 'IDLE';
+        f.actionTimer = 0;
+        f.caffeinePunchStep = 0;
       }
       return;
     }
@@ -3002,6 +3252,35 @@ export class FreeForAllEngine {
       });
       this.playSfx('evictionWave');
       this.triggerShake(0.16, 6);
+    } else if (f.config.id === 'miguel') {
+      // MIGUEL — SOLO DE CÓDIGO (piercing print("Hello World") — NEVER flipped horizontally!)
+      f.actionDuration = 0.5;
+      f.scaleX = 1.08;
+      f.scaleY = 0.95;
+      const codeCell = this.assets.miguelVfx[0];
+      const drawH = 56;
+      const drawW = codeCell
+        ? Math.round((codeCell.width / Math.max(1, codeCell.height)) * drawH)
+        : 290;
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'CODE_SOLO',
+        ownerIdx: f.slotIndex,
+        x: f.x + f.facing * Math.round(drawW * 0.34 + 46),
+        footY: f.footY,
+        y: f.footY + f.airOffsetY - 122,
+        vx: f.facing * 740,
+        facing: f.facing,
+        width: drawW,
+        height: drawH,
+        damage: 6,
+        hitCounts: new Map<number, number>(),
+        hitCooldowns: new Map<number, number>(),
+        maxHitsPerTarget: 4,
+        life: 6.5,
+      });
+      this.playSfx('miguelCodeSolo');
+      this.triggerShake(0.14, 4);
     } else {
       // PAULO — PPT
       f.actionDuration = 0.62;
@@ -3236,6 +3515,39 @@ export class FreeForAllEngine {
         houseHitTimer: 0.04,
         explosionHitDone: false,
       });
+    } else if (f.config.id === 'miguel') {
+      // MIGUEL — BOOST DE CAFEÍNA (Zero freeze in FFA: bottle cap + foot-anchored Golden Aura + 4-punch dash barrage!)
+      f.actionDuration = 1.18;
+      f.caffeineDir = f.facing;
+      f.caffeinePunchStep = 0;
+      f.caffeineAuraPlayed = false;
+      this.playSfx('miguelCaffeineCap');
+
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'CAFFEINE_CAP',
+        x: f.x + f.facing * 26,
+        footY: f.footY,
+        y: f.footY + f.airOffsetY - 186,
+        vx: f.facing * 95,
+        vy: -240,
+        facing: f.facing,
+        age: 0,
+        duration: 0.46,
+        rotation: 0,
+        vRot: f.facing * 5.2,
+      });
+
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'CAFFEINE_AURA',
+        ownerIdx: f.slotIndex,
+        x: f.x,
+        footY: f.footY,
+        y: f.footY + f.airOffsetY + 6,
+        age: 0,
+        duration: 1.18,
+      });
     } else {
       // PAULO — CHURRAS (spawns 3 pillars on closest target's position)
       f.actionDuration = 1.05;
@@ -3383,6 +3695,36 @@ export class FreeForAllEngine {
       return;
     }
 
+    // Miguel "BOOST DE CAFEÍNA" Phase 2: 4-punch golden aura dash barrage hitting all enemies in depth lane
+    if (attacker.action === 'SPECIAL_2' && attacker.config.id === 'miguel') {
+      if (attacker.caffeinePunchStep >= 1) {
+        const isFinisher = attacker.caffeinePunchStep === 4;
+        const reach = isFinisher ? 168 : 148;
+        const box = {
+          left:
+            attacker.caffeineDir === 1 ? attacker.x - 16 : attacker.x - reach,
+          right:
+            attacker.caffeineDir === 1 ? attacker.x + reach : attacker.x + 16,
+          top: feetScreenY - 196,
+          bottom: feetScreenY + 10,
+        };
+        const hit = this.applyBoxToAllEnemies(attacker, attacker.footY, box, {
+          damage: isFinisher ? 15 : 8,
+          knockbackX: isFinisher ? 620 : 155,
+          knockbackY: isFinisher ? -320 : 0,
+          hitstop: isFinisher ? 0.085 : 0.036,
+          hitstun: isFinisher ? 0.52 : 0.34,
+          isHeavy: isFinisher,
+          isSpecial: true,
+          hitType: 'caffeinePunch',
+        });
+        if (hit !== 'none') {
+          this.triggerShake(isFinisher ? 0.26 : 0.1, isFinisher ? 11 : 5);
+        }
+      }
+      return;
+    }
+
     if (
       attacker.action !== 'PUNCH' &&
       attacker.action !== 'KICK' &&
@@ -3499,13 +3841,18 @@ export class FreeForAllEngine {
 
       if (!this.boxesOverlap(box, defBox)) continue;
 
-      if (!hitInfo.isSpecial || hitInfo.hitType === 'stamp') {
+      if (
+        !hitInfo.isSpecial ||
+        hitInfo.hitType === 'stamp' ||
+        hitInfo.hitType === 'caffeinePunch'
+      ) {
         if (attacker.alreadyHitIds.has(defender.slotIndex)) continue;
         attacker.alreadyHitIds.add(defender.slotIndex);
       } else {
         const nowSec = performance.now() / 1000;
         const lastT = attacker.lastSpecialHitTime.get(defender.slotIndex) ?? -10;
-        if (nowSec - lastT < 0.12) continue;
+        const minGap = hitInfo.hitType === 'codeSolo' ? 0.095 : 0.12;
+        if (nowSec - lastT < minGap) continue;
         attacker.lastSpecialHitTime.set(defender.slotIndex, nowSec);
       }
 
@@ -3664,13 +4011,15 @@ export class FreeForAllEngine {
       hitInfo.hitType === 'toFraco' ||
       hitInfo.hitType === 'stamp' ||
       hitInfo.hitType === 'eviction' ||
-      hitInfo.hitType === 'habitese'
+      hitInfo.hitType === 'habitese' ||
+      (hitInfo.hitType === 'caffeinePunch' && hitInfo.isHeavy)
     ) {
       this.playSfx('heavy');
     } else if (
       hitInfo.hitType === 'kick' ||
       hitInfo.hitType === 'laser' ||
-      hitInfo.hitType === 'vooRasante'
+      hitInfo.hitType === 'vooRasante' ||
+      hitInfo.hitType === 'caffeinePunch'
     ) {
       this.playSfx('kick');
     } else {
@@ -3832,6 +4181,8 @@ export class FreeForAllEngine {
     f.spinAngle = 0;
     f.scaleX = 1;
     f.scaleY = 1;
+    f.caffeinePunchStep = 0;
+    f.caffeineAuraPlayed = false;
     f.alreadyHitIds.clear();
     f.lastSpecialHitTime.clear();
 
@@ -4740,6 +5091,128 @@ export class FreeForAllEngine {
         }
 
         if (v.age < TOTAL_END) next.push(v);
+        continue;
+      }
+
+      if (v.kind === 'CODE_SOLO') {
+        v.x += v.vx * dt;
+        v.life -= dt;
+        for (const [k, cd] of v.hitCooldowns.entries()) {
+          if (cd <= dt) v.hitCooldowns.delete(k);
+          else v.hitCooldowns.set(k, cd - dt);
+        }
+        const owner = this.fighters[v.ownerIdx];
+
+        if (Math.random() < 0.5) {
+          this.particles.push({
+            x: v.x + (Math.random() - 0.5) * v.width * 0.85,
+            y: v.y + (Math.random() - 0.5) * v.height * 0.7,
+            vx: -v.facing * (70 + Math.random() * 110),
+            vy: (Math.random() - 0.5) * 70,
+            size: 4 + Math.random() * 4,
+            color: Math.random() < 0.55 ? '#22d3ee' : '#fde047',
+            alpha: 0.9,
+            life: 0,
+            maxLife: 0.24,
+            gravity: 40,
+            shape: 'square',
+          });
+        }
+
+        // Pierces through every enemy in depth lane, up to 4 rapid hits (~110ms apart) per enemy!
+        if (owner) {
+          const box = {
+            left: v.x - v.width * 0.46,
+            right: v.x + v.width * 0.46,
+            top: v.y - v.height * 0.55,
+            bottom: v.y + v.height * 0.55,
+          };
+          for (const defender of this.fighters) {
+            if (defender.slotIndex === owner.slotIndex) continue;
+            if (defender.isDead || defender.hp <= 0 || defender.invulnTimer > 0) continue;
+            if (Math.abs(v.footY - defender.footY) > FFA_DEPTH_TOLERANCE) continue;
+
+            const hitsSoFar = v.hitCounts.get(defender.slotIndex) ?? 0;
+            if (hitsSoFar >= v.maxHitsPerTarget) continue;
+            if ((v.hitCooldowns.get(defender.slotIndex) ?? 0) > 0) continue;
+
+            const scaleFactor = 1 + (defender.config.scale - 1) * 0.45;
+            const defHeight = Math.round(220 * scaleFactor);
+            const defHalfW = Math.round(48 * Math.sqrt(scaleFactor));
+            const defScreenY = defender.footY + defender.airOffsetY;
+            const defBox = {
+              left: defender.x - defHalfW,
+              right: defender.x + defHalfW,
+              top: defScreenY - defHeight,
+              bottom: defScreenY,
+            };
+            if (!this.boxesOverlap(box, defBox)) continue;
+
+            const isFinalHit = hitsSoFar >= v.maxHitsPerTarget - 1;
+            const sparkX =
+              (Math.max(box.left, defBox.left) + Math.min(box.right, defBox.right)) * 0.5;
+            const sparkY =
+              (Math.max(box.top, defBox.top) + Math.min(box.bottom, defBox.bottom)) * 0.5;
+            this.applyHitToFighter(
+              owner,
+              defender,
+              {
+                damage: v.damage,
+                knockbackX: isFinalHit ? 310 : 72,
+                knockbackY: isFinalHit ? -140 : 0,
+                hitstop: isFinalHit ? 0.05 : 0.02,
+                hitstun: isFinalHit ? 0.36 : 0.24,
+                isHeavy: isFinalHit,
+                isSpecial: true,
+                hitType: 'codeSolo',
+              },
+              sparkX,
+              sparkY
+            );
+            v.hitCounts.set(defender.slotIndex, hitsSoFar + 1);
+            v.hitCooldowns.set(defender.slotIndex, 0.11);
+            this.triggerShake(isFinalHit ? 0.15 : 0.07, isFinalHit ? 6 : 3);
+          }
+        }
+
+        const off =
+          (v.facing === 1 && v.x - v.width * 0.5 > this.stageWorldWidth + 180) ||
+          (v.facing === -1 && v.x + v.width * 0.5 < -180);
+        if (!off && v.life > 0) next.push(v);
+        continue;
+      }
+
+      if (v.kind === 'CAFFEINE_CAP') {
+        v.age += dt;
+        v.x += v.vx * dt;
+        v.y += v.vy * dt;
+        v.vy += 520 * dt;
+        v.rotation += v.vRot * dt;
+        if (v.age < v.duration) next.push(v);
+        continue;
+      }
+
+      if (v.kind === 'CAFFEINE_AURA') {
+        v.age += dt;
+        const owner = this.fighters[v.ownerIdx];
+        if (owner) {
+          v.x = owner.x;
+          v.footY = owner.footY;
+          v.y = owner.footY + owner.airOffsetY + 6;
+        }
+        const stillActive =
+          owner &&
+          !owner.isDead &&
+          owner.action === 'SPECIAL_2' &&
+          owner.config.id === 'miguel' &&
+          v.age < v.duration;
+        if (stillActive) next.push(v);
+        continue;
+      }
+
+      if (v.kind === 'CAFFEINE_TRAIL') {
+        v.age += dt;
+        if (v.age < v.duration) next.push(v);
       }
     }
 
@@ -4761,7 +5234,8 @@ export class FreeForAllEngine {
       hitType === 'toFraco' ||
       hitType === 'vooRasante' ||
       hitType === 'eviction' ||
-      hitType === 'habitese'
+      hitType === 'habitese' ||
+      hitType === 'caffeinePunch'
         ? 12
         : 7;
     const colors =
@@ -4777,7 +5251,11 @@ export class FreeForAllEngine {
                 ? ['#fef3c7', '#ef4444', '#ffffff']
                 : hitType === 'habitese'
                   ? ['#ea580c', '#c2410c', '#fde68a']
-                  : ['#fef08a', '#fb923c', '#ffffff'];
+                  : hitType === 'codeSolo'
+                    ? ['#22d3ee', '#fde047', '#ffffff']
+                    : hitType === 'caffeinePunch'
+                      ? ['#facc15', '#fef08a', '#f97316']
+                      : ['#fef08a', '#fb923c', '#ffffff'];
 
     for (let i = 0; i < count; i++) {
       this.particles.push({
@@ -4895,6 +5373,11 @@ export class FreeForAllEngine {
       case 'SPECIAL_1':
         return 8;
       case 'SPECIAL_2':
+        if (f.config.id === 'miguel') {
+          if (f.actionTimer < 0.42) return 9;
+          const stepIdx = Math.min(3, Math.floor((f.actionTimer - 0.42) / 0.1875));
+          return stepIdx % 2 === 0 ? 7 : 5;
+        }
         return 9;
       case 'GUARD':
         return 10;
@@ -4997,13 +5480,24 @@ export class FreeForAllEngine {
         });
         continue;
       }
+      if (v.kind === 'CAFFEINE_AURA') {
+        // Drawn strictly behind Miguel at his footY
+        drawQueue.push({
+          sortY: v.footY - 0.5,
+          priority: 0,
+          draw: () => this.drawVfxItem(v),
+        });
+        continue;
+      }
       const isOverlayVfx =
         v.kind === 'HIT_SPARK' ||
         v.kind === 'CCTV_CAM' ||
         v.kind === 'LASER_SHOT' ||
         v.kind === 'PIGEON' ||
         v.kind === 'FEATHER_BURST' ||
-        v.kind === 'STAMP_MARK';
+        v.kind === 'STAMP_MARK' ||
+        v.kind === 'CAFFEINE_CAP' ||
+        v.kind === 'CAFFEINE_TRAIL';
       drawQueue.push({
         sortY: isOverlayVfx ? 9500 : v.footY + 1,
         priority: 3,
@@ -5588,6 +6082,70 @@ export class FreeForAllEngine {
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - Math.max(0, (p - 0.55) / 0.45));
       ctx.translate(Math.round(v.x), Math.round(v.footY - 76));
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.kind === 'CODE_SOLO') {
+      // Miguel Solo de Código: print("Hello World") — NEVER mirror horizontally!
+      const cell = this.assets.miguelVfx[0];
+      if (!cell) return;
+      const w = v.width;
+      const h = v.height;
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.kind === 'CAFFEINE_CAP') {
+      const cell = this.assets.miguelVfx[1];
+      if (!cell) return;
+      const p = Math.min(1, v.age / Math.max(0.01, v.duration));
+      const scale = 0.88 + p * 0.28;
+      const alpha = Math.max(0, 1 - Math.max(0, (p - 0.55) / 0.45));
+      const w = Math.round(118 * scale);
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      ctx.rotate(v.rotation);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.kind === 'CAFFEINE_AURA') {
+      const cell = this.assets.miguelVfx[2];
+      if (!cell) return;
+      const p = Math.min(1, v.age / Math.max(0.01, v.duration));
+      const pulse = 0.96 + Math.sin(v.age * 36) * 0.06;
+      const alpha = p > 0.85 ? Math.max(0, 1 - (p - 0.85) / 0.15) : 0.94;
+      const h = Math.round(268 * pulse);
+      const w = Math.round((cell.width / Math.max(1, cell.height)) * h);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.kind === 'CAFFEINE_TRAIL') {
+      const cell = this.assets.miguelVfx[3];
+      if (!cell) return;
+      const p = Math.min(1, v.age / Math.max(0.01, v.duration));
+      const scale = v.scale * (0.92 + p * 0.25);
+      const alpha = Math.max(0, 1 - p * 0.92);
+      const w = Math.round(160 * scale);
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
       ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
       ctx.restore();
     }

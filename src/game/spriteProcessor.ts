@@ -636,29 +636,14 @@ export function createSkinSafeCellDataUrl(
 export async function loadAndProcessAssets(
   onProgress?: (pct: number, label: string) => void
 ): Promise<GameAssets> {
-  // 28 total image assets processed strictly 1 image per frame (non-blocking main thread)
-  const totalSteps = 28;
-  let completedSteps = 0;
-
-  const reportStep = async (label: string) => {
-    const pct = Math.min(99, Math.round((completedSteps / totalSteps) * 100));
-    onProgress?.(pct, label);
-    await yieldFrame();
-  };
-
-  const finishStep = async (label: string) => {
-    completedSteps += 1;
-    const pct = Math.min(99, Math.round((completedSteps / totalSteps) * 100));
-    onProgress?.(pct, label);
-    await yieldFrame();
-  };
-
   // Start network downloads in background while processing strictly 1 image per animation frame
   const sheetSpecs: Array<{
     id: FighterId;
     label: string;
     sheetUrl: string;
+    sheetP2Url?: string;
     portraitUrl?: string;
+    portraitP2Url?: string;
   }> = [
     {
       id: 'will',
@@ -697,12 +682,41 @@ export async function loadAndProcessAssets(
       portraitUrl: ASSET_URLS.viniPortrait,
     },
     {
+      id: 'miguel',
+      label: 'Miguel',
+      sheetUrl: ASSET_URLS.miguelSheetP1,
+      sheetP2Url: ASSET_URLS.miguelSheetP2,
+      portraitUrl: ASSET_URLS.miguelPortraitP1,
+      portraitP2Url: ASSET_URLS.miguelPortraitP2,
+    },
+    {
       id: 'angolek',
       label: 'Angolek',
       sheetUrl: ASSET_URLS.angolekSheet,
       portraitUrl: ASSET_URLS.angolekPortrait,
     },
   ];
+
+  // Dynamic total step count (1 image per frame, including optional native sheetP2 / portraitP2 assets)
+  const nativeP2ExtraSteps = sheetSpecs.reduce(
+    (acc, s) => acc + (s.sheetP2Url ? 1 : 0) + (s.portraitP2Url ? 1 : 0),
+    0
+  );
+  const totalSteps = sheetSpecs.length * 2 + nativeP2ExtraSteps + 14;
+  let completedSteps = 0;
+
+  const reportStep = async (label: string) => {
+    const pct = Math.min(99, Math.round((completedSteps / totalSteps) * 100));
+    onProgress?.(pct, label);
+    await yieldFrame();
+  };
+
+  const finishStep = async (label: string) => {
+    completedSteps += 1;
+    const pct = Math.min(99, Math.round((completedSteps / totalSteps) * 100));
+    onProgress?.(pct, label);
+    await yieldFrame();
+  };
 
   const fighterCellsMap = new Map<
     FighterId,
@@ -715,27 +729,54 @@ export async function loadAndProcessAssets(
 
   await reportStep('Iniciando pipeline 32-BIT...');
 
-  // 1) Fighter sprite sheets (1 image per frame)
+  // 1) Fighter sprite sheets (1 image per frame; native sheetP2 skips automatic recolorization!)
   for (const spec of sheetSpecs) {
+    const cfg = getFighterConfig(spec.id);
     await reportStep(`Processando sprites: ${spec.label}...`);
     const img = await loadImage(spec.sheetUrl);
     const prepared = prepareSourceCanvas(img);
     const cells = sliceAndTrimGrid(prepared, 5, 3, 2);
-    const altMap = getFighterConfig(spec.id).altPaletteMap;
-    const altCells = createAltPaletteCells(cells, altMap, spec.id);
+
+    const p2SheetUrl = spec.sheetP2Url ?? cfg.sheetP2;
+    let altCells: SpriteCell[];
+    if (p2SheetUrl) {
+      await finishStep(`Sprites P1 prontos: ${spec.label}`);
+      await reportStep(`Processando sprites P2: ${spec.label}...`);
+      const imgP2 = await loadImage(p2SheetUrl);
+      const preparedP2 = prepareSourceCanvas(imgP2);
+      altCells = sliceAndTrimGrid(preparedP2, 5, 3, 2);
+      await finishStep(`Sprites P2 prontos: ${spec.label}`);
+    } else {
+      altCells = createAltPaletteCells(cells, cfg.altPaletteMap, spec.id);
+      await finishStep(`Sprites prontos: ${spec.label}`);
+    }
     fighterCellsMap.set(spec.id, { cells, altCells });
-    await finishStep(`Sprites prontos: ${spec.label}`);
   }
 
-  // 2) Fighter Big Portraits (1 image per frame)
+  // 2) Fighter Big Portraits (1 image per frame; native portraitP2 skips automatic recolorization!)
   for (const spec of sheetSpecs) {
+    const cfg = getFighterConfig(spec.id);
     await reportStep(`Processando retrato: ${spec.label}...`);
     const portraitImg = await tryLoadImage(spec.portraitUrl);
     const big = portraitImg ? processStandalonePortrait(portraitImg) : null;
-    const altMap = getFighterConfig(spec.id).altPaletteMap;
-    const alt = big ? createAltPaletteCells([big], altMap, spec.id)[0] : null;
+
+    const p2PortraitUrl = spec.portraitP2Url ?? cfg.portraitP2;
+    let alt: SpriteCell | null;
+    if (p2PortraitUrl) {
+      await finishStep(`Retrato P1 pronto: ${spec.label}`);
+      await reportStep(`Processando retrato P2: ${spec.label}...`);
+      const portraitP2Img = await tryLoadImage(p2PortraitUrl);
+      alt = portraitP2Img
+        ? processStandalonePortrait(portraitP2Img)
+        : big
+          ? createAltPaletteCells([big], cfg.altPaletteMap, spec.id)[0]
+          : null;
+      await finishStep(`Retrato P2 pronto: ${spec.label}`);
+    } else {
+      alt = big ? createAltPaletteCells([big], cfg.altPaletteMap, spec.id)[0] : null;
+      await finishStep(`Retrato pronto: ${spec.label}`);
+    }
     fighterBigMap.set(spec.id, { big, alt });
-    await finishStep(`Retrato pronto: ${spec.label}`);
   }
 
   // 3) VFX Sheets + Kwid Sheet (1 image per frame)
@@ -783,6 +824,16 @@ export async function loadAndProcessAssets(
     2
   );
   await finishStep('VFX prontos: Vini');
+
+  await reportStep('Processando VFX: Miguel...');
+  const miguelVfxImg = await loadImage(ASSET_URLS.miguelVfxSheet);
+  const miguelVfxCells = sliceAndTrimGrid(
+    prepareSourceCanvas(miguelVfxImg),
+    4,
+    1,
+    0
+  );
+  await finishStep('VFX prontos: Miguel');
 
   await reportStep('Processando VFX: Angolek...');
   const angolekVfxImg = await loadImage(ASSET_URLS.angolekVfxSheet);
@@ -876,6 +927,7 @@ export async function loadAndProcessAssets(
     paulo: buildFighterSprites('paulo'),
     edgar: buildFighterSprites('edgar'),
     vini: buildFighterSprites('vini'),
+    miguel: buildFighterSprites('miguel'),
     angolek: buildFighterSprites('angolek'),
   };
 
@@ -908,6 +960,7 @@ export async function loadAndProcessAssets(
     edgarVfx: edgarVfxCells,
     angolekVfx: angolekVfxCells,
     viniVfx: viniVfxCells,
+    miguelVfx: miguelVfxCells,
     kwid: kwidCells,
     kwidUrls,
     kwidUrls16: kwidUrls32,

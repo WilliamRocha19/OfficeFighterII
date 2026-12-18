@@ -440,6 +440,43 @@ class RetroSoundEngine {
     this.playTone(145, 78, 0.085, 'triangle', 0.11, 0);
   }
 
+  public miguelCodeSolo(): void {
+    // Rapid mechanical keyboard clicks + catchy 16-bit synth riff (Miguel Especial 1 — Solo de Código)
+    for (let i = 0; i < 6; i++) {
+      const t = i * 0.032;
+      this.playNoise(0.022, 0.18, 'highpass', 3200 + (i % 3) * 600, 1800, t);
+      this.playTone(1450 + (i % 4) * 180, 920, 0.025, 'square', 0.08, t);
+    }
+    const riff = [523.25, 659.25, 783.99, 1046.5, 987.77, 1318.51];
+    riff.forEach((freq, idx) => {
+      const t = 0.07 + idx * 0.06;
+      this.playTone(freq, freq * 1.01, 0.075, 'square', 0.15, t);
+      this.playTone(freq * 0.5, freq * 0.5, 0.08, 'sawtooth', 0.09, t);
+    });
+  }
+
+  public miguelCaffeineCap(): void {
+    // Metallic flask cap POP + energetic hot coffee splash (Miguel Super — Phase 1)
+    this.playTone(280, 920, 0.07, 'triangle', 0.22, 0);
+    this.playTone(1120, 480, 0.065, 'square', 0.14, 0.025);
+    this.playNoise(0.14, 0.22, 'bandpass', 2400, 780, 0.03, 1.3);
+  }
+
+  public miguelCaffeineAura(): void {
+    // Rising Super-Saiyan golden energy aura swell + electric crackle (Miguel Super — Power-Up)
+    this.playTone(130, 560, 0.42, 'sawtooth', 0.22, 0);
+    this.playTone(260, 1120, 0.44, 'triangle', 0.18, 0.04);
+    this.playNoise(0.46, 0.26, 'bandpass', 680, 3200, 0, 1.2);
+    this.playTone(780, 1560, 0.22, 'square', 0.12, 0.18);
+  }
+
+  public miguelCaffeinePunch(): void {
+    // Heavy electrified golden dash punch impact (Miguel Super — 4-hit barrage)
+    this.playTone(210, 42, 0.16, 'sawtooth', 0.28, 0);
+    this.playTone(760, 220, 0.11, 'square', 0.17, 0);
+    this.playNoise(0.14, 0.28, 'bandpass', 2600, 380, 0, 1.1);
+  }
+
   public playByName(name: SfxEventName): void {
     switch (name) {
       case 'whiff':
@@ -543,6 +580,18 @@ class RetroSoundEngine {
         break;
       case 'tenthHourPulse':
         this.tenthHourPulse();
+        break;
+      case 'miguelCodeSolo':
+        this.miguelCodeSolo();
+        break;
+      case 'miguelCaffeineCap':
+        this.miguelCaffeineCap();
+        break;
+      case 'miguelCaffeineAura':
+        this.miguelCaffeineAura();
+        break;
+      case 'miguelCaffeinePunch':
+        this.miguelCaffeinePunch();
         break;
     }
   }
