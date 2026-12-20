@@ -1,5 +1,5 @@
 import { PlayerActionKey, PlayerInputState, InputManager } from './input';
-import { getFighterConfig, getStageConfig } from './roster';
+import { getFighterConfig, getStageConfig, hasNativeAltPalette } from './roster';
 import { sound } from './sound';
 import {
   createSkinSafeCellDataUrl,
@@ -18,6 +18,7 @@ import {
   FighterAction,
   FighterConfig,
   FighterId,
+  FighterPalette,
   GameAssets,
   MatchHudState,
   MatchResult,
@@ -32,7 +33,7 @@ import {
 } from './types';
 
 const GRAVITY = 2250;
-const COMBO_CANCEL_WINDOW = 0.26;
+const COMBO_CANCEL_WINDOW = 0.24;
 const RESPAWN_DELAY = 2.0;
 const INVULN_DURATION = 2.0;
 const DOUBLE_TAP_UP_WINDOW = 0.26;
@@ -138,6 +139,8 @@ interface FfaFighter {
   caffeineAuraPlayed: boolean;
 
   // Hit/combo/invuln/respawn
+  superArmor: boolean;
+  armorFlashTimer: number;
   hitFlashTimer: number;
   invulnTimer: number;
   respawnTimer: number;
@@ -509,6 +512,7 @@ interface HitPayload {
   knockbackY: number;
   hitstop: number;
   hitstun: number;
+  blockstun?: number;
   isHeavy: boolean;
   isSpecial: boolean;
   meterGainHit?: number;
@@ -548,6 +552,7 @@ export interface FfaEngineInitOptions {
   stageId: StageId;
   cpuDifficulty: CpuDifficulty;
   p1Fighter: FighterId;
+  p1Palette?: FighterPalette;
   playerCount: number;
   input: InputManager;
   online?: FfaOnlineEngineSession | null;
@@ -562,6 +567,7 @@ export class FreeForAllEngine {
   private stageId: StageId;
   private cpuDifficulty: CpuDifficulty;
   private p1FighterId: FighterId;
+  private p1Palette: FighterPalette;
   private playerCount: number;
   private input: InputManager;
 
@@ -605,6 +611,7 @@ export class FreeForAllEngine {
   private nextVfxId = 1;
   private championIdx: number | null = null;
   private expiredGuestSparkIds = new Set<number>();
+  private armorTintCanvas: HTMLCanvasElement | null = null;
 
   // Online P2P state
   private online: FfaOnlineEngineSession | null = null;
@@ -632,6 +639,7 @@ export class FreeForAllEngine {
     this.stageId = opts.stageId;
     this.cpuDifficulty = opts.cpuDifficulty;
     this.p1FighterId = opts.p1Fighter;
+    this.p1Palette = opts.p1Palette ?? 'p1';
     this.playerCount = Math.max(3, Math.min(8, Math.round(opts.playerCount)));
     this.input = opts.input;
     this.online = opts.online ?? null;
@@ -798,14 +806,36 @@ export class FreeForAllEngine {
         counts.set(id, (counts.get(id) ?? 0) + 1);
       }
 
-      const usedCounts = new Map<FighterId, number>();
+      const usedVariants = new Map<FighterId, Set<number>>();
+      const claimVariant = (id: FighterId, preferred?: number): number => {
+        let taken = usedVariants.get(id);
+        if (!taken) {
+          taken = new Set<number>();
+          usedVariants.set(id, taken);
+        }
+        if (preferred !== undefined && !taken.has(preferred)) {
+          taken.add(preferred);
+          return preferred;
+        }
+        let v = 0;
+        while (taken.has(v)) v++;
+        taken.add(v);
+        return v;
+      };
+
+      const p1Preferred =
+        hasNativeAltPalette(this.p1FighterId) && this.p1Palette === 'p2'
+          ? 1
+          : 0;
+
       slots = chosenIds.map((id, idx) => {
-        const variantIdx = usedCounts.get(id) ?? 0;
-        usedCounts.set(id, variantIdx + 1);
+        const variantIdx =
+          idx === 0 ? claimVariant(id, p1Preferred) : claimVariant(id);
         return {
           slotId: idx + 1,
           fighterId: id,
           colorVariant: variantIdx,
+          palette: variantIdx === 1 ? 'p2' : 'p1',
           isHuman: idx === 0,
           label: idx === 0 ? 'VOCE' : 'CPU',
         };
@@ -923,6 +953,8 @@ export class FreeForAllEngine {
         caffeineDir: 1,
         caffeinePunchStep: 0,
         caffeineAuraPlayed: false,
+        superArmor: false,
+        armorFlashTimer: 0,
         hitFlashTimer: 0,
         invulnTimer: 0,
         respawnTimer: 0,
@@ -1334,6 +1366,7 @@ export class FreeForAllEngine {
         f.displayHp = f.hp;
       }
       if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - rawDt);
+      if (f.armorFlashTimer > 0) f.armorFlashTimer = Math.max(0, f.armorFlashTimer - rawDt);
       if (f.invulnTimer > 0) f.invulnTimer = Math.max(0, f.invulnTimer - rawDt);
     }
 
@@ -1381,6 +1414,7 @@ export class FreeForAllEngine {
       Number(f.hitFlashTimer.toFixed(2)),
       f.isHuman,
       f.label,
+      Number(f.armorFlashTimer.toFixed(2)),
     ]);
 
     const pkt: NetFfaStatePacket = {
@@ -2111,6 +2145,7 @@ export class FreeForAllEngine {
         hitFlash,
         isHuman,
         label,
+        armorFlash,
       ] = tuple;
 
       const f = this.getFighterBySlotId(slotId);
@@ -2155,6 +2190,8 @@ export class FreeForAllEngine {
       f.deaths = deaths;
       f.invulnTimer = invuln;
       f.hitFlashTimer = hitFlash;
+      f.armorFlashTimer = armorFlash ?? 0;
+      f.superArmor = f.action === 'SPECIAL_2' && f.hp > 0;
       f.isHuman = isHuman;
       f.label = label;
       f.grounded = jumpH <= 2;
@@ -2343,6 +2380,10 @@ export class FreeForAllEngine {
 
     f.actionTimer += dt;
     if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
+    if (f.armorFlashTimer > 0) {
+      f.armorFlashTimer = Math.max(0, f.armorFlashTimer - dt);
+    }
+    f.superArmor = this.hasSuperArmor(f);
     if (f.canCancelWindow > 0) f.canCancelWindow = Math.max(0, f.canCancelWindow - dt);
     f.scaleX += (1 - f.scaleX) * Math.min(1, dt * 16);
     f.scaleY += (1 - f.scaleY) * Math.min(1, dt * 16);
@@ -2609,9 +2650,9 @@ export class FreeForAllEngine {
         f.action === 'GUARD' ? 1450 : f.action === 'HURT' ? 1400 : 1900
       );
 
-      // Hit-cancel window (~260ms)
+      // Hit-cancel window (~240ms)
       if (
-        (f.action === 'PUNCH' || f.action === 'KICK') &&
+        (f.action === 'PUNCH' || f.action === 'KICK' || f.action === 'HEAVY') &&
         f.moveHasHit &&
         f.canCancelWindow > 0
       ) {
@@ -2763,7 +2804,11 @@ export class FreeForAllEngine {
 
   private updateFighterPhysicsOnly(f: FfaFighter, dt: number): void {
     f.actionTimer += dt;
+    f.superArmor = this.hasSuperArmor(f);
     if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
+    if (f.armorFlashTimer > 0) {
+      f.armorFlashTimer = Math.max(0, f.armorFlashTimer - dt);
+    }
     f.scaleX += (1 - f.scaleX) * Math.min(1, dt * 14);
     f.scaleY += (1 - f.scaleY) * Math.min(1, dt * 14);
     this.applyPhysics(f, dt, 1200);
@@ -3319,6 +3364,7 @@ export class FreeForAllEngine {
   private triggerSuperSpecial(f: FfaFighter): void {
     f.meter = 0;
     f.action = 'SPECIAL_2';
+    f.superArmor = true;
     f.actionTimer = 0;
     f.moveHasHit = false;
     f.alreadyHitIds.clear();
@@ -3756,17 +3802,11 @@ export class FreeForAllEngine {
         feetScreenY - spec.reachYBottom + (attacker.grounded ? 35 : 65),
     };
 
-    const effectiveHitstun =
-      attacker.action === 'PUNCH'
-        ? Math.max(spec.hitstun, 0.32)
-        : attacker.action === 'KICK'
-          ? Math.max(spec.hitstun, 0.36)
-          : spec.hitstun;
     const effectiveKnockbackX =
       attacker.action === 'PUNCH'
-        ? Math.min(spec.knockbackX, 118)
+        ? Math.min(spec.knockbackX, 112)
         : attacker.action === 'KICK'
-          ? Math.min(spec.knockbackX, 148)
+          ? Math.min(spec.knockbackX, 142)
           : spec.knockbackX;
 
     const outcome = this.applyBoxToAllEnemies(attacker, attacker.footY, box, {
@@ -3774,7 +3814,8 @@ export class FreeForAllEngine {
       knockbackX: effectiveKnockbackX,
       knockbackY: spec.knockbackY,
       hitstop: spec.hitstop,
-      hitstun: effectiveHitstun,
+      hitstun: spec.hitstun,
+      blockstun: spec.blockstun,
       isHeavy: !!spec.isHeavy,
       isSpecial: false,
       meterGainHit: spec.meterGainHit,
@@ -3791,7 +3832,9 @@ export class FreeForAllEngine {
       attacker.moveHasHit = true;
       if (
         outcome === 'hit' &&
-        (attacker.action === 'PUNCH' || attacker.action === 'KICK')
+        (attacker.action === 'PUNCH' ||
+          attacker.action === 'KICK' ||
+          attacker.action === 'HEAVY')
       ) {
         attacker.canCancelWindow = COMBO_CANCEL_WINDOW;
       }
@@ -3919,9 +3962,12 @@ export class FreeForAllEngine {
         return 'hit';
       }
 
+      const blockstunDuration =
+        hitInfo.blockstun ??
+        (hitInfo.isHeavy ? 0.21 : hitInfo.isSpecial ? 0.17 : 0.135);
       defender.action = 'GUARD';
       defender.actionTimer = 0;
-      defender.actionDuration = 0.22;
+      defender.actionDuration = blockstunDuration;
       defender.vx = pushDir * (hitInfo.isHeavy || hitInfo.isSpecial ? 350 : 255);
       if (attacker.grounded) {
         attacker.vx = -pushDir * 105;
@@ -3934,7 +3980,10 @@ export class FreeForAllEngine {
         );
       }
 
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.04);
+      this.hitstopTimer = Math.max(
+        this.hitstopTimer,
+        Math.min(hitInfo.hitstop, hitInfo.isHeavy ? 0.075 : 0.05)
+      );
       this.playSfx('block');
 
       this.vfxList.push({
@@ -3950,6 +3999,60 @@ export class FreeForAllEngine {
         isGuard: true,
       });
       return 'block';
+    }
+
+    // SUPER ARMOR (all 8 fighters during 100% Super SPECIAL_2):
+    // Uninterruptible (no hitStun, no knockback, no cancel!), takes 50% damage, golden-white ~105ms flash + metallic clang SFX.
+    // Exception: if reduced damage drops hp <= 0, fighter immediately falls into K.O. normally!
+    if (this.hasSuperArmor(defender)) {
+      const armorDamage = Math.max(1, Math.round(hitInfo.damage * 0.5));
+      defender.hp = Math.max(0, defender.hp - armorDamage);
+      attacker.damageDealt += armorDamage;
+      if (!hitInfo.isSpecial) {
+        attacker.meter = Math.min(
+          100,
+          attacker.meter + (hitInfo.meterGainHit ?? 9)
+        );
+      }
+
+      if (defender.hp <= 0) {
+        this.handleFighterKO(defender, attacker.slotIndex, pushDir);
+        this.playSfx('heavy');
+        this.vfxList.push({
+          id: this.nextVfxId++,
+          kind: 'HIT_SPARK',
+          x: sparkX,
+          footY: defender.footY,
+          y: sparkY,
+          age: 0,
+          duration: 0.175,
+          scale: 1.35,
+          rotation: Math.random() * Math.PI * 2,
+        });
+        this.spawnHitParticles(sparkX, sparkY, hitInfo.hitType, pushDir);
+        return 'hit';
+      }
+
+      defender.armorFlashTimer = 0.105;
+      this.hitstopTimer = Math.max(
+        this.hitstopTimer,
+        Math.min(hitInfo.hitstop, 0.045)
+      );
+      this.triggerShake(0.08, 4);
+      this.playSfx('superArmor');
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'HIT_SPARK',
+        x: sparkX,
+        footY: defender.footY,
+        y: sparkY,
+        age: 0,
+        duration: 0.15,
+        scale: 1.05,
+        rotation: Math.random() * Math.PI * 2,
+      });
+      this.spawnHitParticles(sparkX, sparkY, 'superArmor', pushDir);
+      return 'hit';
     }
 
     const continuing = defender.action === 'HURT' || !defender.grounded;
@@ -3969,7 +4072,7 @@ export class FreeForAllEngine {
 
     defender.hp = Math.max(0, defender.hp - scaledDamage);
     attacker.damageDealt += scaledDamage;
-    defender.hitFlashTimer = 0.14;
+    defender.hitFlashTimer = 0.12;
     defender.scaleX = 0.88;
     defender.scaleY = 1.12;
     defender.canCancelWindow = 0;
@@ -4058,6 +4161,8 @@ export class FreeForAllEngine {
     victim.canCancelWindow = 0;
     victim.chainPunchCount = 0;
     victim.spinAngle = 0;
+    victim.superArmor = false;
+    victim.armorFlashTimer = 0;
     victim.hitFlashTimer = 0.16;
     victim.vx = pushDir * 290;
     victim.vy = -330;
@@ -4183,6 +4288,8 @@ export class FreeForAllEngine {
     f.scaleY = 1;
     f.caffeinePunchStep = 0;
     f.caffeineAuraPlayed = false;
+    f.superArmor = false;
+    f.armorFlashTimer = 0;
     f.alreadyHitIds.clear();
     f.lastSpecialHitTime.clear();
 
@@ -4635,10 +4742,17 @@ export class FreeForAllEngine {
           });
         }
 
-        // Gentle suction pull on depth-matched enemies
+        // Gentle suction pull on depth-matched enemies (never pulls/spins Super Armor or guarding!)
         if (owner && v.age < v.duration - 0.2) {
           for (const opp of this.fighters) {
-            if (opp.slotIndex === owner.slotIndex || opp.isDead) continue;
+            if (
+              opp.slotIndex === owner.slotIndex ||
+              opp.isDead ||
+              this.hasSuperArmor(opp) ||
+              opp.action === 'GUARD'
+            ) {
+              continue;
+            }
             if (Math.abs(opp.footY - v.footY) > FFA_DEPTH_TOLERANCE) continue;
             const dx = v.x - opp.x;
             if (Math.abs(dx) < 320) {
@@ -4967,7 +5081,8 @@ export class FreeForAllEngine {
                 f.slotIndex === owner.slotIndex ||
                 f.isDead ||
                 f.hp <= 0 ||
-                f.invulnTimer > 0
+                f.invulnTimer > 0 ||
+                this.hasSuperArmor(f)
               ) {
                 continue;
               }
@@ -4990,13 +5105,14 @@ export class FreeForAllEngine {
             this.triggerShake(0.22, 6);
           }
           if (owner) {
-            // Pull & keep nearby targets trapped inside the shaking brick house
+            // Pull & keep nearby targets trapped inside the shaking brick house (never traps Super Armor!)
             for (const f of this.fighters) {
               if (
                 f.slotIndex === owner.slotIndex ||
                 f.isDead ||
                 f.hp <= 0 ||
-                f.invulnTimer > 0
+                f.invulnTimer > 0 ||
+                this.hasSuperArmor(f)
               ) {
                 continue;
               }
@@ -5253,7 +5369,9 @@ export class FreeForAllEngine {
                   ? ['#ea580c', '#c2410c', '#fde68a']
                   : hitType === 'codeSolo'
                     ? ['#22d3ee', '#fde047', '#ffffff']
-                    : hitType === 'caffeinePunch'
+                    : hitType === 'superArmor'
+                      ? ['#ffffff', '#fef08a', '#f59e0b']
+                      : hitType === 'caffeinePunch'
                       ? ['#facc15', '#fef08a', '#f97316']
                       : ['#fef08a', '#fb923c', '#ffffff'];
 
@@ -5687,14 +5805,50 @@ export class FreeForAllEngine {
       ctx.filter = 'brightness(2.2) contrast(1.1)';
     }
 
-    if (Math.abs(f.spinAngle) > 0.01) {
-      ctx.translate(0, Math.round(-drawH * 0.5));
-      ctx.rotate(f.spinAngle);
-      ctx.drawImage(cell.canvas, Math.round(-drawW / 2), Math.round(-drawH / 2), drawW, drawH);
-    } else {
-      ctx.drawImage(cell.canvas, Math.round(-drawW / 2), -drawH, drawW, drawH);
-    }
+    const drawCellSprite = (source: HTMLCanvasElement) => {
+      if (Math.abs(f.spinAngle) > 0.01) {
+        ctx.save();
+        ctx.translate(0, Math.round(-drawH * 0.5));
+        ctx.rotate(f.spinAngle);
+        ctx.drawImage(source, Math.round(-drawW / 2), Math.round(-drawH / 2), drawW, drawH);
+        ctx.restore();
+      } else {
+        ctx.drawImage(source, Math.round(-drawW / 2), -drawH, drawW, drawH);
+      }
+    };
+
+    drawCellSprite(cell.canvas);
     ctx.filter = 'none';
+
+    // Super Armor hit flash (~105ms bright golden-white pixel-exact overlay — works on desktop & iOS Safari!)
+    if (f.armorFlashTimer > 0 && f.action !== 'KO' && f.hp > 0) {
+      if (!this.armorTintCanvas) {
+        this.armorTintCanvas = document.createElement('canvas');
+      }
+      const tc = this.armorTintCanvas;
+      if (tc.width !== cell.width || tc.height !== cell.height) {
+        tc.width = cell.width;
+        tc.height = cell.height;
+      }
+      const tCtx = tc.getContext('2d');
+      if (tCtx) {
+        tCtx.imageSmoothingEnabled = false;
+        tCtx.globalCompositeOperation = 'source-over';
+        tCtx.clearRect(0, 0, tc.width, tc.height);
+        tCtx.drawImage(cell.canvas, 0, 0);
+        tCtx.globalCompositeOperation = 'source-atop';
+        tCtx.fillStyle =
+          Math.floor(f.armorFlashTimer * 55) % 2 === 0 ? '#ffffff' : '#fde047';
+        tCtx.fillRect(0, 0, tc.width, tc.height);
+        tCtx.globalCompositeOperation = 'source-over';
+
+        const armorAlpha = 0.78 * Math.min(1, f.armorFlashTimer / 0.105);
+        ctx.save();
+        ctx.globalAlpha = armorAlpha;
+        drawCellSprite(tc);
+        ctx.restore();
+      }
+    }
 
     if (f.action === 'GUARD') {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
@@ -5705,6 +5859,10 @@ export class FreeForAllEngine {
     }
 
     ctx.restore();
+  }
+
+  private hasSuperArmor(f: FfaFighter): boolean {
+    return f.action === 'SPECIAL_2' && f.hp > 0 && !f.isDead;
   }
 
   private renderOverheadBar(f: FfaFighter): void {

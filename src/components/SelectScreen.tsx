@@ -6,6 +6,8 @@ import {
   BASE_ROSTER_SLOTS,
   getFighterConfig,
   getRosterFighterAt,
+  hasNativeAltPalette,
+  resolveMatchPalettes,
 } from '../game/roster';
 import { sound } from '../game/sound';
 import {
@@ -13,6 +15,7 @@ import {
   CpuDifficulty,
   FFA_KO_TARGET,
   FighterId,
+  FighterPalette,
   GameAssets,
   GameMode,
   OnlineRole,
@@ -38,11 +41,13 @@ export interface FfaOnlineSelectSession {
   pingMs: number | null;
   onHostAllConfirmed?: (
     picks: Record<number, FighterId>,
-    activeHumanSlots: number[]
+    activeHumanSlots: number[],
+    palettes: Record<number, FighterPalette>
   ) => void;
   onGuestProceedStageSelect?: (
     myFighterId: FighterId,
-    activeHumanSlots: number[]
+    activeHumanSlots: number[],
+    myPalette: FighterPalette
   ) => void;
 }
 
@@ -50,7 +55,12 @@ interface SelectScreenProps {
   mode: GameMode;
   assets: GameAssets;
   cpuDifficulty: CpuDifficulty;
-  onConfirm: (p1: FighterId, p2: FighterId | null) => void;
+  onConfirm: (
+    p1: FighterId,
+    p2: FighterId | null,
+    p1Palette: FighterPalette,
+    p2Palette: FighterPalette
+  ) => void;
   onBack: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -219,6 +229,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   );
   const [p1Locked, setP1Locked] = useState(false);
   const [p2Locked, setP2Locked] = useState(false);
+  const [p1Palette, setP1Palette] = useState<FighterPalette>('p1');
+  const [p2Palette, setP2Palette] = useState<FighterPalette>('p1');
   const [p1FlashKey, setP1FlashKey] = useState(0);
   const [p2FlashKey, setP2FlashKey] = useState(0);
   const [deniedCoord, setDeniedCoord] = useState<SelectCoord | null>(null);
@@ -230,7 +242,14 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   );
   const [ffaReadySlots, setFfaReadySlots] = useState<number[]>([]);
   const ffaPicksMapRef = useRef<
-    Map<number, { fighterId: FighterId | null; confirmed: boolean }>
+    Map<
+      number,
+      {
+        fighterId: FighterId | null;
+        confirmed: boolean;
+        palette: FighterPalette;
+      }
+    >
   >(new Map());
 
   const launchingRef = useRef(false);
@@ -252,6 +271,13 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const p1Config = p1FighterId ? getFighterConfig(p1FighterId) : null;
   const p2Config = p2FighterId ? getFighterConfig(p2FighterId) : null;
 
+  const p1HasAltCostume = Boolean(
+    p1FighterId && hasNativeAltPalette(p1FighterId)
+  );
+  const p2HasAltCostume = Boolean(
+    p2FighterId && hasNativeAltPalette(p2FighterId)
+  );
+
   const isMirror = Boolean(
     p1FighterId && p2FighterId && p1FighterId === p2FighterId
   );
@@ -264,9 +290,41 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   }, [onSecretUnlocked, p1FighterId, p2FighterId]);
 
   const setPlayerCoord = useCallback((player: 1 | 2, coord: SelectCoord) => {
-    if (player === 1) setP1Coord(coord);
-    else setP2Coord(coord);
+    if (player === 1) {
+      setP1Coord(coord);
+      setP1Palette('p1');
+    } else {
+      setP2Coord(coord);
+      setP2Palette('p1');
+    }
   }, []);
+
+  const togglePalette = useCallback(
+    (player: 1 | 2) => {
+      if (launchingRef.current) return;
+      if (player === 1) {
+        if (p1Locked || !p1FighterId || !hasNativeAltPalette(p1FighterId)) {
+          return;
+        }
+        sound.unlock();
+        sound.paletteSwap();
+        setP1Palette((prev) => (prev === 'p1' ? 'p2' : 'p1'));
+      } else {
+        if (
+          !isTwoPlayer ||
+          p2Locked ||
+          !p2FighterId ||
+          !hasNativeAltPalette(p2FighterId)
+        ) {
+          return;
+        }
+        sound.unlock();
+        sound.paletteSwap();
+        setP2Palette((prev) => (prev === 'p1' ? 'p2' : 'p1'));
+      }
+    },
+    [isTwoPlayer, p1FighterId, p1Locked, p2FighterId, p2Locked]
+  );
 
   const triggerDenied = useCallback((coord: SelectCoord) => {
     sound.selectLocked();
@@ -293,6 +351,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     setP2Coord(isTwoPlayer ? { col: 3, row: 0 } : null);
     setP1Locked(false);
     setP2Locked(false);
+    setP1Palette('p1');
+    setP2Palette('p1');
     setCpuSelecting(false);
     setFfaActiveHumans(ffaOnlineSession?.humanSlots ?? [1]);
     setFfaReadySlots([]);
@@ -423,7 +483,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           launchingRef.current = true;
 
           const launchTimer = window.setTimeout(() => {
-            onConfirm(p1FighterId, targetFighter);
+            onConfirm(p1FighterId, targetFighter, p1Palette, 'p1');
           }, 760);
           timers.push(launchTimer);
         }
@@ -434,17 +494,17 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
     };
-  }, [isArcadeCpu, onConfirm, p1FighterId, p1Locked]);
+  }, [isArcadeCpu, onConfirm, p1FighterId, p1Locked, p1Palette]);
 
   // BONUS_1P & FFA_OFFLINE: launch next screen cleanly after P1 confirms
   useEffect(() => {
     if ((!isBonus1P && !isFfaOffline) || !p1Locked || !p1FighterId) return;
     launchingRef.current = true;
     const timer = window.setTimeout(() => {
-      onConfirm(p1FighterId, null);
+      onConfirm(p1FighterId, null, p1Palette, 'p1');
     }, 640);
     return () => window.clearTimeout(timer);
-  }, [isBonus1P, isFfaOffline, onConfirm, p1FighterId, p1Locked]);
+  }, [isBonus1P, isFfaOffline, onConfirm, p1FighterId, p1Locked, p1Palette]);
 
   // PVP & BONUS_2P (Offline OR Online Host): launch match once both P1 and P2 confirm
   useEffect(() => {
@@ -456,6 +516,19 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       return;
     }
     launchingRef.current = true;
+    const resolved = resolveMatchPalettes(
+      p1FighterId,
+      p2FighterId,
+      p1Palette,
+      p2Palette
+    );
+    const finalP1Palette: FighterPalette = resolved.p1Alt ? 'p2' : 'p1';
+    const finalP2Palette: FighterPalette = hasNativeAltPalette(p2FighterId)
+      ? resolved.p2Alt
+        ? 'p2'
+        : 'p1'
+      : 'p1';
+
     const timer = window.setTimeout(() => {
       if (isOnlineHost && onlineSession) {
         const subMode: OnlineSubMode =
@@ -466,6 +539,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             mode: 'BONUS_2P',
             p1FighterId,
             p2FighterId,
+            p1Palette: finalP1Palette,
+            p2Palette: finalP2Palette,
             stageId: 'escritorio',
           });
         } else {
@@ -474,10 +549,12 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             mode: 'PVP',
             p1FighterId,
             p2FighterId,
+            p1Palette: finalP1Palette,
+            p2Palette: finalP2Palette,
           });
         }
       }
-      onConfirm(p1FighterId, p2FighterId);
+      onConfirm(p1FighterId, p2FighterId, finalP1Palette, finalP2Palette);
     }, 640);
     return () => window.clearTimeout(timer);
   }, [
@@ -489,11 +566,13 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     onlineSession,
     p1FighterId,
     p1Locked,
+    p1Palette,
     p2FighterId,
     p2Locked,
+    p2Palette,
   ]);
 
-  // ONLINE: Emit local (col, row) cursor / confirmation state to opponent
+  // ONLINE: Emit local (col, row, palette) cursor / confirmation state to opponent
   useEffect(() => {
     if (!onlineSession) return;
     if (isOnlineHost) {
@@ -504,6 +583,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         row: p1Coord.row,
         confirmed: p1Locked,
         fighterId: p1FighterId,
+        palette: p1Palette,
       });
     } else if (isOnlineGuest) {
       const coord = p2Coord ?? { col: 3, row: 0 };
@@ -514,6 +594,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         row: coord.row,
         confirmed: p2Locked,
         fighterId: p2FighterId,
+        palette: p2Palette,
       });
     }
   }, [
@@ -523,27 +604,37 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     p1Coord,
     p1FighterId,
     p1Locked,
+    p1Palette,
     p2Coord,
     p2FighterId,
     p2Locked,
+    p2Palette,
   ]);
 
-  // ONLINE GUEST (1v1): Listen for opponent select_state updates & Host start_match
+  // ONLINE GUEST / HOST (1v1): Listen for opponent select_state updates & Host start_match
   useEffect(() => {
     if (!onlineSession) return;
     const off = onlineSession.net.onPacket((pkt) => {
       if (pkt.type === 'select_state') {
         const nextCoord: SelectCoord = { col: pkt.col, row: pkt.row };
+        const nextPalette: FighterPalette = pkt.palette ?? 'p1';
         const isNextLateral = pkt.col === -1 || pkt.col === 4;
         if (pkt.role === 'p1' && isOnlineGuest) {
+          let coordChanged = false;
           setP1Coord((prev) => {
-            const changed =
+            coordChanged =
               prev.col !== nextCoord.col || prev.row !== nextCoord.row;
             const wasLateral = prev.col === -1 || prev.col === 4;
-            if (changed && !(!wasLateral && isNextLateral)) {
+            if (coordChanged && !(!wasLateral && isNextLateral)) {
               sound.menuMove();
             }
             return nextCoord;
+          });
+          setP1Palette((prev) => {
+            if (!coordChanged && prev !== nextPalette) {
+              sound.paletteSwap();
+            }
+            return nextPalette;
           });
           setP1Locked((prev) => {
             if (!prev && pkt.confirmed) {
@@ -555,14 +646,21 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             return pkt.confirmed;
           });
         } else if (pkt.role === 'p2' && isOnlineHost) {
+          let coordChanged = false;
           setP2Coord((prev) => {
-            const changed =
+            coordChanged =
               !prev || prev.col !== nextCoord.col || prev.row !== nextCoord.row;
             const wasLateral = prev ? prev.col === -1 || prev.col === 4 : false;
-            if (changed && !(!wasLateral && isNextLateral)) {
+            if (coordChanged && !(!wasLateral && isNextLateral)) {
               sound.menuMove();
             }
             return nextCoord;
+          });
+          setP2Palette((prev) => {
+            if (!coordChanged && prev !== nextPalette) {
+              sound.paletteSwap();
+            }
+            return nextPalette;
           });
           setP2Locked((prev) => {
             if (!prev && pkt.confirmed) {
@@ -580,7 +678,12 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       ) {
         if (launchingRef.current) return;
         launchingRef.current = true;
-        onConfirm(pkt.p1FighterId, pkt.p2FighterId);
+        onConfirm(
+          pkt.p1FighterId,
+          pkt.p2FighterId,
+          pkt.p1Palette ?? 'p1',
+          pkt.p2Palette ?? 'p1'
+        );
       }
     });
     return off;
@@ -609,25 +712,32 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       if (activeList.length >= 1 && ready.length >= activeList.length) {
         launchingRef.current = true;
         const resolvedPicks: Record<number, FighterId> = {};
+        const resolvedPalettes: Record<number, FighterPalette> = {};
         for (const slot of activeList) {
-          resolvedPicks[slot] =
-            ffaPicksMapRef.current.get(slot)?.fighterId ?? 'will';
+          const entry = ffaPicksMapRef.current.get(slot);
+          resolvedPicks[slot] = entry?.fighterId ?? 'will';
+          resolvedPalettes[slot] = entry?.palette ?? 'p1';
         }
         const hostPick = resolvedPicks[1] ?? p1FighterId ?? 'will';
+        const hostPalette = resolvedPalettes[1] ?? p1Palette;
         window.setTimeout(() => {
           ffaOnlineSession.net.broadcast({
             type: 'ffa_go_stage_select',
             humanSlots: activeList,
           });
-          ffaOnlineSession.onHostAllConfirmed?.(resolvedPicks, activeList);
-          onConfirm(hostPick, null);
+          ffaOnlineSession.onHostAllConfirmed?.(
+            resolvedPicks,
+            activeList,
+            resolvedPalettes
+          );
+          onConfirm(hostPick, null, hostPalette, 'p1');
         }, 560);
       }
     },
-    [ffaOnlineSession, isFfaOnlineHost, onConfirm, p1FighterId]
+    [ffaOnlineSession, isFfaOnlineHost, onConfirm, p1FighterId, p1Palette]
   );
 
-  // FFA ONLINE: Send local pick (Guest -> Host, Host -> local map)
+  // FFA ONLINE: Send local pick + palette (Guest -> Host, Host -> local map)
   useEffect(() => {
     if (!isFfaOnline || !ffaOnlineSession) return;
     if (isFfaOnlineGuest) {
@@ -636,11 +746,13 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         slotId: myFfaSlotId,
         fighterId: p1FighterId,
         confirmed: p1Locked,
+        palette: p1Palette,
       });
     } else if (isFfaOnlineHost) {
       ffaPicksMapRef.current.set(1, {
         fighterId: p1FighterId,
         confirmed: p1Locked,
+        palette: p1Palette,
       });
       evaluateFfaHostReadiness([...ffaOnlineSession.net.humanSlots]);
     }
@@ -653,6 +765,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     myFfaSlotId,
     p1FighterId,
     p1Locked,
+    p1Palette,
   ]);
 
   // FFA ONLINE: Listen for guest picks / drops (Host) OR readiness & stage transition (Guest)
@@ -669,6 +782,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         ffaPicksMapRef.current.set(slot, {
           fighterId: pkt.fighterId,
           confirmed: pkt.confirmed,
+          palette: pkt.palette ?? 'p1',
         });
         evaluateFfaHostReadiness([...ffaOnlineSession.net.humanSlots]);
       } else if (isFfaOnlineGuest && pkt.type === 'ffa_picks_status') {
@@ -678,8 +792,12 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         if (launchingRef.current) return;
         launchingRef.current = true;
         const chosen = p1FighterId ?? 'will';
-        ffaOnlineSession.onGuestProceedStageSelect?.(chosen, pkt.humanSlots);
-        onConfirm(chosen, null);
+        ffaOnlineSession.onGuestProceedStageSelect?.(
+          chosen,
+          pkt.humanSlots,
+          p1Palette
+        );
+        onConfirm(chosen, null, p1Palette, 'p1');
       }
     });
 
@@ -701,6 +819,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     isFfaOnlineHost,
     onConfirm,
     p1FighterId,
+    p1Palette,
   ]);
 
   // Shared clamped grid navigation + silent 3-tap lateral edge entry (no wrap-around)
@@ -772,7 +891,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     [p1Coord, p2Coord, setPlayerCoord]
   );
 
-  // Keyboard controls: strictly clamped boundaries + 3x edge tap enters lateral void silently
+  // Keyboard controls: strictly clamped boundaries + standardized 4-button layout + live △ palette swap
   useEffect(() => {
     if (isOverlayOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -781,7 +900,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         e.code === 'ArrowRight' ||
         e.code === 'ArrowUp' ||
         e.code === 'ArrowDown' ||
-        e.code === 'Space'
+        e.code === 'Space' ||
+        e.code === 'Numpad1' ||
+        e.code === 'Numpad2' ||
+        e.code === 'Numpad3' ||
+        e.code === 'Numpad5'
       ) {
         e.preventDefault();
       }
@@ -797,7 +920,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
       // FFA ONLINE: Local player controls ONLY their own left-side selection using WASD OR Arrows!
       if (isFfaOnline) {
         if (e.code === 'KeyH' || e.code === 'Numpad2') {
-          cancelOrBackP1();
+          if (!e.repeat) cancelOrBackP1();
           return;
         }
         if (!p1Locked && !launchingRef.current) {
@@ -809,15 +932,20 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             movePlayerClamped(1, 0, -1);
           } else if (e.code === 'KeyS' || e.code === 'ArrowDown') {
             movePlayerClamped(1, 0, 1);
+          } else if (e.code === 'KeyY' || e.code === 'Numpad5') {
+            if (!e.repeat) togglePalette(1);
           } else if (
             e.code === 'KeyG' ||
+            e.code === 'KeyJ' ||
             e.code === 'Enter' ||
             e.code === 'Space' ||
             e.code === 'Numpad1' ||
             e.code === 'Numpad3'
           ) {
-            p1EdgeStreakRef.current = { dir: null, count: 0 };
-            confirmP1();
+            if (!e.repeat) {
+              p1EdgeStreakRef.current = { dir: null, count: 0 };
+              confirmP1();
+            }
           }
         }
         return;
@@ -829,6 +957,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         const myLocked = isOnlineGuest ? p2Locked : p1Locked;
 
         if (e.code === 'KeyH' || e.code === 'Numpad2') {
+          if (e.repeat) return;
           if (isOnlineGuest) {
             if (p2Locked && !p1Locked) cancelP2();
             else if (!p2Locked) {
@@ -850,32 +979,37 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             movePlayerClamped(myPlayer, 0, -1);
           } else if (e.code === 'KeyS' || e.code === 'ArrowDown') {
             movePlayerClamped(myPlayer, 0, 1);
+          } else if (e.code === 'KeyY' || e.code === 'Numpad5') {
+            if (!e.repeat) togglePalette(myPlayer);
           } else if (
             e.code === 'KeyG' ||
+            e.code === 'KeyJ' ||
             e.code === 'Enter' ||
             e.code === 'Space' ||
             e.code === 'Numpad1' ||
             e.code === 'Numpad3'
           ) {
-            if (myPlayer === 1) {
-              p1EdgeStreakRef.current = { dir: null, count: 0 };
-              confirmP1();
-            } else {
-              p2EdgeStreakRef.current = { dir: null, count: 0 };
-              confirmP2();
+            if (!e.repeat) {
+              if (myPlayer === 1) {
+                p1EdgeStreakRef.current = { dir: null, count: 0 };
+                confirmP1();
+              } else {
+                p2EdgeStreakRef.current = { dir: null, count: 0 };
+                confirmP2();
+              }
             }
           }
         }
         return;
       }
 
-      // OFFLINE MODES (100% preserved)
-      if (e.code === 'KeyH') {
-        cancelOrBackP1();
+      // OFFLINE MODES
+      if (e.code === 'KeyH' || (!isTwoPlayer && e.code === 'Numpad2')) {
+        if (!e.repeat) cancelOrBackP1();
         return;
       }
 
-      // P1 navigation & confirm
+      // P1 navigation, palette swap & confirm
       if (!p1Locked && !launchingRef.current) {
         if (e.code === 'KeyA' || (!isTwoPlayer && e.code === 'ArrowLeft')) {
           movePlayerClamped(1, -1, 0);
@@ -895,19 +1029,36 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         ) {
           movePlayerClamped(1, 0, 1);
         } else if (
-          e.code === 'KeyG' ||
-          e.code === 'Enter' ||
-          (!isTwoPlayer && e.code === 'Space')
+          e.code === 'KeyY' ||
+          (!isTwoPlayer && e.code === 'Numpad5')
         ) {
-          p1EdgeStreakRef.current = { dir: null, count: 0 };
-          confirmP1();
+          if (!e.repeat) togglePalette(1);
+        } else if (
+          e.code === 'KeyG' ||
+          e.code === 'KeyJ' ||
+          e.code === 'Enter' ||
+          (!isTwoPlayer &&
+            (e.code === 'Space' ||
+              e.code === 'Numpad1' ||
+              e.code === 'Numpad3'))
+        ) {
+          if (!e.repeat) {
+            p1EdgeStreakRef.current = { dir: null, count: 0 };
+            confirmP1();
+          }
         }
       }
 
-      // P2 navigation & confirm (offline 2P modes)
+      // P2 navigation, palette swap & confirm (offline 2P modes)
       if (isTwoPlayer && !launchingRef.current) {
         if (e.code === 'Numpad2') {
-          cancelP2();
+          if (e.repeat) return;
+          if (p2Locked && !p1Locked) {
+            cancelP2();
+          } else if (!p2Locked && !p1Locked) {
+            sound.menuBack();
+            onBack();
+          }
           return;
         }
         if (!p2Locked) {
@@ -919,9 +1070,13 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             movePlayerClamped(2, 0, -1);
           } else if (e.code === 'ArrowDown') {
             movePlayerClamped(2, 0, 1);
+          } else if (e.code === 'Numpad5') {
+            if (!e.repeat) togglePalette(2);
           } else if (e.code === 'Numpad1' || e.code === 'Numpad3') {
-            p2EdgeStreakRef.current = { dir: null, count: 0 };
-            confirmP2();
+            if (!e.repeat) {
+              p2EdgeStreakRef.current = { dir: null, count: 0 };
+              confirmP2();
+            }
           }
         }
       }
@@ -943,9 +1098,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     onBack,
     p1Locked,
     p2Locked,
+    togglePalette,
   ]);
 
-  // DuckStation Portrait virtual controller navigation on Character Select
+  // DuckStation virtual controller navigation on Character Select:
+  // □ (punch) / ○ (special) / START -> Confirm | ✕ (kick) -> Cancel/Back | △ (heavy) -> Swap Color 1/2
   useEffect(() => {
     if (!virtualInputRef || isOverlayOpen) return;
     const pressedState: Partial<Record<VirtualUiAction, boolean>> = {};
@@ -965,6 +1122,8 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
             sound.menuBack();
             onBack();
           }
+        } else if (!isOnline && isTwoPlayer && p2Locked && !p1Locked) {
+          cancelP2();
         } else {
           cancelOrBackP1();
         }
@@ -990,9 +1149,10 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         movePlayerClamped(activePlayer, 0, -1);
       } else if (action === 'down') {
         movePlayerClamped(activePlayer, 0, 1);
+      } else if (action === 'heavy') {
+        togglePalette(activePlayer);
       } else if (
         action === 'punch' ||
-        action === 'heavy' ||
         action === 'special' ||
         action === 'start'
       ) {
@@ -1026,6 +1186,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     onBack,
     p1Locked,
     p2Locked,
+    togglePalette,
     virtualInputRef,
   ]);
 
@@ -1052,9 +1213,9 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
     if (!fighter) {
       if (editingP2) {
-        setP2Coord(targetCoord);
+        setPlayerCoord(2, targetCoord);
       } else if (editingP1) {
-        setP1Coord(targetCoord);
+        setPlayerCoord(1, targetCoord);
       }
       triggerDenied(targetCoord);
       return;
@@ -1067,7 +1228,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         setP2FlashKey((k) => k + 1);
       } else {
         sound.menuMove();
-        setP2Coord(targetCoord);
+        setPlayerCoord(2, targetCoord);
       }
       return;
     }
@@ -1079,7 +1240,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         setP1FlashKey((k) => k + 1);
       } else {
         sound.menuMove();
-        setP1Coord(targetCoord);
+        setPlayerCoord(1, targetCoord);
       }
     }
   };
@@ -1198,13 +1359,20 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const bottomMarqueeText =
     'OFFICE FIGHTER II  •  A BATALHA DA MESA UNICA  •  OFFICE FIGHTER II  •  A BATALHA DA MESA UNICA  •  ';
 
-  // Permanent 32-BIT equalized Big Portraits
+  // Live 32-BIT Big Portraits & Mini Sprites reflecting chosen native costume ('p1' vs 'p2')
+  const p1UseAlt = Boolean(p1FighterId && p1HasAltCostume && p1Palette === 'p2');
+  const p2UseAlt = Boolean(
+    p2FighterId && (p2HasAltCostume ? p2Palette === 'p2' : isMirror)
+  );
+
   const p1BigPortrait = p1FighterId
-    ? assets.fighters[p1FighterId].bigPortrait32Url
+    ? p1UseAlt
+      ? assets.fighters[p1FighterId].bigPortraitAlt32Url
+      : assets.fighters[p1FighterId].bigPortrait32Url
     : null;
 
   const p2BigPortrait = p2FighterId
-    ? isMirror
+    ? p2UseAlt
       ? assets.fighters[p2FighterId].bigPortraitAlt32Url
       : assets.fighters[p2FighterId].bigPortrait32Url
     : null;
@@ -1373,6 +1541,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   fighterId={p1Config.id}
                   facing={1}
                   confirmed={p1Locked}
+                  altPalette={p1UseAlt}
                 />
               </div>
 
@@ -1390,11 +1559,22 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   <span className="px-2 py-0.5 bg-[#0099FF] text-black font-arcade text-[8px] border border-white">
                     {isFfaOnline ? `P${myFfaSlotId}` : '1P'}
                   </span>
-                  <span className="font-arcade text-[9px] uppercase tracking-wider text-sky-200 arcade-text-shadow-sm">
+                  <span className="font-arcade text-[9px] uppercase tracking-wider text-sky-200 arcade-text-shadow-sm truncate">
                     {p1Config.archetype}
                   </span>
+                  {p1HasAltCostume && (
+                    <span
+                      className={`px-1.5 py-0.5 font-arcade text-[7px] border shrink-0 ${
+                        p1Palette === 'p2'
+                          ? 'bg-amber-400 text-black border-white'
+                          : 'bg-[#090d1c] text-sky-300 border-sky-400'
+                      }`}
+                    >
+                      {p1Palette === 'p2' ? 'COR 2' : 'COR 1'}
+                    </span>
+                  )}
                   {p1Locked && (
-                    <span className="ml-auto px-2 py-0.5 bg-amber-400 text-black font-arcade text-[8px] border border-white">
+                    <span className="ml-auto px-2 py-0.5 bg-amber-400 text-black font-arcade text-[8px] border border-white shrink-0">
                       PRONTO!
                     </span>
                   )}
@@ -1421,19 +1601,32 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   <span className="text-amber-300">SUPER:</span> {p1Config.special2.name}
                 </div>
 
-                <div className="mt-2.5 flex items-center gap-2">
+                <div className="mt-2.5 flex items-center gap-2 flex-wrap">
                   {isOnlineGuest ? (
                     <span className="font-arcade text-[9px] text-sky-300 arcade-text-shadow-sm">
                       {p1Locked ? '1P (HOST) PRONTO!' : '1P (HOST) ESCOLHENDO...'}
                     </span>
                   ) : !p1Locked ? (
-                    <button
-                      type="button"
-                      onClick={confirmP1}
-                      className="px-4 py-2 pixel-arcade-btn bg-[#0099FF] hover:bg-[#38bdf8] text-black font-arcade text-[10px] border-white cursor-pointer whitespace-nowrap"
-                    >
-                      {isFfaOnline ? `CONFIRMAR P${myFfaSlotId} (G)` : 'CONFIRMAR 1P (G)'}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={confirmP1}
+                        className="px-4 py-2 pixel-arcade-btn bg-[#0099FF] hover:bg-[#38bdf8] text-black font-arcade text-[10px] border-white cursor-pointer whitespace-nowrap"
+                      >
+                        {isFfaOnline
+                          ? `CONFIRMAR P${myFfaSlotId} (G/J)`
+                          : 'CONFIRMAR 1P (G/J)'}
+                      </button>
+                      {p1HasAltCostume && (
+                        <button
+                          type="button"
+                          onClick={() => togglePalette(1)}
+                          className="px-3 py-2 pixel-arcade-btn bg-[#090d1c] hover:bg-[#132040] text-amber-300 font-arcade text-[9px] border-amber-400 cursor-pointer whitespace-nowrap"
+                        >
+                          [△ COR 1/2]
+                        </button>
+                      )}
+                    </>
                   ) : isFfaOnline ? (
                     !ffaAllReady && (
                       <button
@@ -1687,7 +1880,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                   fighterId={p2Config.id}
                   facing={-1}
                   confirmed={p2Locked}
-                  altPalette={isMirror}
+                  altPalette={p2UseAlt}
                 />
               </div>
 
@@ -1703,14 +1896,25 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               <div className="absolute right-0 left-[195px] bottom-0 z-10 px-4 pb-3 pt-4 text-right bg-gradient-to-t from-[#120204] via-[#220408]/90 to-transparent">
                 <div className="flex items-center justify-end gap-2 mb-1">
                   {p2Locked && (
-                    <span className="mr-auto px-2 py-0.5 bg-amber-400 text-black font-arcade text-[8px] border border-white">
+                    <span className="mr-auto px-2 py-0.5 bg-amber-400 text-black font-arcade text-[8px] border border-white shrink-0">
                       PRONTO!
                     </span>
                   )}
-                  <span className="font-arcade text-[9px] uppercase tracking-wider text-red-200 arcade-text-shadow-sm">
+                  {p2HasAltCostume && (
+                    <span
+                      className={`px-1.5 py-0.5 font-arcade text-[7px] border shrink-0 ${
+                        p2Palette === 'p2'
+                          ? 'bg-amber-400 text-black border-white'
+                          : 'bg-[#090d1c] text-red-200 border-red-400'
+                      }`}
+                    >
+                      {p2Palette === 'p2' ? 'COR 2' : 'COR 1'}
+                    </span>
+                  )}
+                  <span className="font-arcade text-[9px] uppercase tracking-wider text-red-200 arcade-text-shadow-sm truncate">
                     {p2Config.archetype}
                   </span>
-                  <span className="px-2 py-0.5 bg-[#FF2222] text-white font-arcade text-[8px] border border-white">
+                  <span className="px-2 py-0.5 bg-[#FF2222] text-white font-arcade text-[8px] border border-white shrink-0">
                     {isArcadeCpu ? `CPU • ${cpuDiffLabel}` : '2P'}
                   </span>
                 </div>
@@ -1737,19 +1941,32 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                 </div>
 
                 {isTwoPlayer && (
-                  <div className="mt-2.5 flex items-center justify-end gap-2">
+                  <div className="mt-2.5 flex items-center justify-end gap-2 flex-wrap">
                     {isOnlineHost ? (
                       <span className="font-arcade text-[9px] text-red-300 arcade-text-shadow-sm">
                         {p2Locked ? '2P PRONTO!' : '2P ESCOLHENDO...'}
                       </span>
                     ) : !p2Locked ? (
-                      <button
-                        type="button"
-                        onClick={confirmP2}
-                        className="px-4 py-2 pixel-arcade-btn bg-[#FF2222] hover:bg-[#ff4d4d] text-white font-arcade text-[10px] border-white cursor-pointer whitespace-nowrap"
-                      >
-                        {isOnlineGuest ? 'CONFIRMAR 2P' : 'CONFIRMAR 2P (NUM 1)'}
-                      </button>
+                      <>
+                        {p2HasAltCostume && (
+                          <button
+                            type="button"
+                            onClick={() => togglePalette(2)}
+                            className="px-3 py-2 pixel-arcade-btn bg-[#090d1c] hover:bg-[#2a0c12] text-amber-300 font-arcade text-[9px] border-amber-400 cursor-pointer whitespace-nowrap"
+                          >
+                            [△ COR 1/2]
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={confirmP2}
+                          className="px-4 py-2 pixel-arcade-btn bg-[#FF2222] hover:bg-[#ff4d4d] text-white font-arcade text-[10px] border-white cursor-pointer whitespace-nowrap"
+                        >
+                          {isOnlineGuest
+                            ? 'CONFIRMAR 2P (G/J)'
+                            : 'CONFIRMAR 2P (NUM 1/3)'}
+                        </button>
+                      </>
                     ) : (
                       !p1Locked && (
                         <button
@@ -1757,7 +1974,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                           onClick={cancelP2}
                           className="px-3.5 py-1.5 pixel-arcade-btn bg-[#090d1c] hover:bg-slate-800 text-red-200 font-arcade text-[9px] border-red-400 cursor-pointer whitespace-nowrap"
                         >
-                          {isOnlineGuest ? 'TROCAR 2P' : 'TROCAR 2P (NUM 2)'}
+                          {isOnlineGuest ? 'TROCAR 2P (H)' : 'TROCAR 2P (NUM 2)'}
                         </button>
                       )
                     )}
@@ -2045,14 +2262,12 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           {/* Compact Retro Bitmap Controls Legend Under Grid */}
           <div className="mt-3 px-3.5 py-1.5 bg-[#070b18] border-2 border-slate-500 font-arcade text-[8px] text-slate-100 tracking-wide text-center shadow-[3px_3px_0_#000]">
             {isFfaOnline
-              ? `VOCE E P${myFfaSlotId} (AZUL) · WASD/SETAS OU D-PAD · CONFIRME PARA AVANCAR`
+              ? `P${myFfaSlotId}: □/○ (G/J) CONFIRMAR · ✕ (H) VOLTAR · △ (Y) COR`
               : isOnline
-                ? isOnlineHost
-                  ? 'VOCE E 1P (AZUL) · WASD/SETAS OU D-PAD · CONFIRME PARA LUTAR'
-                  : 'VOCE E 2P (VERMELHO) · WASD/SETAS OU D-PAD · CONFIRME PARA LUTAR'
+                ? `${isOnlineHost ? '1P' : '2P'}: □/○ (G/J) CONFIRMAR · ✕ (H) VOLTAR · △ (Y) COR`
                 : isTwoPlayer
-                  ? '1P: WASD+G (H VOLTAR) · 2P: SETAS+NUM1 (NUM2 CANCELAR)'
-                  : 'WASD/SETAS MOVER · G/ENTER CONFIRMAR · H/ESC VOLTAR'}
+                  ? '1P: G/J OK · H VOLTAR · Y COR  |  2P: NUM1/3 OK · NUM2 VOLTAR · NUM5 COR'
+                  : '□/○ (G/J/ENTER) CONFIRMAR · ✕ (H/ESC) VOLTAR · △ (Y) COR'}
           </div>
         </div>
       </div>

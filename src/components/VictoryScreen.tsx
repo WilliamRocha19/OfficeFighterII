@@ -628,7 +628,11 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
                 </div>
               </div>
               <img
-                src={assets.fighters[result.p1FighterId].portraitUrl}
+                src={
+                  result.p1AltPalette
+                    ? assets.fighters[result.p1FighterId].portraitAltUrl
+                    : assets.fighters[result.p1FighterId].portraitUrl
+                }
                 alt={p1Config.name}
                 referrerPolicy="no-referrer"
                 className="w-12 h-12 object-contain pixelated border-2 border-sky-400 bg-slate-900"
@@ -647,7 +651,11 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
                   </div>
                 </div>
                 <img
-                  src={assets.fighters[result.p2FighterId].portraitUrl}
+                  src={
+                    result.p2AltPalette
+                      ? assets.fighters[result.p2FighterId].portraitAltUrl
+                      : assets.fighters[result.p2FighterId].portraitUrl
+                  }
                   alt={p2Config.name}
                   referrerPolicy="no-referrer"
                   className="w-12 h-12 object-contain pixelated border-2 border-amber-400 bg-slate-900"
@@ -717,7 +725,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
       x: 410,
       y: fallbackGroundY,
       facing: 1,
-      isAltPalette: false,
+      isAltPalette: result.p1AltPalette ?? false,
       pose: result.winnerSlot === 2 ? 'KO' : 'VICTORY',
     },
     p2: result.p2FighterId
@@ -726,7 +734,8 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
           x: 870,
           y: fallbackGroundY,
           facing: -1,
-          isAltPalette: result.p2FighterId === result.p1FighterId,
+          isAltPalette:
+            result.p2AltPalette ?? result.p2FighterId === result.p1FighterId,
           pose: result.winnerSlot === 2 ? 'VICTORY' : 'KO',
         }
       : null,

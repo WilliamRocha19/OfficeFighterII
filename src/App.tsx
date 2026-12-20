@@ -33,6 +33,7 @@ import {
   NetworkManager,
   sanitizeRoomCode,
 } from './game/networkManager';
+import { hasNativeAltPalette } from './game/roster';
 import { sound } from './game/sound';
 import { loadAndProcessAssets } from './game/spriteProcessor';
 import {
@@ -41,6 +42,7 @@ import {
   CpuDifficulty,
   FfaRosterSlot,
   FighterId,
+  FighterPalette,
   GameAssets,
   GameMode,
   MatchHudState,
@@ -66,12 +68,35 @@ const FFA_REMATCH_CPU_POOL: FighterId[] = [
 function buildFfaOnlineRematchRoster(
   totalPlayers: number,
   humanSlots: number[],
-  humanPicks: Record<number, FighterId>
+  humanPicks: Record<number, FighterId>,
+  humanPalettes: Record<number, FighterPalette>
 ): FfaRosterSlot[] {
   const humanSet = new Set(humanSlots);
-  const counts = new Map<FighterId, number>();
-  const roster: FfaRosterSlot[] = [];
+  const usedVariants = new Map<FighterId, Set<number>>();
+  const claimVariant = (id: FighterId, preferred?: number): number => {
+    let taken = usedVariants.get(id);
+    if (!taken) {
+      taken = new Set<number>();
+      usedVariants.set(id, taken);
+    }
+    if (preferred !== undefined) {
+      if (!taken.has(preferred)) {
+        taken.add(preferred);
+        return preferred;
+      }
+      const alt = preferred === 1 ? 0 : 1;
+      if (!taken.has(alt)) {
+        taken.add(alt);
+        return alt;
+      }
+    }
+    let v = 0;
+    while (taken.has(v)) v++;
+    taken.add(v);
+    return v;
+  };
 
+  const assignedIds: FighterId[] = [];
   for (let slotId = 1; slotId <= totalPlayers; slotId++) {
     const isHuman = humanSet.has(slotId);
     const fighterId: FighterId = isHuman
@@ -79,12 +104,36 @@ function buildFfaOnlineRematchRoster(
       : (FFA_REMATCH_CPU_POOL[
           Math.floor(Math.random() * FFA_REMATCH_CPU_POOL.length)
         ] ?? 'will');
-    const colorVariant = counts.get(fighterId) ?? 0;
-    counts.set(fighterId, colorVariant + 1);
+    assignedIds.push(fighterId);
+  }
+
+  const slotVariants = new Map<number, number>();
+  for (let slotId = 1; slotId <= totalPlayers; slotId++) {
+    if (!humanSet.has(slotId)) continue;
+    const fighterId = assignedIds[slotId - 1];
+    const preferred = hasNativeAltPalette(fighterId)
+      ? (humanPalettes[slotId] ?? 'p1') === 'p2'
+        ? 1
+        : 0
+      : undefined;
+    slotVariants.set(slotId, claimVariant(fighterId, preferred));
+  }
+  for (let slotId = 1; slotId <= totalPlayers; slotId++) {
+    if (humanSet.has(slotId)) continue;
+    const fighterId = assignedIds[slotId - 1];
+    slotVariants.set(slotId, claimVariant(fighterId));
+  }
+
+  const roster: FfaRosterSlot[] = [];
+  for (let slotId = 1; slotId <= totalPlayers; slotId++) {
+    const isHuman = humanSet.has(slotId);
+    const fighterId = assignedIds[slotId - 1];
+    const colorVariant = slotVariants.get(slotId) ?? 0;
     roster.push({
       slotId,
       fighterId,
       colorVariant,
+      palette: colorVariant === 1 ? 'p2' : 'p1',
       isHuman,
       label: isHuman ? `P${slotId}` : 'CPU',
     });
@@ -179,6 +228,8 @@ export default function App() {
   const [ffaPlayerCount, setFfaPlayerCount] = useState<number>(4);
   const [p1Fighter, setP1Fighter] = useState<FighterId>('will');
   const [p2Fighter, setP2Fighter] = useState<FighterId | null>('paulo');
+  const [p1Palette, setP1Palette] = useState<FighterPalette>('p1');
+  const [p2Palette, setP2Palette] = useState<FighterPalette>('p1');
   const [selectedStage, setSelectedStage] = useState<StageId>('escritorio');
   const [matchSessionId, setMatchSessionId] = useState(0);
 
@@ -206,6 +257,9 @@ export default function App() {
   const [ffaTotalPlayers, setFfaTotalPlayers] = useState<number>(6);
   const [ffaHumanSlots, setFfaHumanSlots] = useState<number[]>([1]);
   const [ffaHumanPicks, setFfaHumanPicks] = useState<Record<number, FighterId>>({});
+  const [ffaHumanPalettes, setFfaHumanPalettes] = useState<
+    Record<number, FighterPalette>
+  >({});
   const [ffaOnlineRoster, setFfaOnlineRoster] = useState<FfaRosterSlot[] | null>(null);
   const [ffaOnlinePingMs, setFfaOnlinePingMs] = useState<number | null>(null);
   const [ffaHostDisconnected, setFfaHostDisconnected] = useState(false);
@@ -252,6 +306,10 @@ export default function App() {
   p1FighterRef.current = p1Fighter;
   const p2FighterRef = useRef(p2Fighter);
   p2FighterRef.current = p2Fighter;
+  const p1PaletteRef = useRef(p1Palette);
+  p1PaletteRef.current = p1Palette;
+  const p2PaletteRef = useRef(p2Palette);
+  p2PaletteRef.current = p2Palette;
   const selectedStageRef = useRef(selectedStage);
   selectedStageRef.current = selectedStage;
   const pausedControlsOpenRef = useRef(pausedControlsOpen);
@@ -396,6 +454,8 @@ export default function App() {
           modeRef.current === 'BONUS_2P' ? 'BONUS_2P' : 'PVP';
         const curP1 = p1FighterRef.current;
         const curP2 = p2FighterRef.current ?? 'paulo';
+        const curP1Pal = p1PaletteRef.current;
+        const curP2Pal = p2PaletteRef.current;
         const curStage = selectedStageRef.current;
 
         if (pkt.action === 'rematch') {
@@ -404,6 +464,8 @@ export default function App() {
             mode: curMode,
             p1FighterId: curP1,
             p2FighterId: curP2,
+            p1Palette: curP1Pal,
+            p2Palette: curP2Pal,
             stageId: curStage,
           });
           setMode(curMode);
@@ -417,6 +479,8 @@ export default function App() {
             mode: 'BONUS_2P',
             p1FighterId: curP1,
             p2FighterId: curP2,
+            p1Palette: curP1Pal,
+            p2Palette: curP2Pal,
             stageId: 'escritorio',
           });
           setMode('BONUS_2P');
@@ -444,6 +508,8 @@ export default function App() {
           setMode(pkt.mode);
           setP1Fighter(pkt.p1FighterId);
           setP2Fighter(pkt.p2FighterId);
+          setP1Palette(pkt.p1Palette ?? 'p1');
+          setP2Palette(pkt.p2Palette ?? 'p1');
           if (pkt.stageId) {
             setSelectedStage(pkt.stageId);
           }
@@ -503,6 +569,7 @@ export default function App() {
         );
         if (mySlot) {
           setP1Fighter(mySlot.fighterId);
+          setP1Palette(mySlot.palette ?? (mySlot.colorVariant === 1 ? 'p2' : 'p1'));
         }
         setMatchResult(null);
         setHudState(null);
@@ -515,6 +582,7 @@ export default function App() {
         setFfaTotalPlayers(pkt.totalPlayers);
         setFfaHumanSlots(pkt.humanSlots);
         setFfaHumanPicks({});
+        setFfaHumanPalettes({});
         setFfaOnlineRoster(null);
         setMatchResult(null);
         setHudState(null);
@@ -691,6 +759,7 @@ export default function App() {
     setFfaMySlotId(1);
     setFfaHumanSlots([1]);
     setFfaHumanPicks({});
+    setFfaHumanPalettes({});
     setFfaOnlineRoster(null);
     setFfaOnlinePingMs(null);
     setFfaHostDisconnected(false);
@@ -731,6 +800,7 @@ export default function App() {
           stageId: selectedStage,
           cpuDifficulty,
           p1Fighter,
+          p1Palette,
           playerCount: isFfaOnlineMatch ? ffaTotalPlayers : ffaPlayerCount,
           input,
           online:
@@ -758,6 +828,8 @@ export default function App() {
           cpuDifficulty,
           p1Fighter,
           p2Fighter,
+          p1Palette,
+          p2Palette,
           input,
           online: onlineRole ? { role: onlineRole, net } : null,
           onHudUpdate: (snapshot) => {
@@ -839,7 +911,9 @@ export default function App() {
     net,
     onlineRole,
     p1Fighter,
+    p1Palette,
     p2Fighter,
+    p2Palette,
     screen,
     selectedStage,
   ]);
@@ -885,6 +959,7 @@ export default function App() {
     setFfaOnlinePingMs(null);
     setFfaOnlineRoster(null);
     setFfaHumanPicks({});
+    setFfaHumanPalettes({});
     setScreen('FFA_ONLINE_LOBBY');
   }, [net]);
 
@@ -912,6 +987,7 @@ export default function App() {
       setFfaHumanSlots(humanSlots);
       setFfaMySlotId(mySlotId);
       setFfaHumanPicks({});
+      setFfaHumanPalettes({});
       setFfaOnlineRoster(null);
       setFfaHostDisconnected(false);
       setPendingFfaInviteCode(null);
@@ -923,9 +999,16 @@ export default function App() {
   );
 
   const handleConfirmFighters = useCallback(
-    (p1: FighterId, p2: FighterId | null) => {
+    (
+      p1: FighterId,
+      p2: FighterId | null,
+      nextP1Palette: FighterPalette,
+      nextP2Palette: FighterPalette
+    ) => {
       setP1Fighter(p1);
       setP2Fighter(p2);
+      setP1Palette(nextP1Palette);
+      setP2Palette(nextP2Palette);
       setMatchResult(null);
       setHudState(null);
       // Bonus Kwid modes skip Stage Select and go straight to arena_kwid.jpg
@@ -939,13 +1022,22 @@ export default function App() {
     [mode]
   );
 
-  const handleConfirmStage = useCallback((stageId: StageId) => {
-    setSelectedStage(stageId);
-    setMatchResult(null);
-    setHudState(null);
-    setMatchSessionId((id) => id + 1);
-    setScreen('PLAYING');
-  }, []);
+  const handleConfirmStage = useCallback(
+    (
+      stageId: StageId,
+      syncP1Palette?: FighterPalette,
+      syncP2Palette?: FighterPalette
+    ) => {
+      setSelectedStage(stageId);
+      if (syncP1Palette) setP1Palette(syncP1Palette);
+      if (syncP2Palette) setP2Palette(syncP2Palette);
+      setMatchResult(null);
+      setHudState(null);
+      setMatchSessionId((id) => id + 1);
+      setScreen('PLAYING');
+    },
+    []
+  );
 
   const handleRematch = useCallback(() => {
     if (mode === 'FFA_ONLINE' && ffaOnlineRole === 'host') {
@@ -953,7 +1045,8 @@ export default function App() {
       const nextRoster = buildFfaOnlineRematchRoster(
         ffaTotalPlayers,
         activeHumans,
-        ffaHumanPicks
+        ffaHumanPicks,
+        ffaHumanPalettes
       );
       ffaNet.broadcast({
         type: 'ffa_start',
@@ -977,6 +1070,8 @@ export default function App() {
         mode: subMode,
         p1FighterId: p1Fighter,
         p2FighterId: p2Fighter ?? 'paulo',
+        p1Palette,
+        p2Palette,
         stageId: selectedStage,
       });
       setMatchResult(null);
@@ -995,6 +1090,7 @@ export default function App() {
     setScreen('PLAYING');
   }, [
     cpuDifficulty,
+    ffaHumanPalettes,
     ffaHumanPicks,
     ffaNet,
     ffaOnlineRole,
@@ -1003,7 +1099,9 @@ export default function App() {
     net,
     onlineRole,
     p1Fighter,
+    p1Palette,
     p2Fighter,
+    p2Palette,
     selectedStage,
   ]);
 
@@ -1014,6 +1112,8 @@ export default function App() {
         mode: 'BONUS_2P',
         p1FighterId: p1Fighter,
         p2FighterId: p2Fighter ?? 'paulo',
+        p1Palette,
+        p2Palette,
         stageId: 'escritorio',
       });
       setMode('BONUS_2P');
@@ -1033,7 +1133,7 @@ export default function App() {
     setHudState(null);
     setMatchSessionId((id) => id + 1);
     setScreen('PLAYING');
-  }, [mode, net, onlineRole, p1Fighter, p2Fighter]);
+  }, [mode, net, onlineRole, p1Fighter, p1Palette, p2Fighter, p2Palette]);
 
   const handleChangeFightersFromVictory = useCallback(() => {
     if (mode === 'FFA_ONLINE' && ffaOnlineRole === 'host') {
@@ -1046,6 +1146,7 @@ export default function App() {
       });
       setFfaHumanSlots(activeHumans);
       setFfaHumanPicks({});
+      setFfaHumanPalettes({});
       setFfaOnlineRoster(null);
       setMatchResult(null);
       setHudState(null);
@@ -1222,14 +1323,17 @@ export default function App() {
             totalPlayers: ffaTotalPlayers,
             humanSlots: ffaHumanSlots,
             pingMs: ffaOnlinePingMs,
-            onHostAllConfirmed: (picks, activeHumans) => {
+            onHostAllConfirmed: (picks, activeHumans, palettes) => {
               setFfaHumanPicks(picks);
+              setFfaHumanPalettes(palettes);
               setFfaHumanSlots(activeHumans);
               if (picks[1]) setP1Fighter(picks[1]);
+              if (palettes[1]) setP1Palette(palettes[1]);
               setScreen('STAGE_SELECT');
             },
-            onGuestProceedStageSelect: (myFighterId, activeHumans) => {
+            onGuestProceedStageSelect: (myFighterId, activeHumans, myPalette) => {
               setP1Fighter(myFighterId);
+              setP1Palette(myPalette);
               setFfaHumanSlots(activeHumans);
               setScreen('STAGE_SELECT');
             },
@@ -1256,13 +1360,19 @@ export default function App() {
             totalPlayers: ffaTotalPlayers,
             humanSlots: ffaHumanSlots,
             humanPicks: ffaHumanPicks,
+            humanPalettes: ffaHumanPalettes,
             pingMs: ffaOnlinePingMs,
             onResolvedStart: (stageId, roster, total) => {
               setSelectedStage(stageId);
               setFfaOnlineRoster(roster);
               setFfaTotalPlayers(total);
               const mySlot = roster.find((r) => r.slotId === ffaMySlotId);
-              if (mySlot) setP1Fighter(mySlot.fighterId);
+              if (mySlot) {
+                setP1Fighter(mySlot.fighterId);
+                setP1Palette(
+                  mySlot.palette ?? (mySlot.colorVariant === 1 ? 'p2' : 'p1')
+                );
+              }
               if (ffaOnlineRole === 'guest') {
                 setMatchResult(null);
                 setHudState(null);
@@ -1279,6 +1389,7 @@ export default function App() {
           }
         : null,
     [
+      ffaHumanPalettes,
       ffaHumanPicks,
       ffaHumanSlots,
       ffaMySlotId,
@@ -1493,6 +1604,8 @@ export default function App() {
                 mode={mode}
                 p1Fighter={p1Fighter}
                 p2Fighter={p2Fighter}
+                p1Palette={p1Palette}
+                p2Palette={p2Palette}
                 assets={assets}
                 cpuDifficulty={cpuDifficulty}
                 ffaPlayerCount={

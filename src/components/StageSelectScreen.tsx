@@ -4,8 +4,10 @@ import { BackCornerButton, TopCornerControls } from './TopCornerControls';
 import {
   getFighterConfig,
   getStageConfig,
+  hasNativeAltPalette,
   pickRandomStageId,
   PLAYABLE_STAGE_IDS,
+  resolveMatchPalettes,
   STAGES_LIST,
 } from '../game/roster';
 import { sound } from '../game/sound';
@@ -15,6 +17,7 @@ import {
   FFA_KO_TARGET,
   FfaRosterSlot,
   FighterId,
+  FighterPalette,
   GameAssets,
   GameMode,
   OnlineRole,
@@ -32,6 +35,7 @@ export interface FfaOnlineStageSession {
   totalPlayers: number;
   humanSlots: number[];
   humanPicks: Record<number, FighterId>;
+  humanPalettes: Record<number, FighterPalette>;
   pingMs: number | null;
   onResolvedStart: (
     stageId: StageId,
@@ -47,23 +51,71 @@ const FFA_CPU_POOL: FighterId[] = ['will', 'gabriel', 'caio', 'paulo', 'edgar', 
 function buildFfaOnlineRoster(
   totalPlayers: number,
   humanSlots: number[],
-  humanPicks: Record<number, FighterId>
+  humanPicks: Record<number, FighterId>,
+  humanPalettes: Record<number, FighterPalette>
 ): FfaRosterSlot[] {
   const humanSet = new Set(humanSlots);
-  const counts = new Map<FighterId, number>();
-  const roster: FfaRosterSlot[] = [];
+  const usedVariants = new Map<FighterId, Set<number>>();
+  const claimVariant = (id: FighterId, preferred?: number): number => {
+    let taken = usedVariants.get(id);
+    if (!taken) {
+      taken = new Set<number>();
+      usedVariants.set(id, taken);
+    }
+    if (preferred !== undefined) {
+      if (!taken.has(preferred)) {
+        taken.add(preferred);
+        return preferred;
+      }
+      const alt = preferred === 1 ? 0 : 1;
+      if (!taken.has(alt)) {
+        taken.add(alt);
+        return alt;
+      }
+    }
+    let v = 0;
+    while (taken.has(v)) v++;
+    taken.add(v);
+    return v;
+  };
 
+  // Pre-assign fighter IDs and reserve human palettes first so CPUs never steal a human's chosen costume
+  const assignedIds: FighterId[] = [];
   for (let slotId = 1; slotId <= totalPlayers; slotId++) {
     const isHuman = humanSet.has(slotId);
     const fighterId: FighterId = isHuman
       ? (humanPicks[slotId] ?? 'will')
       : (FFA_CPU_POOL[Math.floor(Math.random() * FFA_CPU_POOL.length)] ?? 'will');
-    const colorVariant = counts.get(fighterId) ?? 0;
-    counts.set(fighterId, colorVariant + 1);
+    assignedIds.push(fighterId);
+  }
+
+  const slotVariants = new Map<number, number>();
+  for (let slotId = 1; slotId <= totalPlayers; slotId++) {
+    if (!humanSet.has(slotId)) continue;
+    const fighterId = assignedIds[slotId - 1];
+    const preferred = hasNativeAltPalette(fighterId)
+      ? (humanPalettes[slotId] ?? 'p1') === 'p2'
+        ? 1
+        : 0
+      : undefined;
+    slotVariants.set(slotId, claimVariant(fighterId, preferred));
+  }
+  for (let slotId = 1; slotId <= totalPlayers; slotId++) {
+    if (humanSet.has(slotId)) continue;
+    const fighterId = assignedIds[slotId - 1];
+    slotVariants.set(slotId, claimVariant(fighterId));
+  }
+
+  const roster: FfaRosterSlot[] = [];
+  for (let slotId = 1; slotId <= totalPlayers; slotId++) {
+    const isHuman = humanSet.has(slotId);
+    const fighterId = assignedIds[slotId - 1];
+    const colorVariant = slotVariants.get(slotId) ?? 0;
     roster.push({
       slotId,
       fighterId,
       colorVariant,
+      palette: colorVariant === 1 ? 'p2' : 'p1',
       isHuman,
       label: isHuman ? `P${slotId}` : 'CPU',
     });
@@ -75,9 +127,15 @@ interface StageSelectScreenProps {
   mode: GameMode;
   p1Fighter: FighterId;
   p2Fighter: FighterId | null;
+  p1Palette?: FighterPalette;
+  p2Palette?: FighterPalette;
   assets: GameAssets;
   cpuDifficulty: CpuDifficulty;
-  onConfirmStage: (stageId: StageId) => void;
+  onConfirmStage: (
+    stageId: StageId,
+    p1Palette?: FighterPalette,
+    p2Palette?: FighterPalette
+  ) => void;
   onBack: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -96,6 +154,8 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   mode,
   p1Fighter,
   p2Fighter,
+  p1Palette = 'p1',
+  p2Palette = 'p1',
   assets,
   cpuDifficulty,
   onConfirmStage,
@@ -204,7 +264,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         setIsLocked(true);
         setFlashKey((k) => k + 1);
         sound.selectConfirm();
-        onConfirmStage(finalStage);
+        onConfirmStage(finalStage, pkt.p1Palette, pkt.p2Palette);
       }
     });
     return off;
@@ -263,7 +323,8 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           const roster = buildFfaOnlineRoster(
             ffaOnlineSession.totalPlayers,
             activeHumans,
-            ffaOnlineSession.humanPicks
+            ffaOnlineSession.humanPicks,
+            ffaOnlineSession.humanPalettes
           );
           ffaOnlineSession.net.broadcast({
             type: 'ffa_start',
@@ -285,6 +346,8 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
             mode: subMode,
             p1FighterId: p1Fighter,
             p2FighterId: p2Fighter ?? 'paulo',
+            p1Palette,
+            p2Palette,
             stageId: resolvedStageId,
           });
         }
@@ -301,7 +364,9 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
       onConfirmStage,
       onlineSession,
       p1Fighter,
+      p1Palette,
       p2Fighter,
+      p2Palette,
     ]
   );
 
@@ -526,7 +591,12 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
   const p1Cfg = getFighterConfig(p1Fighter);
   const p2Id: FighterId = p2Fighter ?? (p1Fighter === 'will' ? 'paulo' : 'will');
   const p2Cfg = getFighterConfig(p2Id);
-  const isMirror = p1Fighter === p2Id;
+  const { p1Alt: p1ChipAlt, p2Alt: p2ChipAlt } = resolveMatchPalettes(
+    p1Fighter,
+    isAnyFfa ? null : p2Id,
+    p1Palette,
+    p2Palette
+  );
 
   const pingVal = isFfaOnline
     ? (ffaOnlineSession?.pingMs ?? null)
@@ -617,7 +687,11 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           {/* P1 Selected Fighter Mini Chip */}
           <div className="flex items-center gap-2.5 bg-[#090d1c] border-[3px] border-sky-400 px-3 py-1.5 shadow-[4px_4px_0_#000]">
             <img
-              src={assets.fighters[p1Fighter].portraitUrl}
+              src={
+                p1ChipAlt
+                  ? assets.fighters[p1Fighter].portraitAltUrl
+                  : assets.fighters[p1Fighter].portraitUrl
+              }
               alt={p1Cfg.name}
               referrerPolicy="no-referrer"
               className="w-10 h-10 object-contain pixelated bg-[#050814] border-2 border-slate-600"
@@ -666,7 +740,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
             <div className="flex items-center gap-2.5 flex-row-reverse bg-[#090d1c] border-[3px] border-red-500 px-3 py-1.5 shadow-[4px_4px_0_#000]">
               <img
                 src={
-                  isMirror
+                  p2ChipAlt
                     ? assets.fighters[p2Id].portraitAltUrl
                     : assets.fighters[p2Id].portraitUrl
                 }

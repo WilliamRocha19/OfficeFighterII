@@ -104,7 +104,8 @@ export type SfxEventName =
   | 'miguelCodeSolo'
   | 'miguelCaffeineCap'
   | 'miguelCaffeineAura'
-  | 'miguelCaffeinePunch';
+  | 'miguelCaffeinePunch'
+  | 'superArmor';
 
 export interface NetP2InputPacket {
   type: 'p2_input';
@@ -118,6 +119,8 @@ export interface NetP2InputPacket {
   special: boolean;
 }
 
+export type FighterPalette = 'p1' | 'p2';
+
 export interface NetSelectStatePacket {
   type: 'select_state';
   role: 'p1' | 'p2';
@@ -125,6 +128,7 @@ export interface NetSelectStatePacket {
   row: number;
   confirmed: boolean;
   fighterId: FighterId | null;
+  palette?: FighterPalette;
 }
 
 export interface NetStageSelectStatePacket {
@@ -139,6 +143,8 @@ export interface NetStartMatchPacket {
   mode: OnlineSubMode;
   p1FighterId: FighterId;
   p2FighterId: FighterId;
+  p1Palette?: FighterPalette;
+  p2Palette?: FighterPalette;
   stageId?: StageId;
 }
 
@@ -157,6 +163,7 @@ export interface NetFighterState {
   score: number;
   combo: number;
   hitFlash: number;
+  armorFlash?: number;
   scaleX: number;
   scaleY: number;
   spin?: number;
@@ -256,6 +263,8 @@ export type NetPacket =
       mode: OnlineSubMode;
       p1FighterId: FighterId;
       p2FighterId: FighterId;
+      p1Palette?: FighterPalette;
+      p2Palette?: FighterPalette;
     }
   | NetStageSelectStatePacket
   | NetStartMatchPacket
@@ -272,6 +281,7 @@ export interface FfaRosterSlot {
   slotId: number; // 1..8
   fighterId: FighterId;
   colorVariant: number; // 0, 1, 2...
+  palette?: FighterPalette;
   isHuman: boolean;
   label: string; // 'P1'..'P8' or 'CPU'
 }
@@ -309,6 +319,7 @@ export type NetFfaFighterTuple = [
   number, // 15: hitFlash
   boolean, // 16: isHuman
   string, // 17: label ('P1'..'P8' | 'CPU')
+  number?, // 18: armorFlash (Super Armor golden-white hit flash)
 ];
 
 export interface NetFfaVfxItem {
@@ -404,6 +415,7 @@ export type FfaNetPacket =
       slotId: number;
       fighterId: FighterId | null;
       confirmed: boolean;
+      palette?: FighterPalette;
     }
   | {
       type: 'ffa_picks_status';
@@ -555,6 +567,7 @@ export interface MoveSpec {
   knockbackY: number;
   hitstop: number; // seconds
   hitstun: number; // seconds
+  blockstun: number; // seconds
   meterGainHit: number;
   meterGainBlock: number;
   isHeavy?: boolean;
@@ -696,6 +709,8 @@ export interface MatchResult {
   p2Score: number;
   p1FighterId: FighterId;
   p2FighterId: FighterId | null;
+  p1AltPalette?: boolean;
+  p2AltPalette?: boolean;
   grade: 'S' | 'A' | 'B' | 'C';
   finalScene?: VictorySceneSnapshot;
   // Free-For-All fields

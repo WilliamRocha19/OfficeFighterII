@@ -141,6 +141,12 @@ class RetroSoundEngine {
     this.playTone(420, 220, 0.09, 'square', 0.09);
   }
 
+  public paletteSwap(): void {
+    // Crisp 90s arcade CPS-2 costume/color swap blip
+    this.playTone(620, 930, 0.055, 'square', 0.1, 0);
+    this.playTone(930, 1320, 0.065, 'triangle', 0.11, 0.035);
+  }
+
   public selectLocked(): void {
     // Classic arcade denied buzzer when attempting to lock a '?' slot
     this.playTone(160, 120, 0.09, 'sawtooth', 0.16, 0);
@@ -477,6 +483,48 @@ class RetroSoundEngine {
     this.playNoise(0.14, 0.28, 'bandpass', 2600, 380, 0, 1.1);
   }
 
+  public superArmorHit(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    // Dry metallic clang (inharmonic square + triangle ring)
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    const gain2 = ctx.createGain();
+    osc1.type = 'square';
+    osc2.type = 'triangle';
+    osc1.frequency.setValueAtTime(920, t);
+    osc1.frequency.exponentialRampToValueAtTime(340, t + 0.085);
+    osc2.frequency.setValueAtTime(1420, t);
+    osc2.frequency.exponentialRampToValueAtTime(590, t + 0.095);
+
+    gain1.gain.setValueAtTime(0.18, t);
+    gain1.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+    gain2.gain.setValueAtTime(0.14, t);
+    gain2.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+
+    osc1.connect(gain1).connect(ctx.destination);
+    osc2.connect(gain2).connect(ctx.destination);
+    osc1.start(t);
+    osc2.start(t);
+    osc1.stop(t + 0.1);
+    osc2.stop(t + 0.115);
+
+    // Heavy dull armor thud beneath the clang
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(165, t);
+    thud.frequency.exponentialRampToValueAtTime(58, t + 0.08);
+    thudGain.gain.setValueAtTime(0.24, t);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+    thud.connect(thudGain).connect(ctx.destination);
+    thud.start(t);
+    thud.stop(t + 0.09);
+  }
+
   public playByName(name: SfxEventName): void {
     switch (name) {
       case 'whiff':
@@ -592,6 +640,9 @@ class RetroSoundEngine {
         break;
       case 'miguelCaffeinePunch':
         this.miguelCaffeinePunch();
+        break;
+      case 'superArmor':
+        this.superArmorHit();
         break;
     }
   }

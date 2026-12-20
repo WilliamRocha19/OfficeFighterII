@@ -1,7 +1,7 @@
 import { FighterAI } from './ai';
 import { InputManager, PlayerInputState } from './input';
 import { NetworkManager } from './networkManager';
-import { getFighterConfig, getStageConfig } from './roster';
+import { getFighterConfig, getStageConfig, resolveMatchPalettes } from './roster';
 import { sound } from './sound';
 import {
   CANVAS_HEIGHT,
@@ -10,6 +10,7 @@ import {
   FighterAction,
   FighterConfig,
   FighterId,
+  FighterPalette,
   GameAssets,
   GameMode,
   KWID_GROUND_Y,
@@ -33,7 +34,7 @@ const ROUND_TIME_BONUS = 40;
 const NORMAL_1V1_HP_MULT = 1.5;
 const TENTH_HOUR_FREEZE_DURATION = 1.3;
 const TENTH_HOUR_PULSE_DURATION = 0.16;
-const COMBO_CANCEL_WINDOW = 0.26;
+const COMBO_CANCEL_WINDOW = 0.24;
 const MAX_FIGHTER_SEPARATION = 1120;
 
 interface RuntimeFighter {
@@ -85,6 +86,8 @@ interface RuntimeFighter {
   caffeineAuraPlayed: boolean;
 
   // Hit & combo tracking
+  superArmor: boolean;
+  armorFlashTimer: number;
   hitFlashTimer: number;
   comboCount: number;
   comboResetTimer: number;
@@ -482,6 +485,8 @@ export interface EngineInitOptions {
   cpuDifficulty?: CpuDifficulty;
   p1Fighter: FighterId;
   p2Fighter: FighterId | null;
+  p1Palette?: FighterPalette;
+  p2Palette?: FighterPalette;
   input: InputManager;
   onHudUpdate: (hud: MatchHudState) => void;
   onMatchFinish: (result: MatchResult) => void;
@@ -497,6 +502,8 @@ export class OfficeFighterEngine {
   private assets: GameAssets;
   private mode: GameMode;
   private stageId: StageId;
+  private p1Palette: FighterPalette;
+  private p2Palette: FighterPalette;
   private input: InputManager;
   private ai: FighterAI;
 
@@ -576,6 +583,8 @@ export class OfficeFighterEngine {
     this.assets = opts.assets;
     this.mode = opts.mode;
     this.stageId = opts.stageId;
+    this.p1Palette = opts.p1Palette ?? 'p1';
+    this.p2Palette = opts.p2Palette ?? 'p1';
     this.input = opts.input;
     this.ai = new FighterAI(opts.cpuDifficulty ?? 'medio');
     this.onHudUpdate = opts.onHudUpdate;
@@ -815,6 +824,8 @@ export class OfficeFighterEngine {
       caffeinePunchStep: 0,
       caffeineStepHitDone: false,
       caffeineAuraPlayed: false,
+      superArmor: false,
+      armorFlashTimer: 0,
       hitFlashTimer: 0,
       comboCount: 0,
       comboResetTimer: 0,
@@ -828,21 +839,31 @@ export class OfficeFighterEngine {
 
   private setupMatch(p1Id: FighterId, p2Id: FighterId | null): void {
     const isBonus = this.mode === 'BONUS_1P' || this.mode === 'BONUS_2P';
-    const isMirror = !isBonus && p2Id === p1Id;
+    const hasP2 =
+      this.mode === 'ARCADE_CPU' ||
+      this.mode === 'PVP' ||
+      this.mode === 'BONUS_2P';
+    const actualP2 = hasP2
+      ? (p2Id ?? (p1Id === 'will' ? 'paulo' : 'will'))
+      : null;
+    const { p1Alt, p2Alt } = resolveMatchPalettes(
+      p1Id,
+      actualP2,
+      this.p1Palette,
+      this.p2Palette
+    );
 
-    this.p1 = this.createFighter(1, p1Id, false, false);
+    this.p1 = this.createFighter(1, p1Id, false, p1Alt);
 
     if (this.mode === 'ARCADE_CPU' || this.mode === 'PVP') {
-      const actualP2 = p2Id ?? (p1Id === 'will' ? 'paulo' : 'will');
       this.p2 = this.createFighter(
         2,
-        actualP2,
+        actualP2!,
         this.mode === 'ARCADE_CPU',
-        isMirror
+        p2Alt
       );
     } else if (this.mode === 'BONUS_2P') {
-      const actualP2 = p2Id ?? (p1Id === 'will' ? 'paulo' : 'will');
-      this.p2 = this.createFighter(2, actualP2, false, actualP2 === p1Id);
+      this.p2 = this.createFighter(2, actualP2!, false, p2Alt);
     } else {
       this.p2 = null;
     }
@@ -949,6 +970,8 @@ export class OfficeFighterEngine {
     f.canCancelWindow = 0;
     f.chainPunchCount = 0;
     f.crouchKickActive = false;
+    f.superArmor = false;
+    f.armorFlashTimer = 0;
     f.hitFlashTimer = 0;
     f.comboCount = 0;
     f.comboResetTimer = 0;
@@ -1073,6 +1096,10 @@ export class OfficeFighterEngine {
       score: f.score,
       combo: f.comboCount,
       hitFlash: Math.round(f.hitFlashTimer * 100) / 100,
+      armorFlash:
+        f.armorFlashTimer > 0.005
+          ? Math.round(f.armorFlashTimer * 100) / 100
+          : undefined,
       scaleX: Math.round(f.scaleX * 100) / 100,
       scaleY: Math.round(f.scaleY * 100) / 100,
       spin:
@@ -1467,6 +1494,8 @@ export class OfficeFighterEngine {
     f.score = netF.score;
     f.comboCount = netF.combo;
     f.hitFlashTimer = netF.hitFlash;
+    f.armorFlashTimer = netF.armorFlash ?? 0;
+    f.superArmor = f.action === 'SPECIAL_2' && f.hp > 0;
     f.scaleX = netF.scaleX;
     f.scaleY = netF.scaleY;
     f.spinAngle = netF.spin ?? 0;
@@ -1597,6 +1626,12 @@ export class OfficeFighterEngine {
     }
     if (this.tenthHourPulseFlash > 0) {
       this.tenthHourPulseFlash = Math.max(0, this.tenthHourPulseFlash - dt);
+    }
+    if (this.p1.armorFlashTimer > 0) {
+      this.p1.armorFlashTimer = Math.max(0, this.p1.armorFlashTimer - dt);
+    }
+    if (this.p2 && this.p2.armorFlashTimer > 0) {
+      this.p2.armorFlashTimer = Math.max(0, this.p2.armorFlashTimer - dt);
     }
 
     this.updateAmbientMotes(dt);
@@ -1910,7 +1945,11 @@ export class OfficeFighterEngine {
     const rightBound = this.getStageRightBound();
 
     f.actionTimer += dt;
+    f.superArmor = this.hasSuperArmor(f);
     if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
+    if (f.armorFlashTimer > 0) {
+      f.armorFlashTimer = Math.max(0, f.armorFlashTimer - dt);
+    }
     if (f.canCancelWindow > 0) {
       f.canCancelWindow = Math.max(0, f.canCancelWindow - dt);
     }
@@ -2154,13 +2193,13 @@ export class OfficeFighterEngine {
       // Apply knockback / air physics during busy state
       this.applyPhysics(f, dt, f.action === 'HURT' ? 1400 : 1900);
 
-      // Arcade Hit-Cancel & Special-Cancel window (~260ms after connecting a normal hit — NEVER on whiff!)
+      // Arcade Hit-Cancel & Special-Cancel window (~240ms after connecting a normal hit — NEVER on whiff!)
       if (
-        (f.action === 'PUNCH' || f.action === 'KICK') &&
+        (f.action === 'PUNCH' || f.action === 'KICK' || f.action === 'HEAVY') &&
         f.moveHasHit &&
         f.canCancelWindow > 0
       ) {
-        // 1. Special Cancel (PUNCH, KICK, or Agachado+KICK -> Special 1 / Super)
+        // 1. Special Cancel (PUNCH, KICK, Agachado+KICK, or HEAVY -> Special 1 / Super)
         if (f.grounded && f.meter >= 100 && InputManager.isSuperRequested(inp)) {
           this.triggerSuperSpecial(f);
           return;
@@ -2277,7 +2316,11 @@ export class OfficeFighterEngine {
       f.canCancelWindow = 0;
     }
     f.actionTimer += dt;
+    f.superArmor = this.hasSuperArmor(f);
     if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
+    if (f.armorFlashTimer > 0) {
+      f.armorFlashTimer = Math.max(0, f.armorFlashTimer - dt);
+    }
     f.scaleX += (1 - f.scaleX) * Math.min(1, dt * 14);
     f.scaleY += (1 - f.scaleY) * Math.min(1, dt * 14);
     this.applyPhysics(f, dt, 1200);
@@ -2602,6 +2645,7 @@ export class OfficeFighterEngine {
   private triggerSuperSpecial(f: RuntimeFighter): void {
     f.meter = 0;
     f.action = 'SPECIAL_2';
+    f.superArmor = true;
     f.actionTimer = 0;
     f.moveHasHit = false;
     f.alreadyHitIds.clear();
@@ -3079,18 +3123,12 @@ export class OfficeFighterEngine {
         : attacker.y - spec.reachYBottom + (attacker.grounded ? 35 : 65),
     };
 
-    // Ensure enough hit-stun & controlled pushback on PUNCH/KICK so arcade chains connect as true combos!
-    const effectiveHitstun =
-      attacker.action === 'PUNCH'
-        ? Math.max(spec.hitstun, 0.32)
-        : attacker.action === 'KICK'
-          ? Math.max(spec.hitstun, 0.36)
-          : spec.hitstun;
+    // Authentic CPS-2 / SFA3 frame timings (snappy isolated recovery + responsive ~240ms hit-cancel chains)
     const effectiveKnockbackX =
       attacker.action === 'PUNCH'
-        ? Math.min(spec.knockbackX, 118)
+        ? Math.min(spec.knockbackX, 112)
         : attacker.action === 'KICK'
-          ? Math.min(spec.knockbackX, 148)
+          ? Math.min(spec.knockbackX, 142)
           : spec.knockbackX;
 
     const outcome = this.applyAttackBoxToTargets(attacker, box, {
@@ -3098,7 +3136,8 @@ export class OfficeFighterEngine {
       knockbackX: effectiveKnockbackX,
       knockbackY: spec.knockbackY,
       hitstop: spec.hitstop,
-      hitstun: effectiveHitstun,
+      hitstun: spec.hitstun,
+      blockstun: spec.blockstun,
       isHeavy: !!spec.isHeavy,
       isSpecial: false,
       meterGainHit: spec.meterGainHit,
@@ -3113,10 +3152,12 @@ export class OfficeFighterEngine {
 
     if (outcome !== 'none') {
       attacker.moveHasHit = true;
-      // Open ~260ms hit-cancel window ONLY when PUNCH or KICK connects cleanly (never on whiff!)
+      // Open ~240ms hit-cancel window ONLY when PUNCH, KICK, or HEAVY connects cleanly (never on whiff!)
       if (
         outcome === 'hit' &&
-        (attacker.action === 'PUNCH' || attacker.action === 'KICK')
+        (attacker.action === 'PUNCH' ||
+          attacker.action === 'KICK' ||
+          attacker.action === 'HEAVY')
       ) {
         attacker.canCancelWindow = COMBO_CANCEL_WINDOW;
       }
@@ -3130,9 +3171,15 @@ export class OfficeFighterEngine {
     return 0.55;
   }
 
+  private hasSuperArmor(f: RuntimeFighter): boolean {
+    return f.action === 'SPECIAL_2' && f.hp > 0;
+  }
+
   private forceFighterKO(defender: RuntimeFighter, pushDir: 1 | -1): void {
     defender.hp = 0;
     defender.action = 'KO';
+    defender.superArmor = false;
+    defender.armorFlashTimer = 0;
     defender.actionTimer = 0;
     defender.actionDuration = 0;
     defender.canCancelWindow = 0;
@@ -3161,6 +3208,7 @@ export class OfficeFighterEngine {
       knockbackY: number;
       hitstop: number;
       hitstun: number;
+      blockstun?: number;
       isHeavy: boolean;
       isSpecial: boolean;
       meterGainHit?: number;
@@ -3287,6 +3335,7 @@ export class OfficeFighterEngine {
       knockbackY: number;
       hitstop: number;
       hitstun: number;
+      blockstun?: number;
       isHeavy: boolean;
       isSpecial: boolean;
       meterGainHit?: number;
@@ -3350,9 +3399,12 @@ export class OfficeFighterEngine {
         return 'hit';
       }
 
+      const blockstunDuration =
+        hitInfo.blockstun ??
+        (hitInfo.isHeavy ? 0.21 : hitInfo.isSpecial ? 0.17 : 0.135);
       defender.action = 'GUARD';
       defender.actionTimer = 0;
-      defender.actionDuration = 0.22;
+      defender.actionDuration = blockstunDuration;
       defender.vx = pushDir * 85; // Tiny block pushback only
       defender.meter = Math.min(100, defender.meter + 8);
       if (!hitInfo.isSpecial) {
@@ -3362,7 +3414,10 @@ export class OfficeFighterEngine {
         );
       }
 
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.04);
+      this.hitstopTimer = Math.max(
+        this.hitstopTimer,
+        Math.min(hitInfo.hitstop, hitInfo.isHeavy ? 0.075 : 0.05)
+      );
       this.playSfx('block');
 
       this.vfxList.push({
@@ -3380,6 +3435,61 @@ export class OfficeFighterEngine {
       return 'block';
     }
 
+    // SUPER ARMOR (all 8 fighters during 100% Super SPECIAL_2):
+    // Uninterruptible (no hitStun, no knockback, no cancel!), takes 50% damage, golden-white ~105ms flash + metallic clang SFX.
+    // Exception: if reduced damage drops hp <= 0, fighter immediately falls into K.O. normally!
+    if (this.hasSuperArmor(defender)) {
+      const armorDamage = Math.max(1, Math.round(hitInfo.damage * 0.5));
+      defender.hp = Math.max(0, defender.hp - armorDamage);
+      attacker.score += armorDamage * 30;
+      if (!hitInfo.isSpecial) {
+        attacker.meter = Math.min(
+          100,
+          attacker.meter + (hitInfo.meterGainHit ?? 9)
+        );
+      }
+
+      if (defender.hp <= 0) {
+        this.forceFighterKO(defender, pushDir);
+        this.playSfx('heavy');
+        this.vfxList.push({
+          id: this.nextVfxId++,
+          kind: 'HIT_SPARK',
+          x: sparkX,
+          y: sparkY,
+          age: 0,
+          duration: 0.175,
+          scale: 1.35,
+          rotation: Math.random() * Math.PI * 2,
+        });
+        this.spawnHitParticles(sparkX, sparkY, hitInfo.hitType, pushDir);
+        this.emitHud(true);
+        return 'hit';
+      }
+
+      // Absorbed by Super Armor — keep Super animation & velocity 100% uninterrupted!
+      defender.armorFlashTimer = 0.105;
+      this.hitstopTimer = Math.max(
+        this.hitstopTimer,
+        Math.min(hitInfo.hitstop, 0.045)
+      );
+      this.triggerShake(0.09, 4);
+      this.playSfx('superArmor');
+      this.vfxList.push({
+        id: this.nextVfxId++,
+        kind: 'HIT_SPARK',
+        x: sparkX,
+        y: sparkY,
+        age: 0,
+        duration: 0.15,
+        scale: 1.05,
+        rotation: Math.random() * Math.PI * 2,
+      });
+      this.spawnHitParticles(sparkX, sparkY, 'superArmor', pushDir);
+      this.emitHud(false);
+      return 'hit';
+    }
+
     // Clean hit! Track true combo chain + progressive damage scaling (100% / 85% / 70% / 55%)
     const continuingTrueCombo =
       defender.action === 'HURT' || !defender.grounded;
@@ -3395,7 +3505,7 @@ export class OfficeFighterEngine {
     );
 
     defender.hp = Math.max(0, defender.hp - scaledDamage);
-    defender.hitFlashTimer = 0.14;
+    defender.hitFlashTimer = 0.12;
     defender.scaleX = 0.88;
     defender.scaleY = 1.12;
     defender.canCancelWindow = 0;
@@ -4023,8 +4133,15 @@ export class OfficeFighterEngine {
           });
         }
 
-        // Suction pull + airborne spin on rival fighter!
-        if (!this.kwid.active && opp && opp.action !== 'KO' && !v.finishedThrow) {
+        // Suction pull + airborne spin on rival fighter (NEVER pulls/spins a fighter in Super Armor or guarding!)
+        if (
+          !this.kwid.active &&
+          opp &&
+          opp.action !== 'KO' &&
+          !this.hasSuperArmor(opp) &&
+          !this.isHoldingBack(opp) &&
+          !v.finishedThrow
+        ) {
           const dx = v.x - opp.x;
           if (Math.abs(dx) < 350 && v.age < v.duration - 0.2) {
             const pullStrength = Math.abs(dx) < 145 ? 11 : 4.8;
@@ -4070,7 +4187,12 @@ export class OfficeFighterEngine {
               this.triggerShake(isFinal ? 0.28 : 0.1, isFinal ? 12 : 5);
               if (isFinal) {
                 v.finishedThrow = true;
-                if (opp && opp.action !== 'KO') {
+                if (
+                  opp &&
+                  opp.action !== 'KO' &&
+                  hit === 'hit' &&
+                  !this.hasSuperArmor(opp)
+                ) {
                   opp.spinAngle = 0;
                   opp.vx = v.facing * 620;
                   opp.vy = -440;
@@ -4086,8 +4208,10 @@ export class OfficeFighterEngine {
         if (v.age >= v.duration) {
           if (opp && Math.abs(opp.spinAngle) > 0.01) {
             opp.spinAngle = 0;
-            opp.vx = v.facing * 420;
-            opp.vy = -320;
+            if (!this.hasSuperArmor(opp)) {
+              opp.vx = v.facing * 420;
+              opp.vy = -320;
+            }
           }
         } else {
           next.push(v);
@@ -4440,7 +4564,7 @@ export class OfficeFighterEngine {
 
         if (v.age < BLUEPRINT_END) {
           v.phase = 'BLUEPRINT';
-          // Track opponent slightly during initial blueprint unroll, then snare them briefly!
+          // Track opponent slightly during initial blueprint unroll, then snare them briefly (never interrupts Super Armor or Guard!)
           if (!v.isKwidTarget && opp && opp.action !== 'KO') {
             if (v.age < 0.09) {
               v.x = Math.max(
@@ -4448,7 +4572,12 @@ export class OfficeFighterEngine {
                 Math.min(rightBound - 75, opp.x)
               );
             }
-            if (Math.abs(opp.x - v.x) < 135 && opp.y > gy - 115) {
+            if (
+              !this.hasSuperArmor(opp) &&
+              !this.isHoldingBack(opp) &&
+              Math.abs(opp.x - v.x) < 135 &&
+              opp.y > gy - 115
+            ) {
               opp.x += (v.x - opp.x) * Math.min(1, dt * 14);
               opp.vx = 0;
               if (opp.grounded && opp.action !== 'HURT') {
@@ -4481,8 +4610,13 @@ export class OfficeFighterEngine {
             this.triggerShake(0.22, 7);
           }
 
-          // Keep opponent trapped inside the shaking brick house during construction!
-          if (!v.isKwidTarget && opp && opp.action !== 'KO') {
+          // Keep opponent trapped inside the shaking brick house during construction (never traps Super Armor!)
+          if (
+            !v.isKwidTarget &&
+            opp &&
+            opp.action !== 'KO' &&
+            !this.hasSuperArmor(opp)
+          ) {
             if (Math.abs(opp.x - v.x) < 145) {
               opp.x += (v.x - opp.x) * Math.min(1, dt * 16);
               opp.vx = 0;
@@ -4856,7 +4990,9 @@ export class OfficeFighterEngine {
         winnerFighterId:
           winnerSlot === 2 && this.p2 ? this.p2.config.id : this.p1.config.id,
         winnerAltPalette:
-          winnerSlot === 2 && this.p2 ? this.p2.isAltPalette : false,
+          winnerSlot === 2 && this.p2
+            ? this.p2.isAltPalette
+            : this.p1.isAltPalette,
         perfectWin: destroyed && timeRem >= 12,
         roundsP1: 0,
         roundsP2: 0,
@@ -4868,6 +5004,8 @@ export class OfficeFighterEngine {
         p2Score: this.p2?.score ?? 0,
         p1FighterId: this.p1.config.id,
         p2FighterId: this.p2?.config.id ?? null,
+        p1AltPalette: this.p1.isAltPalette,
+        p2AltPalette: this.p2?.isAltPalette ?? false,
         grade,
       });
       return;
@@ -4905,7 +5043,7 @@ export class OfficeFighterEngine {
       stageId: this.stageId,
       winnerSlot,
       winnerFighterId: winner?.config.id ?? this.p1.config.id,
-      winnerAltPalette: winner?.isAltPalette ?? false,
+      winnerAltPalette: winner?.isAltPalette ?? this.p1.isAltPalette,
       perfectWin: this.perfectFlag,
       roundsP1: p1Wins,
       roundsP2: p2Wins,
@@ -4917,6 +5055,8 @@ export class OfficeFighterEngine {
       p2Score: this.p2?.score ?? 0,
       p1FighterId: this.p1.config.id,
       p2FighterId: this.p2?.config.id ?? null,
+      p1AltPalette: this.p1.isAltPalette,
+      p2AltPalette: this.p2?.isAltPalette ?? false,
       grade: 'S',
       finalScene: {
         stageId: this.stageId,
@@ -4987,7 +5127,9 @@ export class OfficeFighterEngine {
                   ? ['#c2410c', '#f59e0b', '#e2e8f0']
                   : hitType === 'codeSolo'
                     ? ['#22d3ee', '#fde047', '#ffffff']
-                    : hitType === 'caffeinePunch'
+                    : hitType === 'superArmor'
+                      ? ['#ffffff', '#fef08a', '#f59e0b']
+                      : hitType === 'caffeinePunch'
                       ? ['#facc15', '#fef08a', '#f97316']
                       : hitType === 'caramelo' || hitType === 'miguel'
                         ? ['#fde047', '#f59e0b', '#ffffff']
@@ -5428,6 +5570,36 @@ export class OfficeFighterEngine {
 
     drawCellSprite(cell.canvas);
     ctx.filter = 'none';
+
+    // Super Armor hit flash (~105ms bright golden-white pixel-exact overlay — works on desktop & iOS Safari!)
+    if (f.armorFlashTimer > 0 && f.action !== 'KO' && f.hp > 0) {
+      if (!this.redTintCanvas) {
+        this.redTintCanvas = document.createElement('canvas');
+      }
+      const tc = this.redTintCanvas;
+      if (tc.width !== cell.width || tc.height !== cell.height) {
+        tc.width = cell.width;
+        tc.height = cell.height;
+      }
+      const tCtx = tc.getContext('2d');
+      if (tCtx) {
+        tCtx.imageSmoothingEnabled = false;
+        tCtx.globalCompositeOperation = 'source-over';
+        tCtx.clearRect(0, 0, tc.width, tc.height);
+        tCtx.drawImage(cell.canvas, 0, 0);
+        tCtx.globalCompositeOperation = 'source-atop';
+        tCtx.fillStyle =
+          Math.floor(f.armorFlashTimer * 55) % 2 === 0 ? '#ffffff' : '#fde047';
+        tCtx.fillRect(0, 0, tc.width, tc.height);
+        tCtx.globalCompositeOperation = 'source-over';
+
+        const armorAlpha = 0.78 * Math.min(1, f.armorFlashTimer / 0.105);
+        ctx.save();
+        ctx.globalAlpha = armorAlpha;
+        drawCellSprite(tc);
+        ctx.restore();
+      }
+    }
 
     // 10ª HORA! soft pixel-exact red pulse tint on 1-HP/sec drain tick (~160ms, works on iOS Safari too!)
     if (
