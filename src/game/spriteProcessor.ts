@@ -68,17 +68,26 @@ interface PreparedCanvas {
  * - Native transparent PNG (corner alpha < 250): preserves 100% exact RGB & alpha values (zero chroma-key, zero green-spill).
  * - Opaque JPG/image with #00FF00 background: applies smart chroma-key removal + green-spill suppression.
  */
-function prepareSourceCanvas(img: HTMLImageElement): PreparedCanvas {
+function prepareSourceCanvas(
+  img: HTMLImageElement,
+  forceSkipChromaKey = false
+): PreparedCanvas {
   const canvas = document.createElement('canvas');
   canvas.width = img.naturalWidth;
   canvas.height = img.naturalHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
-    return { canvas, isNativeTransparent: false };
+    return { canvas, isNativeTransparent: forceSkipChromaKey };
   }
 
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(img, 0, 0);
+
+  // Explicit native-transparent bypass: skips 100% chroma-key AND green-spill suppression
+  // (crucial for green-shirt / green-apron assets like paulo_sheet_p2.png and paulo_portrait_p2.png).
+  if (forceSkipChromaKey) {
+    return { canvas, isNativeTransparent: true };
+  }
 
   const w = canvas.width;
   const h = canvas.height;
@@ -258,8 +267,11 @@ function sliceAndTrimGrid(
  * Processes a standalone Big Portrait (no grid slicing): uses hybrid transparency/chroma-key
  * detection and trims tightly to the character bounding box.
  */
-function processStandalonePortrait(img: HTMLImageElement): SpriteCell {
-  const prepared = prepareSourceCanvas(img);
+function processStandalonePortrait(
+  img: HTMLImageElement,
+  forceSkipChromaKey = false
+): SpriteCell {
+  const prepared = prepareSourceCanvas(img, forceSkipChromaKey);
   const trimmed = sliceAndTrimGrid(prepared, 1, 1, 0);
   return (
     trimmed[0] ?? {
@@ -644,6 +656,8 @@ export async function loadAndProcessAssets(
     sheetP2Url?: string;
     portraitUrl?: string;
     portraitP2Url?: string;
+    skipChromaKey?: boolean;
+    skipChromaKeyP2?: boolean;
   }> = [
     {
       id: 'will',
@@ -667,7 +681,10 @@ export async function loadAndProcessAssets(
       id: 'paulo',
       label: 'Paulo',
       sheetUrl: ASSET_URLS.pauloSheet,
+      sheetP2Url: ASSET_URLS.pauloSheetP2,
       portraitUrl: ASSET_URLS.pauloPortrait,
+      portraitP2Url: ASSET_URLS.pauloPortraitP2,
+      skipChromaKeyP2: true,
     },
     {
       id: 'edgar',
@@ -688,6 +705,8 @@ export async function loadAndProcessAssets(
       sheetP2Url: ASSET_URLS.miguelSheetP2,
       portraitUrl: ASSET_URLS.miguelPortraitP1,
       portraitP2Url: ASSET_URLS.miguelPortraitP2,
+      skipChromaKey: true,
+      skipChromaKeyP2: true,
     },
     {
       id: 'angolek',
@@ -734,8 +753,8 @@ export async function loadAndProcessAssets(
     const cfg = getFighterConfig(spec.id);
     await reportStep(`Processando sprites: ${spec.label}...`);
     const img = await loadImage(spec.sheetUrl);
-    const prepared = prepareSourceCanvas(img);
-    const cells = sliceAndTrimGrid(prepared, 5, 3, 2);
+    const prepared = prepareSourceCanvas(img, Boolean(spec.skipChromaKey));
+    const cells = sliceAndTrimGrid(prepared, 5, 3, spec.skipChromaKey ? 0 : 2);
 
     const p2SheetUrl = spec.sheetP2Url ?? cfg.sheetP2;
     let altCells: SpriteCell[];
@@ -743,8 +762,9 @@ export async function loadAndProcessAssets(
       await finishStep(`Sprites P1 prontos: ${spec.label}`);
       await reportStep(`Processando sprites P2: ${spec.label}...`);
       const imgP2 = await loadImage(p2SheetUrl);
-      const preparedP2 = prepareSourceCanvas(imgP2);
-      altCells = sliceAndTrimGrid(preparedP2, 5, 3, 2);
+      const skipP2Chroma = Boolean(spec.skipChromaKeyP2);
+      const preparedP2 = prepareSourceCanvas(imgP2, skipP2Chroma);
+      altCells = sliceAndTrimGrid(preparedP2, 5, 3, skipP2Chroma ? 0 : 2);
       await finishStep(`Sprites P2 prontos: ${spec.label}`);
     } else {
       altCells = createAltPaletteCells(cells, cfg.altPaletteMap, spec.id);
@@ -758,7 +778,9 @@ export async function loadAndProcessAssets(
     const cfg = getFighterConfig(spec.id);
     await reportStep(`Processando retrato: ${spec.label}...`);
     const portraitImg = await tryLoadImage(spec.portraitUrl);
-    const big = portraitImg ? processStandalonePortrait(portraitImg) : null;
+    const big = portraitImg
+      ? processStandalonePortrait(portraitImg, Boolean(spec.skipChromaKey))
+      : null;
 
     const p2PortraitUrl = spec.portraitP2Url ?? cfg.portraitP2;
     let alt: SpriteCell | null;
@@ -767,7 +789,7 @@ export async function loadAndProcessAssets(
       await reportStep(`Processando retrato P2: ${spec.label}...`);
       const portraitP2Img = await tryLoadImage(p2PortraitUrl);
       alt = portraitP2Img
-        ? processStandalonePortrait(portraitP2Img)
+        ? processStandalonePortrait(portraitP2Img, Boolean(spec.skipChromaKeyP2))
         : big
           ? createAltPaletteCells([big], cfg.altPaletteMap, spec.id)[0]
           : null;
