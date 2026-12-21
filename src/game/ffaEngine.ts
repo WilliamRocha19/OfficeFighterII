@@ -5786,8 +5786,10 @@ export class FreeForAllEngine {
         : 1;
 
     // Strictly fixed 1x arcade sprite scale regardless of depth Y!
-    const drawW = Math.round(cell.width * baseSprites.scale * f.scaleX);
-    const drawH = Math.round(cell.height * baseSprites.scale * f.scaleY * breathScaleY);
+    const spriteScale =
+      f.paletteVariant === 1 ? baseSprites.p2AltScale : baseSprites.scale;
+    const drawW = Math.round(cell.width * spriteScale * f.scaleX);
+    const drawH = Math.round(cell.height * spriteScale * f.scaleY * breathScaleY);
     const drawBaseX = Math.round(f.x);
     const drawBaseY = Math.round(f.footY + f.airOffsetY + 4);
 
@@ -5873,7 +5875,9 @@ export class FreeForAllEngine {
         ? f.remoteCellIndex
         : this.getSpriteCellIndex(f);
     const cell = f.cells[cellIdx] ?? f.cells[0];
-    const drawH = cell ? Math.round(cell.height * baseSprites.scale * f.scaleY) : 210;
+    const spriteScale =
+      f.paletteVariant === 1 ? baseSprites.p2AltScale : baseSprites.scale;
+    const drawH = cell ? Math.round(cell.height * spriteScale * f.scaleY) : 210;
     const topY = Math.round(f.footY + f.airOffsetY - drawH - 12);
     const cx = Math.round(f.x);
 

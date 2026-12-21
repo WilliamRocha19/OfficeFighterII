@@ -11,7 +11,9 @@ import {
 
 export const ASSET_URLS = {
   willSheet: '/assets/aistudio/will_sheet.png',
+  willSheetP2: '/assets/aistudio/will_sheet_p2.png',
   gabrielSheet: '/assets/aistudio/gabriel_sheet.png',
+  gabrielSheetP2: '/assets/aistudio/gabriel_sheet_p2.png',
   caioSheet: '/assets/aistudio/caio_sheet.png',
   pauloSheet: '/assets/aistudio/paulo_sheet.png',
   pauloSheetP2: '/assets/aistudio/paulo_sheet_p2.png',
@@ -21,7 +23,9 @@ export const ASSET_URLS = {
   miguelSheetP2: '/assets/aistudio/miguel_sheet_p2.png',
   angolekSheet: '/assets/aistudio/angolek_sheet.png',
   willPortrait: '/assets/aistudio/will_portrait.png',
+  willPortraitP2: '/assets/aistudio/will_portrait_p2.png',
   gabrielPortrait: '/assets/aistudio/gabriel_portrait.png',
+  gabrielPortraitP2: '/assets/aistudio/gabriel_portrait_p2.png',
   caioPortrait: '/assets/aistudio/caio_portrait.png',
   pauloPortrait: '/assets/aistudio/paulo_portrait.png',
   pauloPortraitP2: '/assets/aistudio/paulo_portrait_p2.png',
@@ -138,7 +142,9 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
     maxHp: 100,
     scale: 1.0,
     sheetUrl: ASSET_URLS.willSheet,
+    sheetP2: ASSET_URLS.willSheetP2,
     bigPortraitUrl: ASSET_URLS.willPortrait,
+    portraitP2: ASSET_URLS.willPortraitP2,
     altPaletteMap: {},
     special1: {
       name: 'LIMPEZA DO CORREDOR',
@@ -219,7 +225,9 @@ export const FIGHTERS_ROSTER: FighterConfig[] = [
     maxHp: 100,
     scale: 1.25,
     sheetUrl: ASSET_URLS.gabrielSheet,
+    sheetP2: ASSET_URLS.gabrielSheetP2,
     bigPortraitUrl: ASSET_URLS.gabrielPortrait,
+    portraitP2: ASSET_URLS.gabrielPortraitP2,
     altPaletteMap: {},
     special1: {
       name: 'PRAGA URBANA',

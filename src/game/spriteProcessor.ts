@@ -663,13 +663,19 @@ export async function loadAndProcessAssets(
       id: 'will',
       label: 'Will',
       sheetUrl: ASSET_URLS.willSheet,
+      sheetP2Url: ASSET_URLS.willSheetP2,
       portraitUrl: ASSET_URLS.willPortrait,
+      portraitP2Url: ASSET_URLS.willPortraitP2,
+      skipChromaKeyP2: true,
     },
     {
       id: 'gabriel',
       label: 'Gabriel',
       sheetUrl: ASSET_URLS.gabrielSheet,
+      sheetP2Url: ASSET_URLS.gabrielSheetP2,
       portraitUrl: ASSET_URLS.gabrielPortrait,
+      portraitP2Url: ASSET_URLS.gabrielPortraitP2,
+      skipChromaKeyP2: true,
     },
     {
       id: 'caio',
@@ -911,8 +917,10 @@ export async function loadAndProcessAssets(
     const { big: bigCell, alt: bigAltCell } = bigPair;
 
     const idleH = Math.max(1, cells[0]?.height ?? TARGET_IDLE_HEIGHT);
+    const altIdleH = Math.max(1, altCells[0]?.height ?? idleH);
     const heightMultiplier = fighterScaleMap.get(fighterId) ?? 1.0;
     const scale = (TARGET_IDLE_HEIGHT * heightMultiplier) / idleH;
+    const p2AltScale = (TARGET_IDLE_HEIGHT * heightMultiplier) / altIdleH;
     const portraitCell = cells[14];
     const portraitAltCell = altCells[14];
     const portraitUrl = portraitCell?.canvas.toDataURL('image/png') ?? '';
@@ -929,6 +937,7 @@ export async function loadAndProcessAssets(
       cells,
       p2AltCells: altCells,
       scale,
+      p2AltScale,
       portraitUrl,
       portraitAltUrl,
       bigPortraitUrl,

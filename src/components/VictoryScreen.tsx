@@ -117,8 +117,9 @@ const VictorySceneCanvas: React.FC<VictorySceneCanvasProps> = ({
         : sprites.cells[cellIdx];
       if (!cell) return;
 
-      const drawW = Math.round(cell.width * sprites.scale);
-      const drawH = Math.round(cell.height * sprites.scale);
+      const spriteScale = f.isAltPalette ? sprites.p2AltScale : sprites.scale;
+      const drawW = Math.round(cell.width * spriteScale);
+      const drawH = Math.round(cell.height * spriteScale);
       const drawBaseX = Math.round(f.x);
       const drawBaseY = Math.round(scene.groundY + 4);
 

@@ -5437,8 +5437,12 @@ export class OfficeFighterEngine {
   private renderSharpPlayerBadge(f: RuntimeFighter, camX = 0): void {
     const main = this.ctx;
     const sprites = this.assets.fighters[f.config.id];
-    const cell = sprites.cells[this.getSpriteCellIndex(f)] ?? sprites.cells[0];
-    const drawH = cell ? Math.round(cell.height * sprites.scale * f.scaleY) : 220;
+    const cellIdx = this.getSpriteCellIndex(f);
+    const cell = f.isAltPalette
+      ? sprites.p2AltCells[cellIdx] ?? sprites.p2AltCells[0]
+      : sprites.cells[cellIdx] ?? sprites.cells[0];
+    const spriteScale = f.isAltPalette ? sprites.p2AltScale : sprites.scale;
+    const drawH = cell ? Math.round(cell.height * spriteScale * f.scaleY) : 220;
     const drawBaseY = Math.round(f.y + 4);
     const screenX = Math.round(f.x - camX);
     const label = f.slot === 1 ? '1P' : '2P';
@@ -5530,9 +5534,10 @@ export class OfficeFighterEngine {
         ? 1 + (Math.sin(performance.now() * 0.006 + f.slot) * 0.5 + 0.5) * 0.015
         : 1;
 
-    const drawW = Math.round(cell.width * sprites.scale * f.scaleX);
+    const spriteScale = f.isAltPalette ? sprites.p2AltScale : sprites.scale;
+    const drawW = Math.round(cell.width * spriteScale * f.scaleX);
     const drawH = Math.round(
-      cell.height * sprites.scale * f.scaleY * idleBreathScaleY
+      cell.height * spriteScale * f.scaleY * idleBreathScaleY
     );
 
     // Anchor bottom edge at f.y + 4 snapped to integer pixels so shoes overlap center of shadow cleanly

@@ -504,6 +504,7 @@ export interface FighterSprites {
   cells: SpriteCell[]; // 15 cells
   p2AltCells: SpriteCell[]; // Mirror match hue-shifted cells
   scale: number; // Derived from Idle (cell 0) height -> TARGET_IDLE_HEIGHT
+  p2AltScale: number; // Derived from P2 Alt Idle (cell 0) height -> TARGET_IDLE_HEIGHT
   portraitUrl: string;
   portraitAltUrl: string;
   bigPortraitUrl: string;

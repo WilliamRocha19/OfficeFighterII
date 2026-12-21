@@ -137,7 +137,8 @@ const MiniFighterStage: React.FC<{
         const groundY = canvas.height - 14;
         // Preserve individual proportional height (0.82 vs 1.0 vs 1.25) derived from sprites.scale
         const miniFactor = 124 / TARGET_IDLE_HEIGHT;
-        const rawScale = sprites.scale * miniFactor;
+        const spriteScale = altPalette ? sprites.p2AltScale : sprites.scale;
+        const rawScale = spriteScale * miniFactor;
         const scale = Math.min(
           rawScale,
           (canvas.width - 8) / cell.width,
