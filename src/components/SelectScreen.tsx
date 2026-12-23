@@ -1579,7 +1579,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               )}
 
               {/* P1 STYLIZED CPS-2 PIXELTEXT NAMEPLATE (BOTTOM LEFT) */}
-              <div className="absolute left-0 right-[195px] bottom-0 z-10 px-4 pb-3 pt-4 bg-gradient-to-t from-[#020612] via-[#030b20]/90 to-transparent">
+              <div className="absolute left-0 right-[195px] bottom-0 z-30 px-4 pb-3 pt-4 bg-gradient-to-t from-[#020612] via-[#030b20]/90 to-transparent">
                 <div className="flex items-center gap-2 mb-1">
                   <span className="px-2 py-0.5 bg-[#0099FF] text-black font-arcade text-[8px] border border-white">
                     {isMission16 ? `P${m16SlotId}` : isFfaOnline ? `P${myFfaSlotId}` : '1P'}
@@ -1636,12 +1636,16 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                       <button
                         type="button"
                         onClick={confirmP1}
-                        className="px-4 py-2 pixel-arcade-btn bg-[#0099FF] hover:bg-[#38bdf8] text-black font-arcade text-[10px] border-white cursor-pointer whitespace-nowrap"
+                        className={`pixel-arcade-btn font-arcade border-white cursor-pointer whitespace-nowrap shadow-[4px_4px_0_#000] ${
+                          isMission16
+                            ? 'px-5 py-2.5 bg-[#22c55e] hover:bg-[#4ade80] text-black text-[11px]'
+                            : 'px-4 py-2 bg-[#0099FF] hover:bg-[#38bdf8] text-black text-[10px]'
+                        }`}
                       >
                         {isMission16
                           ? m16Role === 'guest'
-                            ? `ENTRAR NA ACAO (P${m16SlotId})`
-                            : 'INICIAR MISSAO (G/J)'
+                            ? `▶ CONFIRMAR (P${m16SlotId})`
+                            : '▶ CONFIRMAR'
                           : isFfaOnline
                             ? `CONFIRMAR P${myFfaSlotId} (G/J)`
                             : 'CONFIRMAR 1P (G/J)'}

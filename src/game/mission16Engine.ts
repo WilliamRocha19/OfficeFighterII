@@ -119,6 +119,17 @@ function getPlayerCellIndex(action: FighterAction, walkTime: number): number {
   }
 }
 
+function getPlayerRenderCell(p: M16Player): number {
+  if (p.action === 'SPECIAL_2' && p.fighterId === 'miguel') {
+    // Phase 1 (~420ms): Pose [9] sipping coffee; Phase 2 (~750ms): 4 alternating punches [7] -> [5] -> [7] -> [5]
+    if (p.actionTimer < 0.42 || p.specialStep <= 0) {
+      return 9;
+    }
+    return p.specialStep % 2 === 1 ? 7 : 5;
+  }
+  return getPlayerCellIndex(p.action, p.walkTime);
+}
+
 interface M16Player {
   slotId: number; // 1..6
   fighterId: FighterId;
@@ -367,6 +378,8 @@ export class Mission16Engine {
   private continueTimer = 10;
   private lastContinueWhole = 10;
   private continuesUsed = 0;
+  private teamWipeDelay = 0;
+  private gameOverTriggered = false;
 
   private waveIndex = 0;
   private waveStarted = false;
@@ -1033,6 +1046,8 @@ export class Mission16Engine {
 
     this.phase = 'INTRO';
     this.phaseTimer = 1.65;
+    this.teamWipeDelay = 0;
+    this.gameOverTriggered = false;
     this.bannerText = `TRECHO ${this.stage.sectionNumber}: ${this.stage.name}`;
     this.bannerSub = this.stage.subtitle;
     this.bannerTimer = 2.1;
@@ -1041,9 +1056,13 @@ export class Mission16Engine {
 
   private executeContinue(): void {
     this.continuesUsed += 1;
+    this.teamWipeDelay = 0;
+    this.gameOverTriggered = false;
     this.queueSfx('fight');
     this.showToast('CONTINUE! VAMOS LA!');
     this.loadSection(this.sectionIndex, true);
+    this.emitHud();
+    this.broadcastSnapshot();
   }
 
   private showToast(msg: string): void {
@@ -1137,7 +1156,8 @@ export class Mission16Engine {
         this.lastContinueWhole = whole;
         this.queueSfx('continueTick');
       }
-      if (this.continueTimer <= 0) {
+      if (this.continueTimer <= 0 && !this.gameOverTriggered) {
+        this.gameOverTriggered = true;
         this.onGameOverExit?.();
       }
     } else if (this.phase === 'SECTION_CLEAR') {
@@ -1163,12 +1183,19 @@ export class Mission16Engine {
       }
     } else if (this.phase === 'PLAYING') {
       this.updatePlayers(dt);
-      this.updateWavesAndProgression(dt);
+      const anyLiving = this.getLivingPlayers().length > 0;
+      if (anyLiving) {
+        this.updateWavesAndProgression(dt);
+      }
       this.updateEnemies(dt);
-      this.updateProjectiles(dt);
+      if (anyLiving) {
+        this.updateProjectiles(dt);
+      } else {
+        this.projectiles.length = 0;
+      }
       this.updateVfx(dt);
       this.updateItemsAndRevives(dt);
-      this.checkTeamWipe();
+      this.checkTeamWipe(dt);
     }
 
     // Always consume P1 local frame edges + guest edges
@@ -1261,6 +1288,14 @@ export class Mission16Engine {
       p.scaleX += (1 - p.scaleX) * Math.min(1, dt * 14);
       p.scaleY += (1 - p.scaleY) * Math.min(1, dt * 14);
 
+      // Safety invariant: any player at <= 0 HP is always downed/KO
+      if (p.hp <= 0 && !p.downed) {
+        p.hp = 0;
+        p.downed = true;
+        p.action = 'KO';
+        p.superArmor = false;
+      }
+
       if (p.downed) {
         p.action = 'KO';
         p.superArmor = false;
@@ -1331,9 +1366,29 @@ export class Mission16Engine {
           p.action === 'KICK' ||
           p.action === 'HEAVY'
         ) {
+          // 110ms chord startup lenience: pressing △ slightly before ○ still fires 100% Super!
+          if (
+            p.action === 'HEAVY' &&
+            p.actionTimer <= 0.11 &&
+            p.meter >= 100 &&
+            p.grounded &&
+            InputManager.isSuperRequested(inp)
+          ) {
+            this.startPlayerSpecial2(p);
+            continue;
+          }
           this.updatePlayerNormalAttack(p);
-          // Combo cancel: PUNCH -> KICK -> HEAVY
+          // Combo cancel: PUNCH -> KICK -> HEAVY, or cancel directly into Special 1 / Super 100%!
           if (p.canCancelWindow > 0) {
+            const cancelSuper = InputManager.isSuperRequested(inp);
+            if (cancelSuper && p.meter >= 100 && p.grounded) {
+              this.startPlayerSpecial2(p);
+              continue;
+            }
+            if (inp.justPressed.special && !cancelSuper && p.meter >= 50 && p.grounded) {
+              this.startPlayerSpecial1(p);
+              continue;
+            }
             if (p.action === 'PUNCH' && inp.justPressed.kick) {
               this.startNormalAttack(p, 'KICK');
               continue;
@@ -1683,6 +1738,7 @@ export class Mission16Engine {
   private updatePlayerSpecial1(p: M16Player, dt: number): void {
     if (p.fighterId === 'will') {
       // Sweeping broom turbo dash hitting enemies & props along path
+      p.facing = p.specialDir;
       p.vx = p.specialDir * 720;
       p.specialHitCooldown -= dt;
       if (p.specialHitCooldown <= 0) {
@@ -1701,6 +1757,7 @@ export class Mission16Engine {
       }
     } else if (p.fighterId === 'caio') {
       // Explosive giant rubber stamp dash
+      p.facing = p.specialDir;
       if (p.actionTimer < 0.34) {
         p.vx = p.specialDir * 640;
       } else {
@@ -1912,19 +1969,35 @@ export class Mission16Engine {
         break;
       }
       case 'miguel': {
-        p.actionDuration = 1.15;
+        // Phase 1 (~420ms): Pose [9] drinking coffee + bottle cap splash [1] + pulsing Golden Aura [2]
+        // Phase 2 (~750ms): Forward dash barrage of 4 alternating punches ([7] -> [5] -> [7] -> [5]) + trails [3]
+        p.actionDuration = 1.18;
         this.queueSfx('miguelCaffeineCap');
         this.spawnVfx({
           t: 'CAFFEINE_CAP',
           ownerSlot: p.slotId,
-          x: p.x + p.facing * 24,
-          y: p.footY - 140,
+          x: p.x + p.facing * 26,
+          y: p.footY - 172,
           footY: p.footY + 2,
-          vx: -p.facing * 120,
-          vy: -260,
+          vx: p.facing * 95,
+          vy: -240,
           facing: p.facing,
           scale: 1.0,
-          duration: 0.45,
+          duration: 0.46,
+          damage: 0,
+          hitsRemaining: 0,
+        });
+        this.spawnVfx({
+          t: 'CAFFEINE_AURA',
+          ownerSlot: p.slotId,
+          x: p.x,
+          y: p.footY,
+          footY: p.footY - 1,
+          vx: 0,
+          vy: 0,
+          facing: p.facing,
+          scale: 1.18,
+          duration: 1.2,
           damage: 0,
           hitsRemaining: 0,
         });
@@ -1953,71 +2026,92 @@ export class Mission16Engine {
   }
 
   private updatePlayerSpecial2(p: M16Player, dt: number): void {
+    // Super Armor stays locked ON for the full duration of every fighter's 100% Super
+    p.superArmor = true;
+    p.facing = p.specialDir;
+
     if (p.fighterId === 'miguel') {
-      // Phase 1 (0..0.35s): sip coffee + golden aura; Phase 2 (0.35..1.15s): 4 energized golden dash punches!
-      if (p.actionTimer >= 0.25 && !p.specialFlag) {
-        p.specialFlag = true;
-        this.queueSfx('miguelCaffeineAura');
-        this.spawnVfx({
-          t: 'CAFFEINE_AURA',
-          ownerSlot: p.slotId,
-          x: p.x,
-          y: p.footY,
-          footY: p.footY - 1,
-          vx: 0,
-          vy: 0,
-          facing: p.specialDir,
-          scale: 1.15,
-          duration: 0.85,
-          damage: 0,
-          hitsRemaining: 0,
-        });
-      }
-      if (p.actionTimer >= 0.35) {
-        p.vx = p.specialDir * 560;
-        const step = Math.min(4, Math.floor((p.actionTimer - 0.35) / 0.18) + 1);
+      // Phase 1 (0..0.42s): Pose [9] sipping coffee + bottle cap + pulsing Golden Aura
+      // Phase 2 (0.42..1.18s): Forward dash barrage of 4 alternating punches ([7] -> [5] -> [7] -> [5])
+      const PHASE1_END = 0.42;
+      if (p.actionTimer < PHASE1_END) {
+        p.vx = 0;
+        p.vz = 0;
+        if (!p.specialFlag && p.actionTimer >= 0.12) {
+          p.specialFlag = true;
+          this.queueSfx('miguelCaffeineAura');
+          this.screenShake = Math.max(this.screenShake, 5);
+        }
+      } else {
+        const phase2Time = p.actionTimer - PHASE1_END;
+        const step = Math.min(4, Math.floor(phase2Time / 0.185) + 1);
         if (step > p.specialStep) {
           p.specialStep = step;
-          this.queueSfx('miguelCaffeinePunch');
           const isFinal = step === 4;
+          p.vx = p.specialDir * (isFinal ? 760 : 620);
+          p.vz = 0;
+          p.scaleX = isFinal ? 1.16 : 1.08;
+          p.scaleY = isFinal ? 0.9 : 0.95;
+          this.queueSfx('miguelCaffeinePunch');
+          this.screenShake = Math.max(this.screenShake, isFinal ? 13 : 6);
+
           this.spawnVfx({
             t: 'CAFFEINE_TRAIL',
             ownerSlot: p.slotId,
-            x: p.x + p.specialDir * 85,
-            y: p.footY - 105,
-            footY: p.footY + 1,
+            x: p.x + p.specialDir * (isFinal ? 102 : 86),
+            y: p.footY - 115,
+            footY: p.footY + 2,
             vx: p.specialDir * 240,
             vy: 0,
             facing: p.specialDir,
-            scale: isFinal ? 1.35 : 1.05,
-            duration: 0.26,
+            scale: isFinal ? 1.38 : 1.08,
+            duration: isFinal ? 0.28 : 0.21,
             damage: 0,
             hitsRemaining: 0,
           });
+
+          // Cleave ALL living enemies in depth band along Miguel's dash trajectory
           for (const e of this.enemies) {
             if (e.state === 'KO') continue;
-            if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 22) continue;
+            if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 28) continue;
             const dx = (e.x - p.x) * p.specialDir;
-            if (dx < -40 || dx > 185) continue;
+            if (dx < -55 || dx > 200) continue;
             this.damageEnemy(
               e,
               p,
-              isFinal ? 28 : 16,
-              isFinal ? 460 : 120,
-              isFinal ? -280 : -60,
-              0.34,
+              isFinal ? 32 : 18,
+              isFinal ? 520 : 140,
+              isFinal ? -310 : -70,
+              isFinal ? 0.45 : 0.34,
               isFinal ? 'heavy' : 'punch'
             );
           }
+
+          // Smash ALL destructible office props along the punch barrage
           for (const pr of this.props) {
-            if (!pr.broken && Math.abs(pr.x - p.x) < 130 && Math.abs(pr.footY - p.footY) < 70) {
+            if (pr.broken) continue;
+            if (Math.abs(pr.footY - p.footY) > DEPTH_TOLERANCE + 24) continue;
+            const pdx = (pr.x - p.x) * p.specialDir;
+            if (pdx >= -55 && pdx <= 195) {
               this.breakProp(pr);
             }
           }
         }
+
+        // Smooth dash momentum across the 4-punch barrage + smash props directly in path
+        p.vx *= Math.max(0, 1 - dt * 3.8);
+        for (const pr of this.props) {
+          if (
+            !pr.broken &&
+            Math.abs(pr.x - p.x) < 95 &&
+            Math.abs(pr.footY - p.footY) < DEPTH_TOLERANCE + 16
+          ) {
+            this.breakProp(pr);
+          }
+        }
       }
     } else if (p.fighterId === 'angolek') {
-      // High-speed horizontal swoop hitting everything in lane
+      // High-speed horizontal swoop hitting enemies & props in lane
       p.vx = p.specialDir * 780;
       p.airY = -36;
       p.specialHitCooldown -= dt;
@@ -2042,6 +2136,15 @@ export class Mission16Engine {
             damage: 0,
             hitsRemaining: 0,
           });
+        }
+        for (const pr of this.props) {
+          if (
+            !pr.broken &&
+            Math.abs(pr.x - p.x) < 110 &&
+            Math.abs(pr.footY - p.footY) < DEPTH_TOLERANCE + 18
+          ) {
+            this.breakProp(pr);
+          }
         }
       }
       if (p.actionTimer >= p.actionDuration - 0.05) {
@@ -2094,8 +2197,12 @@ export class Mission16Engine {
       const owner =
         this.players.find((p) => p.slotId === v.ownerSlot) ?? this.players[0];
 
-      // Follow caster for attached aura / wind cone
+      // Follow caster for attached aura / wind cone (remove if caster was KO'd)
       if ((v.t === 'CAFFEINE_AURA' || v.t === 'WIND_CONE') && owner) {
+        if (owner.downed) {
+          this.vfx.splice(i, 1);
+          continue;
+        }
         v.x = owner.x + (v.t === 'WIND_CONE' ? owner.facing * 45 : 0);
         v.y = owner.footY - (v.t === 'WIND_CONE' ? 85 : 0);
         v.footY = owner.footY + (v.t === 'WIND_CONE' ? 2 : -1);
@@ -2786,13 +2893,35 @@ export class Mission16Engine {
     }
   }
 
+  private downPlayer(p: M16Player, hitDir: 1 | -1): void {
+    p.hp = 0;
+    p.downed = true;
+    p.reviveProgress = 0;
+    p.timesDowned += 1;
+    p.action = 'KO';
+    p.actionTimer = 0;
+    p.actionDuration = 0;
+    p.superArmor = false;
+    p.vx = hitDir * 140;
+    p.vz = 0;
+    this.queueSfx('ko');
+    const hasLivingTeammate = this.players.some(
+      (other) => other.slotId !== p.slotId && !other.downed && other.hp > 0
+    );
+    this.showToast(
+      hasLivingTeammate
+        ? `${p.config.shortName} CAIU! APROXIME-SE PARA REVIVER!`
+        : `${p.config.shortName} CAIU!`
+    );
+  }
+
   private damagePlayer(
     p: M16Player,
     rawDmg: number,
     hitDir: 1 | -1,
     knockbackX: number
   ): void {
-    if (p.downed || p.invuln > 0) return;
+    if (p.downed || p.hp <= 0 || p.invuln > 0) return;
 
     // Guarding mitigates 75% damage & prevents stun
     if (p.action === 'GUARD') {
@@ -2804,12 +2933,18 @@ export class Mission16Engine {
       return;
     }
 
-    // Super Armor during ALL 100% Supers!
+    // Super Armor during ALL 100% Supers:
+    // NEVER interrupts, NEVER applies hitstun, NEVER applies knockback — takes 50% dmg + golden-white flash,
+    // ONLY falling if HP actually reaches 0!
     if (p.superArmor) {
       const armorDmg = Math.max(1, Math.round(rawDmg * 0.5));
-      p.hp = Math.max(1, p.hp - armorDmg);
-      p.armorFlash = 0.16;
-      this.queueSfx('superArmor');
+      p.hp = Math.max(0, p.hp - armorDmg);
+      p.armorFlash = 0.2;
+      if (p.hp > 0) {
+        this.queueSfx('superArmor');
+        return;
+      }
+      this.downPlayer(p, hitDir);
       return;
     }
 
@@ -2819,14 +2954,7 @@ export class Mission16Engine {
     p.combo = 0;
 
     if (p.hp <= 0) {
-      p.downed = true;
-      p.reviveProgress = 0;
-      p.timesDowned += 1;
-      p.action = 'KO';
-      p.superArmor = false;
-      p.vx = hitDir * 140;
-      this.queueSfx('ko');
-      this.showToast(`${p.config.shortName} CAIU! APROXIME-SE PARA REVIVER!`);
+      this.downPlayer(p, hitDir);
     } else {
       p.action = 'HURT';
       p.actionTimer = 0;
@@ -2902,14 +3030,28 @@ export class Mission16Engine {
     }
   }
 
-  private checkTeamWipe(): void {
+  private checkTeamWipe(dt: number): void {
     if (this.players.length === 0) return;
-    const allDown = this.players.every((p) => p.downed);
-    if (allDown && this.phase === 'PLAYING') {
-      this.phase = 'CONTINUE';
-      this.continueTimer = 10.0;
-      this.lastContinueWhole = 10;
-      this.queueSfx('continueTick');
+    const allDown = this.players.every((p) => p.downed || p.hp <= 0);
+    if (!allDown) {
+      this.teamWipeDelay = 0;
+      return;
+    }
+    if (this.phase === 'PLAYING') {
+      this.teamWipeDelay += dt;
+      // Pause ~0.8s after the fall so player clearly sees the KO, then open arcade CONTINUE?
+      if (this.teamWipeDelay >= 0.8) {
+        this.teamWipeDelay = 0;
+        this.phase = 'CONTINUE';
+        this.continueTimer = 10.0;
+        this.lastContinueWhole = 10;
+        this.gameOverTriggered = false;
+        this.bannerText = null;
+        this.bannerSub = null;
+        this.queueSfx('continueTick');
+        this.emitHud();
+        this.broadcastSnapshot();
+      }
     }
   }
 
@@ -3064,7 +3206,7 @@ export class Mission16Engine {
           airY: Math.round(p.airY),
           facing: p.facing,
           action: p.action,
-          cellIdx: getPlayerCellIndex(p.action, p.walkTime),
+          cellIdx: getPlayerRenderCell(p),
           hp: Math.round(p.hp),
           displayHp: Math.round(p.displayHp),
           maxHp: p.maxHp,
@@ -3559,7 +3701,7 @@ export class Mission16Engine {
     const cellIdx =
       this.role === 'guest' && p.remoteCellIdx !== null
         ? p.remoteCellIdx
-        : getPlayerCellIndex(p.action, p.walkTime);
+        : getPlayerRenderCell(p);
     const cell = p.cells[cellIdx] ?? p.cells[0];
     if (!cell) return;
 
@@ -3601,8 +3743,8 @@ export class Mission16Engine {
     ctx.fillStyle = p.downed ? '#f87171' : isMe ? '#facc15' : '#38bdf8';
     ctx.fillText(tagText, Math.round(p.x), tagY);
 
-    // Downed pulsing Revive Heart [13] + 2s progress bar
-    if (p.downed) {
+    // Downed pulsing Revive Heart [13] + 2s progress bar (only in Co-op with 2+ players)
+    if (p.downed && this.players.length > 1) {
       const heart = this.assets.mission16.objetos[13];
       if (heart) {
         const pulse = 0.85 + Math.sin(performance.now() * 0.01) * 0.14;
@@ -3800,7 +3942,9 @@ export class Mission16Engine {
     }
 
     if (cell) {
-      const sc = baseScale * v.scale;
+      const auraPulse =
+        v.t === 'CAFFEINE_AURA' ? 1 + Math.sin(v.age * 26) * 0.08 : 1;
+      const sc = baseScale * v.scale * auraPulse;
       const w = Math.round(cell.width * sc);
       const h = Math.round(cell.height * sc);
       const isGroundAnchored =
@@ -3812,9 +3956,17 @@ export class Mission16Engine {
         v.t === 'CARAMELO' ||
         v.t === 'HABITESE' ||
         v.t === 'CAFFEINE_AURA';
+      if (v.t === 'CAFFEINE_AURA') {
+        ctx.globalAlpha = v.age > 1.05 ? Math.max(0.15, (1.2 - v.age) / 0.15) : 0.92;
+      } else if (v.t === 'CAFFEINE_TRAIL') {
+        ctx.globalAlpha = Math.max(0.15, 1 - v.age * 3.1);
+      }
       ctx.translate(Math.round(v.x), Math.round(v.y));
       if (v.rot) ctx.rotate(v.rot);
-      ctx.scale(v.facing, 1);
+      // Never mirror Miguel's CODE_SOLO text ("print('Hello World')") horizontally
+      if (v.t !== 'CODE_SOLO') {
+        ctx.scale(v.facing, 1);
+      }
       if (isGroundAnchored) {
         ctx.drawImage(cell.canvas, Math.round(-w * 0.5), -h + 8, w, h);
       } else {

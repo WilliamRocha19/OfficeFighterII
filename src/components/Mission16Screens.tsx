@@ -362,12 +362,20 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
   );
 
   const isContinueScreen = hud.phase === 'CONTINUE' && !hud.paused && !hud.showCommandList;
+  const continueReadyAtRef = useRef(0);
+
+  useEffect(() => {
+    if (isContinueScreen) {
+      continueReadyAtRef.current = performance.now() + 350;
+    }
+  }, [isContinueScreen]);
 
   // Allow keyboard & DuckStation to confirm Continue cleanly when the whole squad is downed
   useEffect(() => {
     if (!isContinueScreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (performance.now() < continueReadyAtRef.current) return;
       if (
         e.code === 'Enter' ||
         e.code === 'Space' ||
@@ -394,6 +402,7 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
       const prev = Boolean(virtualPrevRef.current[action]);
       virtualPrevRef.current[action] = pressed;
       if (!pressed || prev) return;
+      if (performance.now() < continueReadyAtRef.current) return;
 
       sound.unlock();
       if (
@@ -854,7 +863,9 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
           </div>
 
           <div className="font-arcade text-[11px] text-cyan-200 arcade-text-shadow-sm text-center">
-            TODA A EQUIPE CAIU! CONTINUE INFINITO SEM PERDER O TRECHO!
+            {hud.playerCount <= 1
+              ? 'VOCE CAIU! CONTINUE INFINITO SEM PERDER O TRECHO!'
+              : 'TODA A EQUIPE CAIU! CONTINUE INFINITO SEM PERDER O TRECHO!'}
           </div>
 
           <div className="flex items-center justify-center gap-4 flex-wrap">
