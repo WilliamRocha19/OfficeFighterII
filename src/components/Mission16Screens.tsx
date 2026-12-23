@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
-  Copy,
   RefreshCw,
   Snowflake,
   Trophy,
@@ -501,11 +500,11 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
       />
 
       {/* ================= TOP HUD ROW ================= */}
-      <div className="relative z-10 flex items-start justify-between pr-[106px] gap-3">
+      <div className="relative z-10 flex items-start justify-between pr-[104px] gap-3">
         {/* TOP-LEFT: LOCAL PLAYER HP + SUPER + COMPACT TEAMMATE STRIP */}
-        <div className="flex flex-col gap-2 w-[390px] shrink-0">
+        <div className="flex flex-col gap-2 w-[376px] shrink-0">
           {localPlayer && (
-            <div className="flex items-start gap-2.5 bg-[#060d1e]/85 border-[3px] border-sky-400 p-2 shadow-[4px_4px_0_#000]">
+            <div className="h-[78px] flex items-center gap-2.5 bg-[#060d1e]/85 border-[3px] border-sky-400 px-2 py-2 shadow-[4px_4px_0_#000]">
               <div className="relative w-[56px] h-[56px] shrink-0 bg-[#0d1936] border-2 border-white overflow-hidden">
                 <img
                   src={localPortrait}
@@ -651,9 +650,9 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
           )}
         </div>
 
-        {/* TOP-CENTER: TRECHO HEADER + WAVE + NON-BLOCKING SUPER BANNER + TOASTS */}
+        {/* TOP-CENTER: TRECHO HEADER + DISCREET SQUAD COUNT + SUPER BANNER + TOASTS */}
         <div className="flex-1 flex flex-col items-center gap-1.5 min-w-0">
-          <div className="px-3.5 py-1.5 bg-[#061024]/90 border-[3px] border-cyan-400 shadow-[4px_4px_0_#000] flex items-center gap-2.5">
+          <div className="px-3.5 py-1.5 bg-[#061024]/90 border-[3px] border-cyan-400 shadow-[4px_4px_0_#000] flex items-center gap-2 max-w-full">
             <Snowflake size={14} className="text-cyan-300 shrink-0" />
             <span className="font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm whitespace-nowrap">
               TRECHO {hud.sectionIndex + 1}/{hud.sectionTotal}:
@@ -664,6 +663,20 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
             {hud.waveLabel && (
               <span className="px-2 py-0.5 bg-[#12264a] border border-cyan-300 font-arcade text-[8px] text-cyan-200 whitespace-nowrap">
                 {hud.waveLabel}
+              </span>
+            )}
+          </div>
+
+          {/* Discreet squad & stage metadata row below central stage badge */}
+          <div className="flex items-center justify-center gap-1.5">
+            <span className="px-2 py-0.5 bg-[#050814]/85 border-2 border-cyan-500/70 font-arcade text-[8px] text-cyan-200 tabular-nums">
+              {hud.playerCount}/{hud.maxPlayers} JOGADORES · 16°C · ATO 1
+            </span>
+            {hud.pingMs !== null && !hud.isHost && (
+              <span
+                className={`px-2 py-0.5 bg-[#050814]/90 border-2 font-arcade text-[8px] tabular-nums ${pingBadgeClass}`}
+              >
+                PING: {hud.pingMs}ms
               </span>
             )}
           </div>
@@ -690,44 +703,56 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
           )}
         </div>
 
-        {/* TOP-RIGHT (NEXT TO TOP CORNER CONTROLS): CLICKABLE ROOM CODE BADGE */}
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
+        {/* TOP-RIGHT (ALIGNED WITH LEFT PLAYER HUD, CLEAR OF TOP CORNER CONTROLS): GIANT COD.: 0000 */}
+        <div className="flex items-start justify-end shrink-0">
           {hud.roomCode && (
             <button
               type="button"
               onClick={() => void handleCopyRoomLink()}
-              title="Clique para copiar o link de convite Drop-In"
-              className={`pointer-events-auto pixel-arcade-btn px-3 py-2 border-[3px] flex items-center gap-2 cursor-pointer whitespace-nowrap shadow-[4px_4px_0_#000] ${
+              title="Toque ou clique para copiar o link direto da sala"
+              aria-label={`Código da sala ${hud.roomCode}. Clique para copiar link.`}
+              className={`pointer-events-auto pixel-arcade-btn h-[78px] min-w-[292px] px-3.5 border-[3px] flex items-center justify-center cursor-pointer whitespace-nowrap shadow-[4px_4px_0_#000] ${
                 copied
                   ? 'bg-[#22c55e] border-white text-black'
-                  : 'bg-[#071329]/92 border-amber-400 text-amber-300 hover:border-white'
+                  : 'bg-[#060d1e]/92 border-amber-400 hover:border-white'
               }`}
             >
               {copied ? (
-                <Check size={15} className="shrink-0" />
+                <div className="flex items-center justify-center gap-2.5">
+                  <Check size={24} strokeWidth={3} className="text-black shrink-0" />
+                  <PixelText
+                    text="COPIADO!"
+                    nativeSize={14}
+                    scale={2}
+                    colors={['#FFFFFF', '#FEF08A']}
+                    outlineColor="#052e16"
+                    shadowColor="#052e16"
+                    shadowOffset={1}
+                    align="center"
+                  />
+                </div>
               ) : (
-                <Copy size={15} className="shrink-0" />
+                <div className="w-full h-full flex items-center justify-between gap-2.5">
+                  <span className="self-start pt-1 font-arcade text-[9px] leading-none text-cyan-300 arcade-text-shadow-sm tracking-tight shrink-0">
+                    COD.:
+                  </span>
+                  <div className="flex-1 flex items-center justify-center overflow-hidden">
+                    <PixelText
+                      text={hud.roomCode}
+                      nativeSize={18}
+                      scale={3}
+                      letterSpacing={2}
+                      colors={['#FFFFFF', '#FEF08A', '#FACC15']}
+                      outlineColor="#040814"
+                      shadowColor="#040814"
+                      shadowOffset={2}
+                      align="center"
+                    />
+                  </div>
+                </div>
               )}
-              <span className="font-arcade text-[10px] tabular-nums">
-                {copied
-                  ? 'LINK COPIADO!'
-                  : `SALA: ${hud.roomCode} · ${hud.playerCount}/${hud.maxPlayers}`}
-              </span>
             </button>
           )}
-
-          <div className="flex items-center gap-1.5">
-            {hud.pingMs !== null && !hud.isHost && (
-              <span
-                className={`px-2 py-0.5 bg-[#050814]/90 border-2 font-arcade text-[8px] tabular-nums ${pingBadgeClass}`}
-              >
-                PING: {hud.pingMs}ms
-              </span>
-            )}
-            <span className="px-2 py-0.5 bg-[#050814]/85 border-2 border-cyan-500/70 font-arcade text-[8px] text-cyan-200">
-              16°C · ATO 1
-            </span>
-          </div>
         </div>
       </div>
 
