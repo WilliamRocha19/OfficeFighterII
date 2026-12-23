@@ -71,6 +71,11 @@ interface SelectScreenProps {
   virtualInputRef?: React.MutableRefObject<VirtualUiInputHandler | null>;
   onlineSession?: OnlineSelectSession | null;
   ffaOnlineSession?: FfaOnlineSelectSession | null;
+  mission16Info?: {
+    role: OnlineRole;
+    slotId: number;
+    roomCode?: string;
+  } | null;
   onSecretUnlocked?: () => void;
   isOverlayOpen?: boolean;
   ffaPlayerCount?: number;
@@ -204,6 +209,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   virtualInputRef,
   onlineSession,
   ffaOnlineSession,
+  mission16Info,
   onSecretUnlocked,
   isOverlayOpen = false,
   ffaPlayerCount = 4,
@@ -213,9 +219,13 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const isFfaOnlineGuest = isFfaOnline && ffaOnlineSession?.role === 'guest';
   const myFfaSlotId = ffaOnlineSession?.mySlotId ?? 1;
 
-  const isOnline = !isFfaOnline && Boolean(onlineSession);
-  const isOnlineHost = !isFfaOnline && onlineSession?.role === 'host';
-  const isOnlineGuest = !isFfaOnline && onlineSession?.role === 'guest';
+  const isMission16 = mode === 'MISSION_16C';
+  const m16SlotId = mission16Info?.slotId ?? 1;
+  const m16Role = mission16Info?.role ?? 'host';
+
+  const isOnline = !isFfaOnline && !isMission16 && Boolean(onlineSession);
+  const isOnlineHost = !isFfaOnline && !isMission16 && onlineSession?.role === 'host';
+  const isOnlineGuest = !isFfaOnline && !isMission16 && onlineSession?.role === 'guest';
 
   const isTwoPlayer = isOnline || mode === 'PVP' || mode === 'BONUS_2P';
   const isArcadeCpu = !isOnline && !isFfaOnline && mode === 'ARCADE_CPU';
@@ -497,15 +507,19 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
     };
   }, [isArcadeCpu, onConfirm, p1FighterId, p1Locked, p1Palette]);
 
-  // BONUS_1P & FFA_OFFLINE: launch next screen cleanly after P1 confirms
+  // BONUS_1P, FFA_OFFLINE & MISSION_16C: launch next screen cleanly after P1 confirms
   useEffect(() => {
-    if ((!isBonus1P && !isFfaOffline) || !p1Locked || !p1FighterId) return;
+    if ((!isBonus1P && !isFfaOffline && !isMission16) || !p1Locked || !p1FighterId)
+      return;
     launchingRef.current = true;
-    const timer = window.setTimeout(() => {
-      onConfirm(p1FighterId, null, p1Palette, 'p1');
-    }, 640);
+    const timer = window.setTimeout(
+      () => {
+        onConfirm(p1FighterId, null, p1Palette, 'p1');
+      },
+      isMission16 ? 420 : 640
+    );
     return () => window.clearTimeout(timer);
-  }, [isBonus1P, isFfaOffline, onConfirm, p1FighterId, p1Locked, p1Palette]);
+  }, [isBonus1P, isFfaOffline, isMission16, onConfirm, p1FighterId, p1Locked, p1Palette]);
 
   // PVP & BONUS_2P (Offline OR Online Host): launch match once both P1 and P2 confirm
   useEffect(() => {
@@ -1309,39 +1323,45 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const ffaCpuCount = Math.max(0, ffaTotalPlayers - ffaHumanCount);
   const ffaAllReady = ffaHumanCount > 0 && ffaReadySlots.length >= ffaHumanCount;
 
-  const modeLabel = isFfaOnline
-    ? `FREE-FOR-ALL ONLINE · ${ffaTotalPlayers} JOGADORES`
-    : isOnline
-      ? mode === 'BONUS_2P'
-        ? 'ONLINE · CO-OP KWID'
-        : 'ONLINE · LUTA PVP'
-      : mode === 'ARCADE_CPU'
-        ? 'MODO ARCADE · 1P VS CPU'
-        : mode === 'PVP'
-          ? 'PVP LOCAL · 1P VS 2P'
-          : mode === 'FFA_OFFLINE'
-            ? `FREE-FOR-ALL · ${ffaPlayerCount} JOGADORES`
-            : mode === 'BONUS_1P'
-              ? 'FASE BONUS · 1P VS KWID'
-              : 'FASE BONUS · 2P CO-OP';
-
-  const rightHeaderLabel = isBonus1P
-    ? 'ALVO BONUS'
+  const modeLabel = isMission16
+    ? m16Role === 'guest'
+      ? `MISSAO 16°C · DROP-IN P${m16SlotId}${mission16Info?.roomCode ? ` (SALA ${mission16Info.roomCode})` : ''}`
+      : 'MISSAO 16°C · ATO 1 (CO-OP 1–6P)'
     : isFfaOnline
-      ? `PRONTOS: ${ffaReadySlots.length} / ${ffaHumanCount}`
-      : isFfaOffline
-        ? 'ARENA 2.5D'
-        : isArcadeCpu
-          ? cpuSelecting
-            ? 'CPU ESCOLHENDO...'
+      ? `FREE-FOR-ALL ONLINE · ${ffaTotalPlayers} JOGADORES`
+      : isOnline
+        ? mode === 'BONUS_2P'
+          ? 'ONLINE · CO-OP KWID'
+          : 'ONLINE · LUTA PVP'
+        : mode === 'ARCADE_CPU'
+          ? 'MODO ARCADE · 1P VS CPU'
+          : mode === 'PVP'
+            ? 'PVP LOCAL · 1P VS 2P'
+            : mode === 'FFA_OFFLINE'
+              ? `FREE-FOR-ALL · ${ffaPlayerCount} JOGADORES`
+              : mode === 'BONUS_1P'
+                ? 'FASE BONUS · 1P VS KWID'
+                : 'FASE BONUS · 2P CO-OP';
+
+  const rightHeaderLabel = isMission16
+    ? 'BEAT EM UP 16°C'
+    : isBonus1P
+      ? 'ALVO BONUS'
+      : isFfaOnline
+        ? `PRONTOS: ${ffaReadySlots.length} / ${ffaHumanCount}`
+        : isFfaOffline
+          ? 'ARENA 2.5D'
+          : isArcadeCpu
+            ? cpuSelecting
+              ? 'CPU ESCOLHENDO...'
+              : p2Locked
+                ? `CPU • ${cpuDiffLabel}`
+                : `CPU • ${cpuDiffLabel}`
             : p2Locked
-              ? `CPU • ${cpuDiffLabel}`
-              : `CPU • ${cpuDiffLabel}`
-          : p2Locked
-            ? '2P PRONTO!'
-            : isOnlineGuest
-              ? 'VOCE (2P)'
-              : '2P SELECT';
+              ? '2P PRONTO!'
+              : isOnlineGuest
+                ? 'VOCE (2P)'
+                : '2P SELECT';
 
   const pingVal = isFfaOnline
     ? (ffaOnlineSession?.pingMs ?? null)
@@ -1469,13 +1489,17 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
         <div className="flex items-center gap-2">
           <span className="inline-block w-2.5 h-2.5 bg-[#00AAFF] border border-white" />
           <span className="font-arcade text-[11px] tracking-wider text-[#38bdf8] arcade-text-shadow-sm">
-            {isFfaOnline
+            {isMission16
               ? p1Locked
-                ? `VOCE (P${myFfaSlotId}) PRONTO!`
-                : `VOCE (P${myFfaSlotId}) SELECT`
-              : p1Locked
-                ? '1P PRONTO!'
-                : '1P SELECT'}
+                ? `VOCE (P${m16SlotId}) PRONTO!`
+                : `VOCE (P${m16SlotId}) SELECT`
+              : isFfaOnline
+                ? p1Locked
+                  ? `VOCE (P${myFfaSlotId}) PRONTO!`
+                  : `VOCE (P${myFfaSlotId}) SELECT`
+                : p1Locked
+                  ? '1P PRONTO!'
+                  : '1P SELECT'}
           </span>
         </div>
 
@@ -1558,7 +1582,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
               <div className="absolute left-0 right-[195px] bottom-0 z-10 px-4 pb-3 pt-4 bg-gradient-to-t from-[#020612] via-[#030b20]/90 to-transparent">
                 <div className="flex items-center gap-2 mb-1">
                   <span className="px-2 py-0.5 bg-[#0099FF] text-black font-arcade text-[8px] border border-white">
-                    {isFfaOnline ? `P${myFfaSlotId}` : '1P'}
+                    {isMission16 ? `P${m16SlotId}` : isFfaOnline ? `P${myFfaSlotId}` : '1P'}
                   </span>
                   <span className="font-arcade text-[9px] uppercase tracking-wider text-sky-200 arcade-text-shadow-sm truncate">
                     {p1Config.archetype}
@@ -1614,9 +1638,13 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
                         onClick={confirmP1}
                         className="px-4 py-2 pixel-arcade-btn bg-[#0099FF] hover:bg-[#38bdf8] text-black font-arcade text-[10px] border-white cursor-pointer whitespace-nowrap"
                       >
-                        {isFfaOnline
-                          ? `CONFIRMAR P${myFfaSlotId} (G/J)`
-                          : 'CONFIRMAR 1P (G/J)'}
+                        {isMission16
+                          ? m16Role === 'guest'
+                            ? `ENTRAR NA ACAO (P${m16SlotId})`
+                            : 'INICIAR MISSAO (G/J)'
+                          : isFfaOnline
+                            ? `CONFIRMAR P${myFfaSlotId} (G/J)`
+                            : 'CONFIRMAR 1P (G/J)'}
                       </button>
                       {p1HasAltCostume && (
                         <button
@@ -1678,9 +1706,59 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           )}
         </div>
 
-        {/* ================= RIGHT SIDE: 2P / CPU / KWID / FFA RED PANEL ================= */}
+        {/* ================= RIGHT SIDE: 2P / CPU / KWID / FFA / MISSION 16C PANEL ================= */}
         <div className="relative w-1/2 h-full overflow-hidden border-l border-slate-900">
-          {isFfaOffline || isFfaOnline ? (
+          {isMission16 ? (
+            /* MISSION 16°C — FROZEN ACT 1 BRIEFING PANEL */
+            <>
+              <img
+                src={assets.mission16.bgCorredorUrl}
+                alt="Corredor 16°C"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover pixelated opacity-45"
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(232deg, rgba(4,24,48,0.88) 0%, rgba(7,46,84,0.72) 45%, rgba(2,12,28,0.96) 100%)',
+                }}
+              />
+              <div className="relative z-10 w-full h-full pl-[210px] pr-6 py-8 flex flex-col items-end justify-center text-right gap-4">
+                <div className="w-full flex justify-end overflow-hidden">
+                  <PixelText
+                    text="MISSAO 16°C"
+                    nativeSize={16}
+                    scale={2.5}
+                    italic={true}
+                    slantStep={2}
+                    colors={['#FFFFFF', '#67E8F9', '#0284C7']}
+                    outlineColor="#040B1A"
+                    shadowColor="#021933"
+                    shadowOffset={2}
+                    align="right"
+                  />
+                </div>
+
+                <div className="bg-[#051024]/92 border-[3px] border-cyan-400 px-5 py-4 shadow-[6px_6px_0_#000] w-full max-w-[365px] flex flex-col gap-2.5">
+                  <div className="font-arcade text-[13px] text-amber-300 arcade-text-shadow-sm">
+                    ATO 1 — FUGA DO ESCRITORIO
+                  </div>
+                  <div className="font-arcade text-[9.5px] text-white leading-relaxed">
+                    {m16Role === 'guest'
+                      ? `DROP-IN INSTANTANEO COMO P${m16SlotId} NA SALA ${mission16Info?.roomCode ?? '----'}!`
+                      : '1 A 6 JOGADORES CO-OP DROP-IN SEM SALA DE ESPERA!'}
+                  </div>
+                  <div className="font-arcade text-[9px] text-cyan-200 leading-relaxed">
+                    TRECHOS 1–4: CORREDOR · ESCRITORIO · ELEVADOR · QUINTO ANDAR
+                  </div>
+                  <div className="border-t-2 border-cyan-900 pt-2 font-arcade text-[9px] text-emerald-300 leading-relaxed">
+                    FOGO AMIGO OFF · REVIVE EM 2s · CONTINUE INFINITO!
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : isFfaOffline || isFfaOnline ? (
             /* FREE-FOR-ALL OFFLINE OR ONLINE SUMMARY PANEL */
             <>
               <div
@@ -2167,7 +2245,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
                     {isP1Here && (
                       <span className="pointer-events-none absolute top-0 left-0 z-20 px-1.5 py-0.5 bg-[#0099FF] text-black font-arcade text-[7px] leading-none shadow-[1px_1px_0_#000]">
-                        {isFfaOnline ? `P${myFfaSlotId}` : '1P'}
+                        {isMission16
+                          ? `P${m16SlotId}`
+                          : isFfaOnline
+                            ? `P${myFfaSlotId}`
+                            : '1P'}
                       </span>
                     )}
 
@@ -2244,7 +2326,11 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
                       {isP1Here && (
                         <span className="pointer-events-none absolute top-0 left-0 z-20 px-1.5 py-0.5 bg-[#0099FF] text-black font-arcade text-[7px] leading-none shadow-[1px_1px_0_#000]">
-                          {isFfaOnline ? `P${myFfaSlotId}` : '1P'}
+                          {isMission16
+                            ? `P${m16SlotId}`
+                            : isFfaOnline
+                              ? `P${myFfaSlotId}`
+                              : '1P'}
                         </span>
                       )}
 

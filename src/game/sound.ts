@@ -542,6 +542,63 @@ class RetroSoundEngine {
     thud.stop(t + 0.09);
   }
 
+  public elevatorDing(): void {
+    // Classic bright metallic elevator bell "DING!" (2 harmonics + subtle chime tail)
+    this.playTone(1318.51, 1318.51, 0.55, 'sine', 0.22, 0);
+    this.playTone(2637.02, 2637.02, 0.36, 'triangle', 0.11, 0);
+    this.playTone(1975.53, 1975.53, 0.2, 'sine', 0.06, 0.015);
+  }
+
+  public dasherAlert(): void {
+    // Urgent arcade "!" warning double-chirp before Dasher squeegee charge
+    this.playTone(980, 1480, 0.07, 'square', 0.16, 0);
+    this.playTone(1480, 1960, 0.1, 'square', 0.18, 0.085);
+  }
+
+  public glassShatter(): void {
+    // Dramatic 5th-floor window shatter burst + high crystalline shards
+    this.playNoise(0.45, 0.34, 'highpass', 2400, 900, 0);
+    this.playNoise(0.28, 0.24, 'bandpass', 4200, 1600, 0.04, 1.3);
+    this.playTone(180, 42, 0.26, 'sawtooth', 0.24, 0);
+    const shardFreqs = [3600, 2900, 4100, 2450, 3300, 4500, 2750];
+    shardFreqs.forEach((f, i) => {
+      this.playTone(f, f * 0.62, 0.065, 'triangle', 0.1, 0.02 + i * 0.04);
+    });
+  }
+
+  public reviveChime(): void {
+    // Warm heroic rising 4-note revive fanfare
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, i) => {
+      this.playTone(f, f, 0.11, 'square', 0.13, i * 0.055);
+      this.playTone(f * 0.5, f * 0.5, 0.12, 'triangle', 0.1, i * 0.055);
+    });
+  }
+
+  public pickupItem(): void {
+    // Crisp arcade HP pickup chime (coffee/marmita)
+    this.playTone(587.33, 880, 0.075, 'square', 0.13, 0);
+    this.playTone(880, 1318.51, 0.12, 'triangle', 0.14, 0.065);
+  }
+
+  public propBreak(): void {
+    // Cardboard / bin / cart smash crunch
+    this.playTone(190, 48, 0.16, 'sawtooth', 0.24, 0);
+    this.playNoise(0.18, 0.28, 'bandpass', 1700, 340, 0, 1.1);
+  }
+
+  public throwItem(): void {
+    // Fast spinning projectile whoosh (Mouse/Keyboard/Toner/Monitor)
+    this.playNoise(0.11, 0.16, 'bandpass', 2200, 620, 0, 1.6);
+    this.playTone(520, 240, 0.09, 'triangle', 0.11, 0);
+  }
+
+  public continueTick(): void {
+    // Classic arcade CONTINUE countdown beep
+    this.playTone(440, 330, 0.11, 'square', 0.15, 0);
+    this.playTone(220, 165, 0.12, 'triangle', 0.12, 0);
+  }
+
   public playByName(name: SfxEventName): void {
     switch (name) {
       case 'whiff':
@@ -660,6 +717,30 @@ class RetroSoundEngine {
         break;
       case 'superArmor':
         this.superArmorHit();
+        break;
+      case 'elevatorDing':
+        this.elevatorDing();
+        break;
+      case 'dasherAlert':
+        this.dasherAlert();
+        break;
+      case 'glassShatter':
+        this.glassShatter();
+        break;
+      case 'reviveChime':
+        this.reviveChime();
+        break;
+      case 'pickupItem':
+        this.pickupItem();
+        break;
+      case 'propBreak':
+        this.propBreak();
+        break;
+      case 'throwItem':
+        this.throwItem();
+        break;
+      case 'continueTick':
+        this.continueTick();
         break;
     }
   }

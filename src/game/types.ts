@@ -40,10 +40,12 @@ export type ScreenState =
   | 'FFA_SETUP'
   | 'FFA_ONLINE_LOBBY'
   | 'ONLINE_LOBBY'
+  | 'M16_JOIN'
   | 'SELECT'
   | 'STAGE_SELECT'
   | 'PLAYING'
-  | 'VICTORY';
+  | 'VICTORY'
+  | 'M16_RESULT';
 
 export type GameMode =
   | 'ARCADE_CPU'
@@ -51,7 +53,8 @@ export type GameMode =
   | 'BONUS_1P'
   | 'BONUS_2P'
   | 'FFA_OFFLINE'
-  | 'FFA_ONLINE';
+  | 'FFA_ONLINE'
+  | 'MISSION_16C';
 
 export type GraphicMode = '32bit';
 
@@ -105,7 +108,15 @@ export type SfxEventName =
   | 'miguelCaffeineCap'
   | 'miguelCaffeineAura'
   | 'miguelCaffeinePunch'
-  | 'superArmor';
+  | 'superArmor'
+  | 'elevatorDing'
+  | 'dasherAlert'
+  | 'glassShatter'
+  | 'reviveChime'
+  | 'pickupItem'
+  | 'propBreak'
+  | 'throwItem'
+  | 'continueTick';
 
 export interface NetP2InputPacket {
   type: 'p2_input';
@@ -554,6 +565,7 @@ export interface GameAssets {
     quinto: string;
     kwid: string;
   };
+  mission16: Mission16Assets;
 }
 
 export interface MoveSpec {
@@ -719,3 +731,262 @@ export interface MatchResult {
   ffaLocalSlotId?: number;
   ffaStandings?: FfaLeaderboardEntry[];
 }
+
+/* ============================================================================
+ * MISSÃO 16°C (BEAT 'EM UP CO-OP DROP-IN 1–6 JOGADORES)
+ * ========================================================================== */
+
+export type M16EnemyKind =
+  | 'estagiario'
+  | 'analista'
+  | 'supervisor'
+  | 'dasher'
+  | 'ti';
+
+export type M16EnemyState =
+  | 'IDLE'
+  | 'WALK'
+  | 'WARN'
+  | 'CHARGE'
+  | 'ATTACK'
+  | 'HURT'
+  | 'KO';
+
+export type M16PropKind = 'trash' | 'box' | 'cart';
+export type M16ItemKind = 'coffee' | 'marmita';
+export type M16ProjectileKind = 'mouse' | 'keyboard' | 'toner' | 'monitor';
+
+export interface Mission16Assets {
+  zumbis: SpriteCell[][]; // [row 0..2][col 0..5] (Estagiário, Analista, Supervisor)
+  especiais: SpriteCell[][]; // [row 0..1][col 0..5] (Dasher, Arremessador TI)
+  objetos: SpriteCell[]; // 18 trimmed sprites from beatemup_etapa1_objetos.png (6x3)
+  objetoUrls: string[]; // data URLs for HUD/UI sprites (heart, arrow, coffee, marmita, etc.)
+  bgCorredor: HTMLImageElement; // bg_mod_corredor_escritorio.png (512x288)
+  bgElevador: HTMLImageElement; // bg_elevador_hold.png (512x288)
+  bgCorredorUrl: string;
+  bgElevadorUrl: string;
+}
+
+export interface NetM16InputPacket {
+  type: 'm16_input';
+  left: boolean;
+  right: boolean;
+  up: boolean;
+  down: boolean;
+  jumpTrigger: boolean;
+  jumpSeq: number;
+  punch: boolean;
+  kick: boolean;
+  heavy: boolean;
+  special: boolean;
+}
+
+export interface NetM16PlayerState {
+  slotId: number; // 1..6
+  fighterId: FighterId;
+  palette: FighterPalette;
+  x: number;
+  footY: number;
+  airY: number; // <= 0
+  facing: 1 | -1;
+  action: FighterAction;
+  cellIdx: number;
+  hp: number;
+  displayHp: number;
+  maxHp: number;
+  meter: number;
+  downed: boolean;
+  reviveProgress: number; // 0..1
+  invuln: number;
+  hitFlash: number;
+  armorFlash: number;
+  combo: number;
+  kills: number;
+  damageDealt: number;
+  revivesGiven: number;
+  itemsPicked: number;
+  escapedWindow?: boolean;
+}
+
+export interface NetM16EnemyState {
+  id: number;
+  kind: M16EnemyKind;
+  x: number;
+  footY: number;
+  airY: number;
+  facing: 1 | -1;
+  state: M16EnemyState;
+  cellIdx: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  alpha: number;
+  warnAlert: boolean;
+}
+
+export interface NetM16PropState {
+  id: number;
+  kind: M16PropKind;
+  x: number;
+  footY: number;
+  broken: boolean;
+  hitFlash: number;
+}
+
+export interface NetM16ItemState {
+  id: number;
+  kind: M16ItemKind;
+  x: number;
+  footY: number;
+  bobPhase: number;
+}
+
+export interface NetM16ProjectileState {
+  id: number;
+  kind: M16ProjectileKind;
+  x: number;
+  y: number;
+  footY: number;
+  rot: number;
+  facing: 1 | -1;
+}
+
+export interface NetM16StatePacket {
+  type: 'm16_state';
+  seq: number;
+  sectionIndex: number; // 0..3
+  sectionName: string;
+  sectionSub: string;
+  phase:
+    | 'INTRO'
+    | 'PLAYING'
+    | 'SECTION_CLEAR'
+    | 'CONTINUE'
+    | 'WINDOW_ESCAPE'
+    | 'ACT_CLEAR';
+  continueTimer: number; // 10..0
+  cameraMinX: number;
+  cameraMaxX: number;
+  goArrowActive: boolean;
+  tetherBlockedSlots: number[];
+  tetherLaggingSlots: number[];
+  elevatorLeftOpen: boolean;
+  elevatorRightOpen: boolean;
+  windowBroken: boolean;
+  windowReady: boolean;
+  waveLabel: string | null;
+  bannerText: string | null;
+  bannerSub: string | null;
+  superBanner: string | null;
+  toastText: string | null;
+  screenShake: number;
+  screenFlashColor: string;
+  screenFlashAlpha: number;
+  players: NetM16PlayerState[];
+  enemies: NetM16EnemyState[];
+  props: NetM16PropState[];
+  items: NetM16ItemState[];
+  projectiles: NetM16ProjectileState[];
+  vfx: NetFfaVfxItem[];
+  sfxQueue: SfxEventName[];
+}
+
+export interface Mission16PlayerSummary {
+  slotId: number;
+  fighterId: FighterId;
+  palette: FighterPalette;
+  name: string;
+  damageDealt: number;
+  kills: number;
+  revivesGiven: number;
+  itemsPicked: number;
+  timesDowned: number;
+  portraitUrl: string;
+  victoryUrl: string;
+  isMvp: boolean;
+  comicTitle: string;
+  comicBadgeColor: string;
+}
+
+export interface Mission16Result {
+  actNumber: number;
+  roomCode: string;
+  durationSec: number;
+  continuesUsed: number;
+  totalKills: number;
+  players: Mission16PlayerSummary[];
+}
+
+export interface Mission16HudPlayer {
+  slotId: number;
+  fighterId: FighterId;
+  palette: FighterPalette;
+  name: string;
+  hp: number;
+  displayHp: number;
+  maxHp: number;
+  meter: number;
+  downed: boolean;
+  reviveProgress: number;
+  kills: number;
+  combo: number;
+  isLocal: boolean;
+}
+
+export interface Mission16HudState {
+  roomCode: string;
+  playerCount: number;
+  maxPlayers: number;
+  localSlotId: number;
+  sectionIndex: number;
+  sectionTotal: number;
+  sectionName: string;
+  sectionSub: string;
+  waveLabel: string | null;
+  phase:
+    | 'INTRO'
+    | 'PLAYING'
+    | 'SECTION_CLEAR'
+    | 'CONTINUE'
+    | 'WINDOW_ESCAPE'
+    | 'ACT_CLEAR';
+  continueTimer: number;
+  bannerText: string | null;
+  bannerSub: string | null;
+  superBanner: string | null;
+  toastText: string | null;
+  showGoArrow: boolean;
+  showWaitTeam: boolean;
+  showCatchUpArrow: boolean;
+  windowReady: boolean;
+  players: Mission16HudPlayer[];
+  paused: boolean;
+  showCommandList: boolean;
+  pingMs: number | null;
+  isHost: boolean;
+}
+
+export type M16NetPacket =
+  | {
+      type: 'm16_welcome';
+      roomCode: string;
+      assignedSlotId: number;
+      sectionIndex: number;
+      playerCount: number;
+    }
+  | {
+      type: 'm16_join';
+      fighterId: FighterId;
+      palette: FighterPalette;
+    }
+  | { type: 'm16_reject'; reason: string }
+  | { type: 'm16_afk_kick'; reason: string }
+  | { type: 'm16_continue_request' }
+  | { type: 'm16_restart_act' }
+  | NetM16InputPacket
+  | NetM16StatePacket
+  | { type: 'm16_act_clear'; result: Mission16Result }
+  | { type: 'm16_ping'; t: number }
+  | { type: 'm16_pong'; t: number }
+  | { type: 'm16_leave' }
+  | { type: 'm16_host_leave' };

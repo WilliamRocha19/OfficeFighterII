@@ -3,6 +3,7 @@ import {
   FighterId,
   FighterSprites,
   GameAssets,
+  Mission16Assets,
   SpriteCell,
   TARGET_IDLE_HEIGHT,
 } from './types';
@@ -261,6 +262,172 @@ function sliceAndTrimGrid(
   }
 
   return cells;
+}
+
+/**
+ * Column-Gap Slicer (anti-clipping for wide dynamic beat 'em up poses like Dasher squeegee & K.O.):
+ * - Splits the sheet into `numRows` equal horizontal bands (`rowHeight = height / numRows`).
+ * - Inside each band, scans vertical columns `x = 0..width-1` for contiguous spans containing
+ *   opaque pixels (`alpha > 20`), merging tiny micro-gaps (`<= 3px`) so separated props/broom tips
+ *   stay welded to their character.
+ * - Tightly crops vertical bounding box (`minY..maxY`) per sprite so bottom sits strictly on soles/ground.
+ * - Falls back cleanly to proportional splits if a row yields fewer/more spans than `expectedCols`.
+ */
+export function sliceByColumnGaps(
+  prepared: PreparedCanvas,
+  numRows: number,
+  expectedCols: number
+): SpriteCell[][] {
+  const { canvas: sourceCanvas } = prepared;
+  const srcCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  if (!srcCtx) return [];
+
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const rowH = h / numRows;
+  const rowsOut: SpriteCell[][] = [];
+
+  for (let r = 0; r < numRows; r++) {
+    const sy = Math.floor(r * rowH);
+    const sh = Math.max(1, Math.floor((r + 1) * rowH) - sy);
+    const imgData = srcCtx.getImageData(0, sy, w, sh);
+    const d = imgData.data;
+
+    // 1) Mark columns with any pixel having alpha > 20
+    const colHasPixel = new Uint8Array(w);
+    for (let x = 0; x < w; x++) {
+      for (let y = 0; y < sh; y++) {
+        if (d[(y * w + x) * 4 + 3] > 20) {
+          colHasPixel[x] = 1;
+          break;
+        }
+      }
+    }
+
+    // 2) Extract raw contiguous horizontal spans
+    const rawSpans: Array<{ x0: number; x1: number }> = [];
+    let inSpan = false;
+    let spanStart = 0;
+    for (let x = 0; x < w; x++) {
+      if (colHasPixel[x]) {
+        if (!inSpan) {
+          inSpan = true;
+          spanStart = x;
+        }
+      } else if (inSpan) {
+        rawSpans.push({ x0: spanStart, x1: x - 1 });
+        inSpan = false;
+      }
+    }
+    if (inSpan) {
+      rawSpans.push({ x0: spanStart, x1: w - 1 });
+    }
+
+    // 3) Merge micro-gaps <= 3px (e.g. detached shadow/broom handle pixels)
+    const merged: Array<{ x0: number; x1: number }> = [];
+    for (const sp of rawSpans) {
+      const prev = merged[merged.length - 1];
+      if (prev && sp.x0 - prev.x1 - 1 <= 3) {
+        prev.x1 = sp.x1;
+      } else {
+        merged.push({ ...sp });
+      }
+    }
+
+    // Filter out tiny stray specks (< 4px wide) if we have more spans than expected
+    let spans = merged;
+    if (spans.length > expectedCols) {
+      const nonSpecks = spans.filter((sp) => sp.x1 - sp.x0 + 1 >= 4);
+      if (nonSpecks.length >= expectedCols) {
+        spans = nonSpecks;
+      }
+    }
+
+    // If still more spans than expectedCols, iteratively merge the closest pair
+    while (spans.length > expectedCols && spans.length > 1) {
+      let bestIdx = 0;
+      let bestGap = Infinity;
+      for (let i = 0; i < spans.length - 1; i++) {
+        const gap = spans[i + 1].x0 - spans[i].x1;
+        if (gap < bestGap) {
+          bestGap = gap;
+          bestIdx = i;
+        }
+      }
+      spans[bestIdx] = {
+        x0: spans[bestIdx].x0,
+        x1: spans[bestIdx + 1].x1,
+      };
+      spans.splice(bestIdx + 1, 1);
+    }
+
+    // Safety fallback if fewer spans than expectedCols: split widest span or use uniform grid
+    if (spans.length < expectedCols) {
+      spans = [];
+      const colW = w / expectedCols;
+      for (let c = 0; c < expectedCols; c++) {
+        spans.push({
+          x0: Math.floor(c * colW),
+          x1: Math.max(Math.floor(c * colW), Math.floor((c + 1) * colW) - 1),
+        });
+      }
+    }
+
+    // 4) Tight vertical crop (minY..maxY) + tight horizontal crop inside each span
+    const rowCells: SpriteCell[] = [];
+    for (let c = 0; c < expectedCols; c++) {
+      const sp = spans[c];
+      let minX = sp.x1;
+      let maxX = sp.x0;
+      let minY = sh;
+      let maxY = -1;
+
+      for (let y = 0; y < sh; y++) {
+        for (let x = sp.x0; x <= sp.x1; x++) {
+          if (d[(y * w + x) * 4 + 3] > 20) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      if (maxX < minX || maxY < minY) {
+        const empty = document.createElement('canvas');
+        empty.width = 1;
+        empty.height = 1;
+        rowCells.push({ canvas: empty, width: 1, height: 1 });
+        continue;
+      }
+
+      const cropW = maxX - minX + 1;
+      const cropH = maxY - minY + 1;
+      const out = document.createElement('canvas');
+      out.width = cropW;
+      out.height = cropH;
+      const outCtx = out.getContext('2d');
+      if (outCtx) {
+        outCtx.imageSmoothingEnabled = false;
+        outCtx.drawImage(
+          sourceCanvas,
+          minX,
+          sy + minY,
+          cropW,
+          cropH,
+          0,
+          0,
+          cropW,
+          cropH
+        );
+      }
+      rowCells.push({ canvas: out, width: cropW, height: cropH });
+    }
+
+    rowsOut.push(rowCells);
+  }
+
+  return rowsOut;
 }
 
 /**
@@ -728,12 +895,12 @@ export async function loadAndProcessAssets(
     },
   ];
 
-  // Dynamic total step count (1 image per frame, including optional native sheetP2 / portraitP2 assets)
+  // Dynamic total step count (1 image per frame, including native P2 assets + 5 Mission 16C PNGs)
   const nativeP2ExtraSteps = sheetSpecs.reduce(
     (acc, s) => acc + (s.sheetP2Url ? 1 : 0) + (s.portraitP2Url ? 1 : 0),
     0
   );
-  const totalSteps = sheetSpecs.length * 2 + nativeP2ExtraSteps + 14;
+  const totalSteps = sheetSpecs.length * 2 + nativeP2ExtraSteps + 19;
   let completedSteps = 0;
 
   const reportStep = async (label: string) => {
@@ -909,6 +1076,43 @@ export async function loadAndProcessAssets(
   await tryLoadImage(ASSET_URLS.appLogo);
   await finishStep('Logo pronta');
 
+  // 4B) Missão 16°C (Etapa 1 — 5 PNGs 1x transparentes/opacos, ZERO chroma-key & ZERO green-spill!)
+  await reportStep('Missão 16°C: Zumbis do Escritório...');
+  const m16ZumbiImg = await loadImage(ASSET_URLS.m16EnemiesZumbi);
+  const m16ZumbiRows = sliceByColumnGaps(
+    prepareSourceCanvas(m16ZumbiImg, true),
+    3,
+    6
+  );
+  await finishStep('Missão 16°C: Zumbis prontos');
+
+  await reportStep('Missão 16°C: Inimigos Especiais...');
+  const m16EspImg = await loadImage(ASSET_URLS.m16EnemiesEspeciais);
+  const m16EspRows = sliceByColumnGaps(
+    prepareSourceCanvas(m16EspImg, true),
+    2,
+    6
+  );
+  await finishStep('Missão 16°C: Especiais prontos');
+
+  await reportStep('Missão 16°C: Objetos e Cenários...');
+  const m16ObjImg = await loadImage(ASSET_URLS.m16Objetos);
+  const m16Objetos = sliceAndTrimGrid(
+    prepareSourceCanvas(m16ObjImg, true),
+    6,
+    3,
+    0
+  );
+  await finishStep('Missão 16°C: Objetos prontos');
+
+  await reportStep('Missão 16°C: Corredor Congelado...');
+  const m16BgCorredor = await loadImage(ASSET_URLS.m16BgCorredor);
+  await finishStep('Missão 16°C: Corredor pronto');
+
+  await reportStep('Missão 16°C: Hall dos Elevadores...');
+  const m16BgElevador = await loadImage(ASSET_URLS.m16BgElevador);
+  await finishStep('Missão 16°C: Elevadores prontos');
+
   // 5) Finalize fighter data URLs & Kwid previews (native resolution & faithful palette)
   await reportStep('Finalizando sprites...');
 
@@ -986,6 +1190,17 @@ export async function loadAndProcessAssets(
     kwid: ASSET_URLS.arenaKwid,
   };
 
+  const mission16: Mission16Assets = {
+    zumbis: m16ZumbiRows,
+    especiais: m16EspRows,
+    objetos: m16Objetos,
+    objetoUrls: m16Objetos.map((c) => c.canvas.toDataURL('image/png')),
+    bgCorredor: m16BgCorredor,
+    bgElevador: m16BgElevador,
+    bgCorredorUrl: ASSET_URLS.m16BgCorredor,
+    bgElevadorUrl: ASSET_URLS.m16BgElevador,
+  };
+
   onProgress?.(100, 'Pronto para a batalha!');
   await yieldFrame();
 
@@ -1012,5 +1227,6 @@ export async function loadAndProcessAssets(
     },
     arenaUrls16: arenaUrls32,
     arenaUrls32,
+    mission16,
   };
 }

@@ -19,6 +19,8 @@ interface TitleScreenProps {
   onOpenOnlineLobby: () => void;
   onOpenFfaSetup: () => void;
   onOpenFfaOnlineSoon: () => void;
+  onStartMission16Host: () => void;
+  onOpenMission16Join: () => void;
   onOpenControls: () => void;
   isOverlayOpen: boolean;
   isFullscreen: boolean;
@@ -33,12 +35,18 @@ interface TitleScreenProps {
 const DIFFICULTY_OPTIONS: CpuDifficulty[] = ['facil', 'medio', 'dificil'];
 
 type MainMenuItem = {
-  id: 'ARCADE_CPU' | 'PVP_ONLINE' | 'FFA_MENU' | 'BONUS_1P';
+  id:
+    | 'ARCADE_CPU'
+    | 'MISSION_16C_MENU'
+    | 'PVP_ONLINE'
+    | 'FFA_MENU'
+    | 'BONUS_1P';
   label: string;
 };
 
 const MAIN_ITEMS: MainMenuItem[] = [
   { id: 'ARCADE_CPU', label: '1P VS CPU' },
+  { id: 'MISSION_16C_MENU', label: 'MISSAO 16°C' },
   { id: 'PVP_ONLINE', label: 'PVP ONLINE' },
   { id: 'FFA_MENU', label: 'FREE-FOR-ALL' },
   { id: 'BONUS_1P', label: 'FASE BONUS (KWID)' },
@@ -54,7 +62,17 @@ const FFA_ITEMS: FfaMenuItem[] = [
   { id: 'FFA_ONLINE', label: 'ONLINE' },
 ];
 
-type SubMenuType = 'MAIN' | 'FFA';
+type M16MenuItem = {
+  id: 'M16_HOST' | 'M16_JOIN';
+  label: string;
+};
+
+const M16_ITEMS: M16MenuItem[] = [
+  { id: 'M16_HOST', label: 'INICIAR MISSAO' },
+  { id: 'M16_JOIN', label: 'ENTRAR NA MISSAO' },
+];
+
+type SubMenuType = 'MAIN' | 'FFA' | 'M16';
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   assets,
@@ -64,6 +82,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenOnlineLobby,
   onOpenFfaSetup,
   onOpenFfaOnlineSoon,
+  onStartMission16Host,
+  onOpenMission16Join,
   onOpenControls,
   isOverlayOpen,
   isFullscreen,
@@ -78,7 +98,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [cursor, setCursor] = useState(0);
   const virtualPrevRef = useRef<Record<string, boolean>>({});
 
-  const items = subMenu === 'FFA' ? FFA_ITEMS : MAIN_ITEMS;
+  const items =
+    subMenu === 'FFA' ? FFA_ITEMS : subMenu === 'M16' ? M16_ITEMS : MAIN_ITEMS;
   const backdropUrl = assets.arenaUrls32.escritorio;
 
   const stepDifficulty = useCallback(
@@ -100,9 +121,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   const returnToMain = useCallback(() => {
     sound.menuBack();
+    const targetCursor = subMenu === 'M16' ? 1 : 3;
     setSubMenu('MAIN');
-    setCursor(2);
-  }, []);
+    setCursor(targetCursor);
+  }, [subMenu]);
 
   const activateIndex = useCallback(
     (idx: number) => {
@@ -112,11 +134,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         sound.menuSelect();
         if (item.id === 'PVP_ONLINE') {
           onOpenOnlineLobby();
+        } else if (item.id === 'MISSION_16C_MENU') {
+          setSubMenu('M16');
+          setCursor(0);
         } else if (item.id === 'FFA_MENU') {
           setSubMenu('FFA');
           setCursor(0);
         } else {
           onSelectMode(item.id);
+        }
+      } else if (subMenu === 'M16') {
+        const item = M16_ITEMS[idx];
+        sound.menuSelect();
+        if (item.id === 'M16_HOST') {
+          onStartMission16Host();
+        } else {
+          onOpenMission16Join();
         }
       } else {
         const item = FFA_ITEMS[idx];
@@ -131,8 +164,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     [
       onOpenFfaOnlineSoon,
       onOpenFfaSetup,
+      onOpenMission16Join,
       onOpenOnlineLobby,
       onSelectMode,
+      onStartMission16Host,
       subMenu,
     ]
   );
@@ -276,7 +311,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       />
 
       {/* CENTER HERO: NATIVE PIXEL-ART LOGO + CLEAN MENU */}
-      <div className="relative z-30 flex flex-col items-center justify-center flex-1 px-[120px] pt-10">
+      <div className="relative z-30 flex flex-col items-center justify-center flex-1 px-[120px] pt-8">
         <div
           className={`w-full flex flex-col items-center ${
             subMenu === 'MAIN' ? '-mt-4 mb-1' : '-mt-6 mb-3'
@@ -289,7 +324,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             draggable={false}
             className={`h-auto object-contain pixelated select-none pointer-events-none ${
               subMenu === 'MAIN'
-                ? 'w-[500px] max-w-[90%] max-h-[250px]'
+                ? 'w-[445px] max-w-[88%] max-h-[212px]'
                 : 'w-[580px] max-w-[92%] max-h-[310px]'
             }`}
           />
@@ -297,7 +332,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           {/* Compact Single Subtitle */}
           <h2
             className={`font-arcade text-amber-300 tracking-[0.14em] text-center arcade-text-shadow ${
-              subMenu === 'MAIN' ? 'text-[13px] -mt-3.5' : 'text-[15px] -mt-4.5'
+              subMenu === 'MAIN' ? 'text-[12px] -mt-3' : 'text-[15px] -mt-4.5'
             }`}
           >
             A BATALHA DA MESA UNICA
@@ -307,7 +342,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         {/* CLEAN DESCRIPTION-FREE ARCADE MENU OPTIONS */}
         <div
           className={`w-[540px] flex flex-col ${
-            subMenu === 'MAIN' ? 'gap-2.5 mt-1.5' : 'gap-3.5 mt-3'
+            subMenu === 'MAIN' ? 'gap-2 mt-1.5' : 'gap-3.5 mt-3'
           }`}
         >
           {subMenu === 'FFA' && (
@@ -316,9 +351,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           )}
 
+          {subMenu === 'M16' && (
+            <div className="text-center font-arcade text-[12px] text-cyan-300 arcade-text-shadow-sm mb-1">
+              MISSAO 16°C · CO-OP DROP-IN (1 A 6 JOGADORES)
+            </div>
+          )}
+
           {items.map((item, idx) => {
             const selected = cursor === idx;
-            const isFfaSub = subMenu === 'FFA';
+            const isSub = subMenu !== 'MAIN';
+            const isM16Main = item.id === 'MISSION_16C_MENU';
             return (
               <button
                 key={item.id}
@@ -331,34 +373,32 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 }}
                 onClick={() => activateIndex(idx)}
                 className={`pixel-arcade-btn w-full px-6 cursor-pointer flex items-center justify-center gap-4 ${
-                  isFfaSub
-                    ? 'py-5'
-                    : subMenu === 'MAIN'
-                      ? 'py-2.5'
-                      : 'py-3.5'
+                  isSub ? 'py-5' : 'py-2'
                 } ${
                   selected
                     ? 'pixel-btn-active border-white text-black'
-                    : 'bg-[#090d1c] border-slate-500 text-white hover:border-amber-400'
+                    : isM16Main
+                      ? 'bg-[#08172e] border-cyan-400 text-cyan-200 hover:border-amber-400'
+                      : 'bg-[#090d1c] border-slate-500 text-white hover:border-amber-400'
                 }`}
               >
                 <span
                   className={`font-arcade ${
-                    isFfaSub ? 'text-[16px]' : 'text-[14px]'
+                    isSub ? 'text-[16px]' : 'text-[14px]'
                   } ${selected ? 'text-black animate-arcade-blink' : 'opacity-0'}`}
                 >
                   ▶
                 </span>
                 <span
                   className={`font-arcade tracking-wider whitespace-nowrap ${
-                    isFfaSub ? 'text-[20px]' : 'text-[16px]'
-                  } ${selected ? 'text-black' : 'text-white arcade-text-shadow-sm'}`}
+                    isSub ? 'text-[20px]' : 'text-[15px]'
+                  } ${selected ? 'text-black' : isM16Main ? 'text-cyan-200 arcade-text-shadow-sm' : 'text-white arcade-text-shadow-sm'}`}
                 >
                   {item.label}
                 </span>
                 <span
                   className={`font-arcade ${
-                    isFfaSub ? 'text-[16px]' : 'text-[14px]'
+                    isSub ? 'text-[16px]' : 'text-[14px]'
                   } ${selected ? 'text-black animate-arcade-blink' : 'opacity-0'}`}
                 >
                   ◀
@@ -370,7 +410,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
         {/* COMPACT 32-BIT ARCADE SELECTOR: DIFICULDADE CPU */}
         {subMenu === 'MAIN' && (
-          <div className="mt-3.5 px-4 py-1.5 bg-[#090d1c] border-[3px] border-amber-400 shadow-[4px_4px_0_#000] flex items-center gap-3.5">
+          <div className="mt-2.5 px-4 py-1.5 bg-[#090d1c] border-[3px] border-amber-400 shadow-[4px_4px_0_#000] flex items-center gap-3.5">
             <span className="font-arcade text-[10px] text-amber-300 arcade-text-shadow-sm whitespace-nowrap">
               DIFICULDADE CPU:
             </span>

@@ -52,6 +52,11 @@ export const ASSET_URLS = {
   arenaKwid: '/assets/aistudio/arena_kwid.png',
   arenaQuinto: '/assets/aistudio/arena_quinto.png',
   appLogo: '/assets/aistudio/app_logo.png',
+  m16EnemiesZumbi: '/assets/aistudio/enemies_zumbi_sheet.png',
+  m16EnemiesEspeciais: '/assets/aistudio/enemies_especiais_sheet.png',
+  m16Objetos: '/assets/aistudio/beatemup_etapa1_objetos.png',
+  m16BgCorredor: '/assets/aistudio/bg_mod_corredor_escritorio.png',
+  m16BgElevador: '/assets/aistudio/bg_elevador_hold.png',
 } as const;
 
 export const PLAYABLE_STAGE_IDS: StageId[] = [

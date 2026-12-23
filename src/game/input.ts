@@ -1,4 +1,8 @@
-import type { NetFfaInputPacket, NetP2InputPacket } from './types';
+import type {
+  NetFfaInputPacket,
+  NetM16InputPacket,
+  NetP2InputPacket,
+} from './types';
 
 export type PlayerActionKey =
   | 'up'
@@ -21,7 +25,8 @@ export type InputRoutingMode =
   | 'offline'
   | 'online_host'
   | 'online_guest'
-  | 'ffa_online_guest';
+  | 'ffa_online_guest'
+  | 'm16_online_guest';
 
 const ALL_ACTIONS: PlayerActionKey[] = [
   'up',
@@ -117,6 +122,7 @@ export class InputManager {
   private onCommandListCallback?: () => void;
   private onGuestInputChange?: (pkt: NetP2InputPacket) => void;
   private onFfaGuestInputChange?: (pkt: NetFfaInputPacket) => void;
+  private onM16GuestInputChange?: (pkt: NetM16InputPacket) => void;
 
   // Separate keyboard & virtual sources for clean OR-combining in Online Guest modes
   private guestKeyA: Record<PlayerActionKey, boolean> = createEmptyActionMap();
@@ -140,7 +146,10 @@ export class InputManager {
       if (this.routingMode === 'online_guest') {
         this.clearGuestSources();
         this.emitGuestIfChanged();
-      } else if (this.routingMode === 'ffa_online_guest') {
+      } else if (
+        this.routingMode === 'ffa_online_guest' ||
+        this.routingMode === 'm16_online_guest'
+      ) {
         this.clearGuestSources();
         this.emitFfaGuestIfChanged(false);
       } else if (this.routingMode === 'online_host') {
@@ -309,7 +318,14 @@ export class InputManager {
 
     if (changed) {
       this.lastEmittedFfaGuestPacket = next;
-      this.onFfaGuestInputChange?.(next);
+      if (this.routingMode === 'm16_online_guest') {
+        this.onM16GuestInputChange?.({
+          ...next,
+          type: 'm16_input',
+        });
+      } else {
+        this.onFfaGuestInputChange?.(next);
+      }
     }
   }
 
@@ -338,7 +354,10 @@ export class InputManager {
     const p1Action = P1_BINDINGS[e.code];
     const p2Action = P2_BINDINGS[e.code];
 
-    if (this.routingMode === 'ffa_online_guest') {
+    if (
+      this.routingMode === 'ffa_online_guest' ||
+      this.routingMode === 'm16_online_guest'
+    ) {
       let jumpTriggered = false;
       if (p1Action) {
         const wasHeld = this.isFfaGuestHeld(p1Action);
@@ -405,7 +424,10 @@ export class InputManager {
     const p1Action = P1_BINDINGS[e.code];
     const p2Action = P2_BINDINGS[e.code];
 
-    if (this.routingMode === 'ffa_online_guest') {
+    if (
+      this.routingMode === 'ffa_online_guest' ||
+      this.routingMode === 'm16_online_guest'
+    ) {
       if (p1Action) this.guestKeyA[p1Action] = false;
       if (p2Action) this.guestKeyB[p2Action] = false;
       if (p1Action || p2Action) {
@@ -440,7 +462,10 @@ export class InputManager {
   };
 
   private handleBlur = () => {
-    if (this.routingMode === 'ffa_online_guest') {
+    if (
+      this.routingMode === 'ffa_online_guest' ||
+      this.routingMode === 'm16_online_guest'
+    ) {
       this.clearGuestSources();
       this.emitFfaGuestIfChanged(false);
     } else if (this.routingMode === 'online_guest') {
@@ -458,11 +483,13 @@ export class InputManager {
     onCommandList: () => void;
     onGuestInputChange?: (pkt: NetP2InputPacket) => void;
     onFfaGuestInputChange?: (pkt: NetFfaInputPacket) => void;
+    onM16GuestInputChange?: (pkt: NetM16InputPacket) => void;
   }): void {
     this.onPauseCallback = callbacks.onPause;
     this.onCommandListCallback = callbacks.onCommandList;
     this.onGuestInputChange = callbacks.onGuestInputChange;
     this.onFfaGuestInputChange = callbacks.onFfaGuestInputChange;
+    this.onM16GuestInputChange = callbacks.onM16GuestInputChange;
     this.active = true;
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
@@ -473,6 +500,7 @@ export class InputManager {
     this.active = false;
     this.onGuestInputChange = undefined;
     this.onFfaGuestInputChange = undefined;
+    this.onM16GuestInputChange = undefined;
     this.lastEmittedGuestPacket = null;
     this.lastEmittedFfaGuestPacket = null;
     this.ffaJumpSeq = 0;
@@ -492,7 +520,10 @@ export class InputManager {
   ): void {
     if (this.localInputBlocked && pressed) return;
 
-    if (this.routingMode === 'ffa_online_guest') {
+    if (
+      this.routingMode === 'ffa_online_guest' ||
+      this.routingMode === 'm16_online_guest'
+    ) {
       const now = performance.now() / 1000;
       const wasHeld = this.isFfaGuestHeld(action);
       this.guestVirtual[action] = pressed;
@@ -551,7 +582,7 @@ export class InputManager {
   /** Host applies incoming FFA Guest input packet received over WebRTC */
   public static applyRemoteFfaInput(
     target: PlayerInputState,
-    pkt: NetFfaInputPacket,
+    pkt: NetFfaInputPacket | NetM16InputPacket,
     prevJumpSeq: number
   ): { nextJumpSeq: number; jumpTriggered: boolean } {
     const now = performance.now() / 1000;
