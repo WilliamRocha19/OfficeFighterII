@@ -33,26 +33,15 @@ interface TitleScreenProps {
 const DIFFICULTY_OPTIONS: CpuDifficulty[] = ['facil', 'medio', 'dificil'];
 
 type MainMenuItem = {
-  id: 'ARCADE_CPU' | 'PVP_MENU' | 'FFA_MENU' | 'BONUS_MENU';
+  id: 'ARCADE_CPU' | 'PVP_ONLINE' | 'FFA_MENU' | 'BONUS_1P';
   label: string;
 };
 
 const MAIN_ITEMS: MainMenuItem[] = [
   { id: 'ARCADE_CPU', label: '1P VS CPU' },
-  { id: 'PVP_MENU', label: 'PVP' },
+  { id: 'PVP_ONLINE', label: 'PVP ONLINE' },
   { id: 'FFA_MENU', label: 'FREE-FOR-ALL' },
-  { id: 'BONUS_MENU', label: 'FASE BONUS (KWID)' },
-];
-
-type PvpMenuItem = {
-  id: 'PVP_LOCAL' | 'PVP_ONLINE' | 'BACK';
-  label: string;
-};
-
-const PVP_ITEMS: PvpMenuItem[] = [
-  { id: 'PVP_LOCAL', label: 'PVP LOCAL (1 PC)' },
-  { id: 'PVP_ONLINE', label: 'PVP ONLINE (2 TELAS)' },
-  { id: 'BACK', label: 'VOLTAR' },
+  { id: 'BONUS_1P', label: 'FASE BONUS (KWID)' },
 ];
 
 type FfaMenuItem = {
@@ -65,18 +54,7 @@ const FFA_ITEMS: FfaMenuItem[] = [
   { id: 'FFA_ONLINE', label: 'ONLINE' },
 ];
 
-type BonusMenuItem = {
-  id: 'BONUS_1P' | 'BONUS_2P' | 'BACK';
-  label: string;
-};
-
-const BONUS_ITEMS: BonusMenuItem[] = [
-  { id: 'BONUS_1P', label: '1P VS KWID' },
-  { id: 'BONUS_2P', label: '2P VS KWID' },
-  { id: 'BACK', label: 'VOLTAR' },
-];
-
-type SubMenuType = 'MAIN' | 'PVP' | 'FFA' | 'BONUS';
+type SubMenuType = 'MAIN' | 'FFA';
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   assets,
@@ -100,14 +78,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [cursor, setCursor] = useState(0);
   const virtualPrevRef = useRef<Record<string, boolean>>({});
 
-  const items =
-    subMenu === 'PVP'
-      ? PVP_ITEMS
-      : subMenu === 'FFA'
-        ? FFA_ITEMS
-        : subMenu === 'BONUS'
-          ? BONUS_ITEMS
-          : MAIN_ITEMS;
+  const items = subMenu === 'FFA' ? FFA_ITEMS : MAIN_ITEMS;
   const backdropUrl = assets.arenaUrls32.escritorio;
 
   const stepDifficulty = useCallback(
@@ -129,11 +100,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   const returnToMain = useCallback(() => {
     sound.menuBack();
-    const targetCursor =
-      subMenu === 'PVP' ? 1 : subMenu === 'FFA' ? 2 : 3;
     setSubMenu('MAIN');
-    setCursor(targetCursor);
-  }, [subMenu]);
+    setCursor(2);
+  }, []);
 
   const activateIndex = useCallback(
     (idx: number) => {
@@ -141,44 +110,21 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       if (subMenu === 'MAIN') {
         const item = MAIN_ITEMS[idx];
         sound.menuSelect();
-        if (item.id === 'PVP_MENU') {
-          setSubMenu('PVP');
-          setCursor(0);
+        if (item.id === 'PVP_ONLINE') {
+          onOpenOnlineLobby();
         } else if (item.id === 'FFA_MENU') {
           setSubMenu('FFA');
-          setCursor(0);
-        } else if (item.id === 'BONUS_MENU') {
-          setSubMenu('BONUS');
           setCursor(0);
         } else {
           onSelectMode(item.id);
         }
-      } else if (subMenu === 'PVP') {
-        const item = PVP_ITEMS[idx];
-        if (item.id === 'BACK') {
-          returnToMain();
-        } else if (item.id === 'PVP_ONLINE') {
-          sound.menuSelect();
-          onOpenOnlineLobby();
-        } else {
-          sound.menuSelect();
-          onSelectMode('PVP');
-        }
-      } else if (subMenu === 'FFA') {
+      } else {
         const item = FFA_ITEMS[idx];
         sound.menuSelect();
         if (item.id === 'FFA_OFFLINE') {
           onOpenFfaSetup();
         } else {
           onOpenFfaOnlineSoon();
-        }
-      } else {
-        const item = BONUS_ITEMS[idx];
-        if (item.id === 'BACK') {
-          returnToMain();
-        } else {
-          sound.menuSelect();
-          onSelectMode(item.id);
         }
       }
     },
@@ -187,7 +133,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       onOpenFfaSetup,
       onOpenOnlineLobby,
       onSelectMode,
-      returnToMain,
       subMenu,
     ]
   );
@@ -365,19 +310,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             subMenu === 'MAIN' ? 'gap-2.5 mt-1.5' : 'gap-3.5 mt-3'
           }`}
         >
-          {subMenu === 'PVP' && (
-            <div className="text-center font-arcade text-[11px] text-sky-300 arcade-text-shadow-sm mb-0.5">
-              PVP — ESCOLHA LOCAL OU ONLINE
-            </div>
-          )}
           {subMenu === 'FFA' && (
             <div className="text-center font-arcade text-[12px] text-amber-300 arcade-text-shadow-sm mb-1">
               FREE-FOR-ALL — ATE 8 JOGADORES
-            </div>
-          )}
-          {subMenu === 'BONUS' && (
-            <div className="text-center font-arcade text-[11px] text-amber-300 arcade-text-shadow-sm mb-0.5">
-              FASE BONUS — ESCOLHA O MODO KWID
             </div>
           )}
 

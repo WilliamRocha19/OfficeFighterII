@@ -147,6 +147,23 @@ class RetroSoundEngine {
     this.playTone(930, 1320, 0.065, 'triangle', 0.11, 0.035);
   }
 
+  public keypadDigit(digit: number): void {
+    // Crisp tactile arcade numeric keypad blip with subtle pitch per digit (0-9)
+    const baseFreq = 520 + (digit % 10) * 34;
+    this.playTone(baseFreq, baseFreq * 1.18, 0.048, 'square', 0.095, 0);
+  }
+
+  public keypadBackspace(): void {
+    // Distinct quick descending click for backspace (⌫)
+    this.playTone(360, 190, 0.075, 'square', 0.1, 0);
+  }
+
+  public keypadConfirm(): void {
+    // Distinct arcade rising 2-tone confirm chime for OK
+    this.playTone(587.33, 587.33, 0.065, 'square', 0.12, 0);
+    this.playTone(880, 1174.66, 0.13, 'square', 0.13, 0.055);
+  }
+
   public selectLocked(): void {
     // Classic arcade denied buzzer when attempting to lock a '?' slot
     this.playTone(160, 120, 0.09, 'sawtooth', 0.16, 0);

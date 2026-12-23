@@ -205,15 +205,6 @@ const DESKTOP_P1_ROWS: Array<{ actionLabel: string; keyLabel: string }> = [
   { actionLabel: 'ESPECIAL', keyLabel: 'J' },
 ];
 
-const DESKTOP_P2_ROWS: Array<{ actionLabel: string; keyLabel: string }> = [
-  { actionLabel: 'MOVER / PULAR / AGACHAR', keyLabel: 'SETAS' },
-  { actionLabel: 'DEFESA (-75% DANO)', keyLabel: 'SEGURAR P/ TRAS' },
-  { actionLabel: 'SOCO', keyLabel: 'NUM 1' },
-  { actionLabel: 'CHUTE', keyLabel: 'NUM 2' },
-  { actionLabel: 'ATAQUE PESADO', keyLabel: 'NUM 5' },
-  { actionLabel: 'ESPECIAL', keyLabel: 'NUM 3' },
-];
-
 export const ControlsOverlay: React.FC<ControlsOverlayProps> = ({
   isTouchMode,
   closeLabel = 'VOLTAR',
@@ -277,7 +268,7 @@ export const ControlsOverlay: React.FC<ControlsOverlayProps> = ({
             <p className="font-arcade text-[12px] text-cyan-300 mt-2.5 arcade-text-shadow-sm">
               {isTouchMode
                 ? 'CONTROLE VIRTUAL DUCKSTATION'
-                : 'TECLADO — 1P (AZUL) E 2P (VERMELHO)'}
+                : 'TECLADO — CONTROLES DO JOGADOR (1P)'}
             </p>
           </div>
           <button
@@ -343,56 +334,31 @@ export const ControlsOverlay: React.FC<ControlsOverlayProps> = ({
             </div>
           </div>
         ) : (
-          /* DESKTOP / KEYBOARD: 2 LARGE COLUMNS (1P BLUE + 2P RED) + SHORT FOOTER */
-          <div className="flex flex-col gap-4 flex-1">
-            <div className="grid grid-cols-2 gap-5 flex-1">
-              {/* JOGADOR 1 (1P — AZUL) */}
-              <div className="bg-[#0c152b] border-4 border-sky-400 p-5 shadow-[5px_5px_0_#000] flex flex-col gap-3">
-                <div className="font-arcade text-[18px] text-sky-300 arcade-text-shadow-sm border-b-2 border-slate-700 pb-2.5">
-                  JOGADOR 1 (1P)
-                </div>
-                <div className="flex flex-col gap-3 flex-1 justify-center">
-                  {DESKTOP_P1_ROWS.map((row) => (
-                    <div
-                      key={row.actionLabel}
-                      className="flex items-center justify-between gap-3 bg-[#070d1d] border-2 border-slate-700 px-4 py-2.5"
-                    >
-                      <span className="font-arcade text-[12px] text-slate-200 leading-snug">
-                        {row.actionLabel}
-                      </span>
-                      <span className="font-arcade text-[15px] text-sky-300 bg-[#0d1c3d] border-2 border-sky-400 px-3 py-1.5 shrink-0">
-                        {row.keyLabel}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+          /* DESKTOP / KEYBOARD: LARGE SINGLE-PLAYER MAPPING (NO 2P LOCAL COLUMN) */
+          <div className="flex flex-col gap-5 flex-1 justify-between">
+            <div className="bg-[#0c152b] border-4 border-sky-400 p-6 shadow-[6px_6px_0_#000] flex flex-col gap-4 flex-1 justify-center">
+              <div className="font-arcade text-[20px] text-sky-300 arcade-text-shadow-sm border-b-2 border-slate-700 pb-3">
+                TECLADO (1 JOGADOR)
               </div>
-
-              {/* JOGADOR 2 (2P — VERMELHO) */}
-              <div className="bg-[#1a0d16] border-4 border-red-500 p-5 shadow-[5px_5px_0_#000] flex flex-col gap-3">
-                <div className="font-arcade text-[18px] text-red-400 arcade-text-shadow-sm border-b-2 border-slate-700 pb-2.5">
-                  JOGADOR 2 (2P)
-                </div>
-                <div className="flex flex-col gap-3 flex-1 justify-center">
-                  {DESKTOP_P2_ROWS.map((row) => (
-                    <div
-                      key={row.actionLabel}
-                      className="flex items-center justify-between gap-3 bg-[#10070e] border-2 border-slate-700 px-4 py-2.5"
-                    >
-                      <span className="font-arcade text-[12px] text-slate-200 leading-snug">
-                        {row.actionLabel}
-                      </span>
-                      <span className="font-arcade text-[15px] text-red-300 bg-[#2a0c15] border-2 border-red-400 px-3 py-1.5 shrink-0">
-                        {row.keyLabel}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+              <div className="grid grid-cols-2 gap-4 flex-1 items-center">
+                {DESKTOP_P1_ROWS.map((row) => (
+                  <div
+                    key={row.actionLabel}
+                    className="flex items-center justify-between gap-4 bg-[#070d1d] border-[3px] border-slate-600 px-5 py-4 h-full"
+                  >
+                    <span className="font-arcade text-[14px] text-white arcade-text-shadow-sm leading-snug">
+                      {row.actionLabel}
+                    </span>
+                    <span className="font-arcade text-[18px] text-sky-300 bg-[#0d1c3d] border-[3px] border-sky-400 px-4 py-2 shrink-0 whitespace-nowrap">
+                      {row.keyLabel}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
 
-            {/* Short Bottom Bar */}
-            <div className="bg-[#070b18] border-[3px] border-slate-500 px-5 py-3 shadow-[4px_4px_0_#000] text-center font-arcade text-[12px] text-amber-300 arcade-text-shadow-sm">
+            {/* Large System Shortcuts Bar */}
+            <div className="bg-[#070b18] border-[3px] border-amber-400 px-6 py-4 shadow-[4px_4px_0_#000] text-center font-arcade text-[14px] text-amber-300 arcade-text-shadow-sm">
               ENTER: PAUSA &nbsp;&nbsp;•&nbsp;&nbsp; SHIFT: ESPECIAIS (NA LUTA) / CONTROLES (FORA)
             </div>
           </div>

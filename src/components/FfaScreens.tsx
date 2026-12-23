@@ -21,6 +21,7 @@ import {
   OnlineRole,
   VirtualUiInputHandler,
 } from '../game/types';
+import { ArcadeCodeKeypad } from './ArcadeCodeKeypad';
 import { PixelText } from './PixelText';
 import { BackCornerButton, TopCornerControls } from './TopCornerControls';
 
@@ -361,7 +362,6 @@ export const FfaOnlineLobbyScreen: React.FC<FfaOnlineLobbyScreenProps> = ({
   const [hostCpuDiff, setHostCpuDiff] = useState<CpuDifficulty>(cpuDifficulty);
   const [copied, setCopied] = useState(false);
 
-  const inputElRef = useRef<HTMLInputElement | null>(null);
   const enteredSelectRef = useRef(false);
   const virtualPrevRef = useRef<Record<string, boolean>>({});
   const totalPlayersRef = useRef(totalPlayers);
@@ -386,7 +386,7 @@ export const FfaOnlineLobbyScreen: React.FC<FfaOnlineLobbyScreenProps> = ({
       setJoinCode(clean);
       if (clean.length !== 4) {
         sound.selectLocked();
-        setErrorMsg('DIGITE OS 4 CARACTERES DO CODIGO DA SALA!');
+        setErrorMsg('DIGITE OS 4 DIGITOS DO CODIGO DA SALA!');
         setStatus('error');
         return;
       }
@@ -459,7 +459,6 @@ export const FfaOnlineLobbyScreen: React.FC<FfaOnlineLobbyScreenProps> = ({
       ffaNet.disconnect();
       setStatus('idle');
       setHumanSlots([1]);
-      window.setTimeout(() => inputElRef.current?.focus(), 60);
     }
   };
 
@@ -615,16 +614,26 @@ export const FfaOnlineLobbyScreen: React.FC<FfaOnlineLobbyScreenProps> = ({
         onToggleTouchControls={onToggleTouchControls}
       />
 
-      <div className="relative z-20 flex-1 flex flex-col items-center justify-center px-6 py-2">
-        <div className="w-[960px] max-w-[96%] pixel-arcade-panel !border-amber-400 bg-[#090d1c]/95 px-7 py-5 flex flex-col gap-4 shadow-[8px_8px_0_#000]">
+      <div className="relative z-20 flex-1 flex flex-col items-center justify-center px-6 py-1.5">
+        <div
+          className={`w-[960px] max-w-[96%] pixel-arcade-panel !border-amber-400 bg-[#090d1c]/95 flex flex-col shadow-[8px_8px_0_#000] ${
+            tab === 'INGRESSAR' && status !== 'connected'
+              ? 'px-7 py-3.5 gap-3'
+              : 'px-7 py-5 gap-4'
+          }`}
+        >
           {/* Title Header */}
-          <div className="flex items-center justify-between border-b-4 border-slate-700 pb-3">
+          <div
+            className={`flex items-center justify-between border-b-4 border-slate-700 ${
+              tab === 'INGRESSAR' && status !== 'connected' ? 'pb-2' : 'pb-3'
+            }`}
+          >
             <div className="flex items-center gap-3">
               <Wifi size={22} className="text-emerald-400 shrink-0" />
               <PixelText
                 text="FREE-FOR-ALL ONLINE"
                 nativeSize={16}
-                scale={2.4}
+                scale={2.2}
                 italic={true}
                 slantStep={2}
                 colors={['#FFFFFF', '#FFE838', '#FF7700']}
@@ -644,7 +653,9 @@ export const FfaOnlineLobbyScreen: React.FC<FfaOnlineLobbyScreenProps> = ({
             <button
               type="button"
               onClick={() => handleSwitchTab('CRIAR')}
-              className={`pixel-arcade-btn py-4 px-5 font-arcade text-[17px] cursor-pointer whitespace-nowrap ${
+              className={`pixel-arcade-btn px-5 font-arcade text-[16px] cursor-pointer whitespace-nowrap ${
+                tab === 'INGRESSAR' && status !== 'connected' ? 'py-2.5' : 'py-4'
+              } ${
                 tab === 'CRIAR'
                   ? 'pixel-bar-sp1 border-white text-black'
                   : 'bg-[#0d1428] border-slate-500 text-slate-200 hover:border-sky-300'
@@ -656,7 +667,9 @@ export const FfaOnlineLobbyScreen: React.FC<FfaOnlineLobbyScreenProps> = ({
             <button
               type="button"
               onClick={() => handleSwitchTab('INGRESSAR')}
-              className={`pixel-arcade-btn py-4 px-5 font-arcade text-[17px] cursor-pointer whitespace-nowrap ${
+              className={`pixel-arcade-btn px-5 font-arcade text-[16px] cursor-pointer whitespace-nowrap ${
+                tab === 'INGRESSAR' && status !== 'connected' ? 'py-2.5' : 'py-4'
+              } ${
                 tab === 'INGRESSAR'
                   ? 'pixel-btn-active border-white text-black'
                   : 'bg-[#0d1428] border-slate-500 text-slate-200 hover:border-amber-300'
@@ -672,7 +685,7 @@ export const FfaOnlineLobbyScreen: React.FC<FfaOnlineLobbyScreenProps> = ({
               <div className="font-arcade text-[15px] text-red-300 arcade-text-shadow-sm leading-relaxed max-w-[780px]">
                 {errorMsg}
               </div>
-              <div className="flex items-center justify-center gap-4">
+              <div className="flex items-center justify-center gap-4 flex-wrap">
                 <button
                   type="button"
                   onClick={handleRetry}
@@ -681,6 +694,21 @@ export const FfaOnlineLobbyScreen: React.FC<FfaOnlineLobbyScreenProps> = ({
                   <RefreshCw size={18} />
                   <span>TENTAR NOVAMENTE</span>
                 </button>
+                {tab === 'INGRESSAR' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sound.unlock();
+                      sound.menuMove();
+                      ffaNet.disconnect();
+                      setErrorMsg(null);
+                      setStatus('idle');
+                    }}
+                    className="pixel-arcade-btn bg-[#111c38] border-sky-400 text-sky-200 hover:border-white px-7 h-[56px] font-arcade text-[14px] cursor-pointer whitespace-nowrap"
+                  >
+                    ALTERAR CODIGO
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleBack}
@@ -861,52 +889,21 @@ export const FfaOnlineLobbyScreen: React.FC<FfaOnlineLobbyScreenProps> = ({
               </button>
             </div>
           ) : (
-            /* ================= ABA INGRESSAR — DIGITAR CODIGO (P2..P8) ================= */
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                sound.unlock();
-                sound.menuSelect();
-                startJoinRoom(joinCode);
-              }}
-              className="flex flex-col items-center gap-5 py-3"
-            >
-              <div className="font-arcade text-[13px] text-amber-200 arcade-text-shadow-sm text-center">
-                DIGITE O CODIGO DE 4 CARACTERES DA SALA
-              </div>
-
-              <input
-                ref={inputElRef}
-                type="text"
+            /* ================= ABA INGRESSAR — TECLADO NUMERICO FISICO ARCADE (P2..P8) ================= */
+            <div className="flex flex-col items-center pt-0.5">
+              <ArcadeCodeKeypad
                 value={joinCode}
-                onChange={(e) => setJoinCode(sanitizeRoomCode(e.target.value))}
-                placeholder="K7P2"
-                maxLength={4}
-                autoCapitalize="characters"
-                autoCorrect="off"
-                spellCheck={false}
-                disabled={status === 'connecting'}
-                aria-label="Código da Sala Free-For-All"
-                style={{ fontSize: '54px', touchAction: 'manipulation' }}
-                className="w-[380px] h-[94px] bg-[#050814] border-4 border-amber-400 text-center font-arcade text-white tracking-[0.26em] pl-[0.26em] uppercase shadow-[6px_6px_0_#000] outline-none focus:border-sky-300 placeholder:text-slate-700 select-text"
+                onChange={setJoinCode}
+                onSubmit={startJoinRoom}
+                isConnecting={status === 'connecting'}
+                isKeyboardActive={!isOverlayOpen}
+                statusNote={
+                  status === 'connecting'
+                    ? `CONECTANDO NA SALA ${joinCode} VIA WEBRTC P2P...`
+                    : 'DIGITE O CODIGO DE 4 DIGITOS DA SALA (OU USE O HOTSPOT DO CELULAR)'
+                }
               />
-
-              <button
-                type="submit"
-                disabled={status === 'connecting' || joinCode.length < 4}
-                className="pixel-arcade-btn pixel-btn-active border-white text-black px-12 h-[62px] font-arcade text-[18px] cursor-pointer whitespace-nowrap disabled:opacity-45"
-              >
-                {status === 'connecting'
-                  ? `CONECTANDO (${joinCode})...`
-                  : '▶ ENTRAR'}
-              </button>
-
-              <div className="font-arcade text-[10px] text-cyan-300 arcade-text-shadow-sm">
-                {status === 'connecting'
-                  ? 'CONECTANDO AO HOST VIA WEBRTC P2P...'
-                  : 'DICA: USE O HOTSPOT DE UM CELULAR SE ESTIVER NO WI-FI DA EMPRESA'}
-              </div>
-            </form>
+            </div>
           )}
         </div>
       </div>

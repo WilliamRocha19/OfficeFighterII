@@ -1,9 +1,7 @@
 import Peer, { DataConnection } from 'peerjs';
 import type { NetPacket, OnlineRole, OnlineSubMode } from './types';
 
-const PEER_ID_PREFIX = 'office-fighter-ii-';
-// Excludes confusing characters O, 0, I, 1
-const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PEER_ID_PREFIX = 'office-fighter-ii-pvp-';
 const CONNECT_TIMEOUT_MS = 12000;
 const PING_INTERVAL_MS = 2000;
 
@@ -31,19 +29,12 @@ export type NetworkStatus =
   | 'disconnected';
 
 export function generateRoomCode(): string {
-  let code = '';
-  for (let i = 0; i < 4; i++) {
-    const idx = Math.floor(Math.random() * ROOM_ALPHABET.length);
-    code += ROOM_ALPHABET[idx];
-  }
-  return code;
+  const num = Math.floor(Math.random() * 10000);
+  return String(num).padStart(4, '0');
 }
 
 export function sanitizeRoomCode(raw: string): string {
-  return raw
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 4);
+  return raw.replace(/[^0-9]/g, '').slice(0, 4);
 }
 
 type PacketListener = (pkt: NetPacket) => void;
@@ -212,7 +203,7 @@ export class NetworkManager {
   public joinRoom(rawCode: string): void {
     const code = sanitizeRoomCode(rawCode);
     if (code.length !== 4) {
-      this.setStatus('error', 'DIGITE UM CODIGO VALIDO DE 4 CARACTERES!');
+      this.setStatus('error', 'DIGITE UM CODIGO VALIDO DE 4 DIGITOS!');
       return;
     }
 
@@ -829,7 +820,7 @@ export class FfaNetworkManager {
   public joinRoom(rawCode: string): void {
     const code = sanitizeRoomCode(rawCode);
     if (code.length !== 4) {
-      this.setStatus('error', 'DIGITE UM CODIGO VALIDO DE 4 CARACTERES!');
+      this.setStatus('error', 'DIGITE UM CODIGO VALIDO DE 4 DIGITOS!');
       return;
     }
 

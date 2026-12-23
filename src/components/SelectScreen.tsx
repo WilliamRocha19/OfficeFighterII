@@ -2261,14 +2261,12 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
           </div>
 
           {/* Compact Retro Bitmap Controls Legend Under Grid */}
-          <div className="mt-3 px-3.5 py-1.5 bg-[#070b18] border-2 border-slate-500 font-arcade text-[8px] text-slate-100 tracking-wide text-center shadow-[3px_3px_0_#000]">
+          <div className="mt-3 px-4 py-2 bg-[#070b18] border-2 border-slate-500 font-arcade text-[9.5px] text-slate-100 tracking-wide text-center shadow-[3px_3px_0_#000]">
             {isFfaOnline
               ? `P${myFfaSlotId}: □/○ (G/J) CONFIRMAR · ✕ (H) VOLTAR · △ (Y) COR`
               : isOnline
                 ? `${isOnlineHost ? '1P' : '2P'}: □/○ (G/J) CONFIRMAR · ✕ (H) VOLTAR · △ (Y) COR`
-                : isTwoPlayer
-                  ? '1P: G/J OK · H VOLTAR · Y COR  |  2P: NUM1/3 OK · NUM2 VOLTAR · NUM5 COR'
-                  : '□/○ (G/J/ENTER) CONFIRMAR · ✕ (H/ESC) VOLTAR · △ (Y) COR'}
+                : '□/○ (G/J/ENTER) CONFIRMAR · ✕ (H/ESC) VOLTAR · △ (Y) COR'}
           </div>
         </div>
       </div>
