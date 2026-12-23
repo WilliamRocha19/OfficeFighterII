@@ -681,7 +681,10 @@ export async function loadAndProcessAssets(
       id: 'caio',
       label: 'Caio',
       sheetUrl: ASSET_URLS.caioSheet,
+      sheetP2Url: ASSET_URLS.caioSheetP2,
       portraitUrl: ASSET_URLS.caioPortrait,
+      portraitP2Url: ASSET_URLS.caioPortraitP2,
+      skipChromaKeyP2: true,
     },
     {
       id: 'paulo',
@@ -718,7 +721,10 @@ export async function loadAndProcessAssets(
       id: 'angolek',
       label: 'Angolek',
       sheetUrl: ASSET_URLS.angolekSheet,
+      sheetP2Url: ASSET_URLS.angolekSheetP2,
       portraitUrl: ASSET_URLS.angolekPortrait,
+      portraitP2Url: ASSET_URLS.angolekPortraitP2,
+      skipChromaKeyP2: true,
     },
   ];
 
