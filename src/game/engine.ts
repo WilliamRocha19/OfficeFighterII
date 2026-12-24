@@ -711,6 +711,23 @@ export class OfficeFighterEngine {
       return;
     }
 
+    if (this.stageId === 'colaboration') {
+      // Gentle daylight dust motes drifting softly from the left auditorium windows
+      for (let i = 0; i < 16; i++) {
+        this.ambientMotes.push({
+          x: 60 + Math.random() * (CANVAS_WIDTH - 120),
+          y: 105 + Math.random() * 470,
+          vx: 8 + Math.random() * 14,
+          vy: -6 - Math.random() * 10,
+          size: 3 + (i % 2),
+          kind: 'warm',
+          alpha: 0.15 + Math.random() * 0.16,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      return;
+    }
+
     // Default Office Arena: cold AC mist left + warm sun motes right
     for (let i = 0; i < 28; i++) {
       const cold = i < 16;
@@ -5247,7 +5264,10 @@ export class OfficeFighterEngine {
       } else {
         m.x += m.vx * dt;
         m.y += m.vy * dt;
-        if (this.stageId === 'estacionamento') {
+        if (
+          this.stageId === 'estacionamento' ||
+          this.stageId === 'colaboration'
+        ) {
           if (m.y < 80 || m.x < 10 || m.x > CANVAS_WIDTH - 10) {
             m.x = 60 + Math.random() * (CANVAS_WIDTH - 120);
             m.y = 480 + Math.random() * 140;

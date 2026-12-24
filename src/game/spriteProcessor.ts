@@ -900,7 +900,7 @@ export async function loadAndProcessAssets(
     (acc, s) => acc + (s.sheetP2Url ? 1 : 0) + (s.portraitP2Url ? 1 : 0),
     0
   );
-  const totalSteps = sheetSpecs.length * 2 + nativeP2ExtraSteps + 19;
+  const totalSteps = sheetSpecs.length * 2 + nativeP2ExtraSteps + 20;
   let completedSteps = 0;
 
   const reportStep = async (label: string) => {
@@ -1072,6 +1072,10 @@ export async function loadAndProcessAssets(
   const arenaQuinto = await loadImage(ASSET_URLS.arenaQuinto);
   await finishStep('Arena pronta: Quinto Andar');
 
+  await reportStep('Carregando arena: Colaboration...');
+  const arenaColaboration = await loadImage(ASSET_URLS.arenaColaboration);
+  await finishStep('Arena pronta: Colaboration');
+
   await reportStep('Carregando logo principal...');
   await tryLoadImage(ASSET_URLS.appLogo);
   await finishStep('Logo pronta');
@@ -1187,6 +1191,7 @@ export async function loadAndProcessAssets(
     torii_noite: ASSET_URLS.arenaToriiNoite,
     estacionamento: ASSET_URLS.arenaKwid,
     quinto: ASSET_URLS.arenaQuinto,
+    colaboration: ASSET_URLS.arenaColaboration,
     kwid: ASSET_URLS.arenaKwid,
   };
 
@@ -1223,6 +1228,7 @@ export async function loadAndProcessAssets(
       torii_noite: arenaToriiNoite,
       estacionamento: arenaKwid,
       quinto: arenaQuinto,
+      colaboration: arenaColaboration,
       kwid: arenaKwid,
     },
     arenaUrls16: arenaUrls32,

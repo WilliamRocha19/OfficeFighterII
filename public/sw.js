@@ -1,4 +1,4 @@
-const CACHE_NAME = 'office-fighter-ii-v10';
+const CACHE_NAME = 'office-fighter-ii-v11';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

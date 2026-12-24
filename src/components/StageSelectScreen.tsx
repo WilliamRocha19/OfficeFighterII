@@ -389,6 +389,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           'torii_noite',
           'estacionamento',
           'quinto',
+          'colaboration',
           'escritorio',
           finalStage,
         ];
@@ -439,6 +440,27 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
       sound.unlock();
       sound.menuMove();
       setCursor((prev) => (prev + delta + STAGES_LIST.length) % STAGES_LIST.length);
+    },
+    [canControl]
+  );
+
+  // Clean vertical navigation across the centered 4+3 grid (Row 1: 0..3, Row 2: 4..6)
+  const moveCursorVertical = useCallback(
+    (dir: -1 | 1) => {
+      if (!canControl || launchingRef.current) return;
+      sound.unlock();
+      sound.menuMove();
+      setCursor((prev) => {
+        if (STAGES_LIST.length === 7) {
+          const row0ToRow1 = [4, 4, 5, 6];
+          const row1ToRow0 = [0, 2, 3];
+          if (dir === 1) {
+            return prev < 4 ? row0ToRow1[prev] : row1ToRow0[prev - 4];
+          }
+          return prev < 4 ? row0ToRow1[prev] : row1ToRow0[prev - 4];
+        }
+        return (prev + dir * 3 + STAGES_LIST.length) % STAGES_LIST.length;
+      });
     },
     [canControl]
   );
@@ -499,9 +521,9 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
       } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
         moveCursor(1);
       } else if (e.code === 'KeyW' || e.code === 'ArrowUp') {
-        moveCursor(-3);
+        moveCursorVertical(-1);
       } else if (e.code === 'KeyS' || e.code === 'ArrowDown') {
-        moveCursor(3);
+        moveCursorVertical(1);
       } else if (
         e.code === 'KeyG' ||
         e.code === 'Enter' ||
@@ -514,7 +536,14 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canControl, handleBackAction, handleConfirm, isOverlayOpen, moveCursor]);
+  }, [
+    canControl,
+    handleBackAction,
+    handleConfirm,
+    isOverlayOpen,
+    moveCursor,
+    moveCursorVertical,
+  ]);
 
   // DuckStation virtual controller navigation (works seamlessly in mobile vertical!)
   useEffect(() => {
@@ -541,9 +570,9 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
       } else if (action === 'right') {
         moveCursor(1);
       } else if (action === 'up') {
-        moveCursor(-3);
+        moveCursorVertical(-1);
       } else if (action === 'down') {
-        moveCursor(3);
+        moveCursorVertical(1);
       } else if (
         action === 'punch' ||
         action === 'heavy' ||
@@ -560,7 +589,15 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         virtualInputRef.current = null;
       }
     };
-  }, [canControl, handleBackAction, handleConfirm, isOverlayOpen, moveCursor, virtualInputRef]);
+  }, [
+    canControl,
+    handleBackAction,
+    handleConfirm,
+    isOverlayOpen,
+    moveCursor,
+    moveCursorVertical,
+    virtualInputRef,
+  ]);
 
   const handleCardClick = (idx: number) => {
     if (!canControl || launchingRef.current) return;
@@ -761,7 +798,7 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
         </div>
 
         {/* LARGE CENTERED STAGE PREVIEW FRAME */}
-        <div className="relative w-[680px] h-[268px] border-4 border-amber-400 bg-[#070b18] shadow-[8px_8px_0_#000] overflow-hidden">
+        <div className="relative w-[660px] h-[256px] border-4 border-amber-400 bg-[#070b18] shadow-[8px_8px_0_#000] overflow-hidden">
           <img
             src={activePreviewUrl}
             alt={activeMeta.name}
@@ -836,89 +873,97 @@ export const StageSelectScreen: React.FC<StageSelectScreenProps> = ({
           </div>
         </div>
 
-        {/* SYMMETRICAL 3x2 STAGE THUMBNAIL GRID (6 CARDS) */}
-        <div className="w-full max-w-[1040px] grid grid-cols-3 gap-2.5">
-          {STAGES_LIST.map((stage, idx) => {
-            const active = cursor === idx;
-            const thumbUrl = stage.isRandom
-              ? null
-              : arenaUrls[stage.id as StageId];
-            const isScrollStage = stage.id === 'quinto';
+        {/* SYMMETRICAL CENTERED 4+3 STAGE THUMBNAIL GRID (7 CARDS) */}
+        <div className="w-full max-w-[1040px] flex flex-col items-center gap-2.5">
+          {[STAGES_LIST.slice(0, 4), STAGES_LIST.slice(4)].map((rowStages, rowIdx) => (
+            <div
+              key={rowIdx}
+              className="w-full flex items-stretch justify-center gap-2.5"
+            >
+              {rowStages.map((stage, colIdx) => {
+                const idx = rowIdx === 0 ? colIdx : 4 + colIdx;
+                const active = cursor === idx;
+                const thumbUrl = stage.isRandom
+                  ? null
+                  : arenaUrls[stage.id as StageId];
+                const isScrollStage = stage.id === 'quinto';
 
-            return (
-              <button
-                key={stage.id}
-                type="button"
-                disabled={!canControl || isLocked || isRouletting}
-                onMouseEnter={() => {
-                  if (canControl && !launchingRef.current && cursor !== idx) {
-                    sound.unlock();
-                    sound.menuMove();
-                    setCursor(idx);
-                  }
-                }}
-                onClick={() => handleCardClick(idx)}
-                className={`relative text-left bg-[#090d1c] p-1.5 transition-transform duration-100 ${
-                  canControl ? 'cursor-pointer' : 'cursor-default'
-                } ${
-                  active
-                    ? 'border-4 border-yellow-300 -translate-y-0.5 shadow-[5px_5px_0_#000] bg-[#142042]'
-                    : 'border-[3px] border-slate-600 shadow-[4px_4px_0_#000] opacity-85 hover:opacity-100 hover:border-amber-300'
-                }`}
-              >
-                {/* Thumbnail Box */}
-                <div className="relative w-full h-[78px] bg-[#050814] border-2 border-black overflow-hidden">
-                  {thumbUrl ? (
-                    <img
-                      src={thumbUrl}
-                      alt={stage.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-center pixelated"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center bg-[#0d162c]">
-                      <span
-                        className={`font-arcade text-[30px] leading-none arcade-text-shadow ${
-                          active ? 'text-yellow-300' : 'text-sky-300'
-                        }`}
-                      >
-                        ?
-                      </span>
-                      <span className="mt-1 font-arcade text-[7px] text-slate-300">
-                        SORTEIO
-                      </span>
-                    </div>
-                  )}
-
-                  {active && (
-                    <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-yellow-300 text-black font-arcade text-[8px] border border-black">
-                      ▶
-                    </div>
-                  )}
-
-                  {isScrollStage && (
-                    <div className="absolute top-1 right-1 px-1.5 py-0.5 bg-[#090d1c]/90 text-sky-300 font-arcade text-[7px] border border-sky-300">
-                      SCROLL
-                    </div>
-                  )}
-                </div>
-
-                {/* Card Label */}
-                <div className="mt-1.5 px-0.5">
-                  <div
-                    className={`font-arcade text-[10px] truncate arcade-text-shadow-sm ${
-                      active ? 'text-yellow-300' : 'text-white'
+                return (
+                  <button
+                    key={stage.id}
+                    type="button"
+                    disabled={!canControl || isLocked || isRouletting}
+                    onMouseEnter={() => {
+                      if (canControl && !launchingRef.current && cursor !== idx) {
+                        sound.unlock();
+                        sound.menuMove();
+                        setCursor(idx);
+                      }
+                    }}
+                    onClick={() => handleCardClick(idx)}
+                    className={`relative w-[252px] shrink-0 text-left bg-[#090d1c] p-1.5 transition-transform duration-100 ${
+                      canControl ? 'cursor-pointer' : 'cursor-default'
+                    } ${
+                      active
+                        ? 'border-4 border-yellow-300 -translate-y-0.5 shadow-[5px_5px_0_#000] bg-[#142042]'
+                        : 'border-[3px] border-slate-600 shadow-[4px_4px_0_#000] opacity-85 hover:opacity-100 hover:border-amber-300'
                     }`}
                   >
-                    {stage.isRandom ? '? ALEATORIO' : stage.shortName}
-                  </div>
-                  <div className="mt-0.5 font-arcade text-[7px] text-slate-300 truncate">
-                    {stage.location}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+                    {/* Thumbnail Box */}
+                    <div className="relative w-full h-[72px] bg-[#050814] border-2 border-black overflow-hidden">
+                      {thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={stage.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover object-center pixelated"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-[#0d162c]">
+                          <span
+                            className={`font-arcade text-[28px] leading-none arcade-text-shadow ${
+                              active ? 'text-yellow-300' : 'text-sky-300'
+                            }`}
+                          >
+                            ?
+                          </span>
+                          <span className="mt-1 font-arcade text-[7px] text-slate-300">
+                            SORTEIO
+                          </span>
+                        </div>
+                      )}
+
+                      {active && (
+                        <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-yellow-300 text-black font-arcade text-[8px] border border-black">
+                          ▶
+                        </div>
+                      )}
+
+                      {isScrollStage && (
+                        <div className="absolute top-1 right-1 px-1.5 py-0.5 bg-[#090d1c]/90 text-sky-300 font-arcade text-[7px] border border-sky-300">
+                          SCROLL
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Card Label */}
+                    <div className="mt-1.5 px-0.5">
+                      <div
+                        className={`font-arcade text-[9.5px] truncate arcade-text-shadow-sm ${
+                          active ? 'text-yellow-300' : 'text-white'
+                        }`}
+                      >
+                        {stage.isRandom ? '? ALEATORIO' : stage.shortName}
+                      </div>
+                      <div className="mt-0.5 font-arcade text-[6.5px] text-slate-300 truncate">
+                        {stage.location}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </div>
 
         {/* BOTTOM ARCADE CONTROLS HINT */}

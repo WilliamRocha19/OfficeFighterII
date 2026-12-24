@@ -19,7 +19,8 @@ export type StageId =
   | 'torii_dia'
   | 'torii_noite'
   | 'estacionamento'
-  | 'quinto';
+  | 'quinto'
+  | 'colaboration';
 export type StageOptionId = StageId | 'random';
 
 export interface StageConfig {
@@ -547,6 +548,7 @@ export interface GameAssets {
     torii_noite: HTMLImageElement;
     estacionamento: HTMLImageElement;
     quinto: HTMLImageElement;
+    colaboration: HTMLImageElement;
     kwid: HTMLImageElement;
   };
   arenaUrls16: {
@@ -555,6 +557,7 @@ export interface GameAssets {
     torii_noite: string;
     estacionamento: string;
     quinto: string;
+    colaboration: string;
     kwid: string;
   };
   arenaUrls32: {
@@ -563,6 +566,7 @@ export interface GameAssets {
     torii_noite: string;
     estacionamento: string;
     quinto: string;
+    colaboration: string;
     kwid: string;
   };
   mission16: Mission16Assets;

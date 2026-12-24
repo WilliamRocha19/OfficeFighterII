@@ -51,6 +51,7 @@ export const ASSET_URLS = {
   arenaToriiNoite: '/assets/aistudio/arena_torii_noite.png',
   arenaKwid: '/assets/aistudio/arena_kwid.png',
   arenaQuinto: '/assets/aistudio/arena_quinto.png',
+  arenaColaboration: '/assets/aistudio/arena_colaboration.png',
   appLogo: '/assets/aistudio/app_logo.png',
   m16EnemiesZumbi: '/assets/aistudio/enemies_zumbi_sheet.png',
   m16EnemiesEspeciais: '/assets/aistudio/enemies_especiais_sheet.png',
@@ -65,6 +66,7 @@ export const PLAYABLE_STAGE_IDS: StageId[] = [
   'torii_noite',
   'estacionamento',
   'quinto',
+  'colaboration',
 ];
 
 export const STAGES_LIST: StageConfig[] = [
@@ -117,6 +119,16 @@ export const STAGES_LIST: StageConfig[] = [
     floorMinY: 0.75,
     floorMaxY: 0.96,
     imageUrl: ASSET_URLS.arenaQuinto,
+  },
+  {
+    id: 'colaboration',
+    name: 'COLABORATION',
+    shortName: 'COLABORATION',
+    location: 'AUDITORIO • TREINAMENTO',
+    groundY: GROUND_Y,
+    floorMinY: 0.78,
+    floorMaxY: 0.96,
+    imageUrl: ASSET_URLS.arenaColaboration,
   },
   {
     id: 'random',
