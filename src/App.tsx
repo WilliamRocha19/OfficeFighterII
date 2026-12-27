@@ -921,6 +921,7 @@ export default function App() {
           localSlotId: m16SlotId,
           localFighterId: p1Fighter,
           localPalette: p1Palette,
+          cpuDifficulty,
           input,
           onHudUpdate: (snapshot) => {
             setM16HudState(snapshot);

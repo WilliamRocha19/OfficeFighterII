@@ -1,3 +1,4 @@
+import { FfaAiDirector, FfaCpuDirective } from './aiDirector';
 import { PlayerActionKey, PlayerInputState, InputManager } from './input';
 import { getFighterConfig, getStageConfig, hasNativeAltPalette } from './roster';
 import { sound } from './sound';
@@ -575,6 +576,8 @@ export class FreeForAllEngine {
   private onMatchFinish: (result: MatchResult) => void;
 
   private fighters: FfaFighter[] = [];
+  private aiDirector: FfaAiDirector;
+  private cpuDirectives = new Map<number, FfaCpuDirective>();
   private vfxList: FfaVfx[] = [];
   private particles: Particle[] = [];
   private koPopups: FloatingKoPopup[] = [];
@@ -638,6 +641,7 @@ export class FreeForAllEngine {
     this.assets = opts.assets;
     this.stageId = opts.stageId;
     this.cpuDifficulty = opts.cpuDifficulty;
+    this.aiDirector = new FfaAiDirector(opts.cpuDifficulty);
     this.p1FighterId = opts.p1Fighter;
     this.p1Palette = opts.p1Palette ?? 'p1';
     this.playerCount = Math.max(3, Math.min(8, Math.round(opts.playerCount)));
@@ -1269,6 +1273,32 @@ export class FreeForAllEngine {
 
     // Active FIGHTING loop
     this.elapsedSeconds += dt;
+
+    // Update centralized AI Director once per Host tick (Offline & Online Host authoritative)
+    this.cpuDirectives = this.aiDirector.update(
+      dt,
+      this.fighters.map((f) => ({
+        slotIndex: f.slotIndex,
+        isHuman: f.isHuman,
+        x: f.x,
+        footY: f.footY,
+        hp: f.hp,
+        alive: !f.isDead && f.action !== 'KO',
+        incapacitated: f.isDead || f.action === 'HURT' || f.action === 'KO',
+        isAttacking:
+          f.action === 'PUNCH' ||
+          f.action === 'KICK' ||
+          f.action === 'HEAVY' ||
+          f.action === 'SPECIAL_1' ||
+          f.action === 'SPECIAL_2',
+      })),
+      {
+        leftBound: this.getLeftBound(),
+        rightBound: this.getRightBound(),
+        floorMinY: this.floorMinY,
+        floorMaxY: this.floorMaxY,
+      }
+    );
 
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
@@ -2297,8 +2327,6 @@ export class FreeForAllEngine {
   private resolveAllPushboxes(): void {
     const leftBound = this.getLeftBound();
     const rightBound = this.getRightBound();
-    const minDistX = 72;
-    const minDistZ = 24;
 
     for (let i = 0; i < this.fighters.length; i++) {
       const a = this.fighters[i];
@@ -2312,6 +2340,10 @@ export class FreeForAllEngine {
         if (b.action === 'SPECIAL_2' && b.config.id === 'angolek') continue;
         if (Math.abs(b.airOffsetY) >= 20) continue;
 
+        const bothCpu = !a.isHuman && !b.isHuman;
+        const minDistX = bothCpu ? 82 : 72;
+        const minDistZ = bothCpu ? 28 : 24;
+
         const dz = Math.abs(b.footY - a.footY);
         if (dz >= minDistZ) continue;
 
@@ -2323,7 +2355,7 @@ export class FreeForAllEngine {
           a.x = Math.max(leftBound, Math.min(rightBound, a.x - dir * push));
           b.x = Math.max(leftBound, Math.min(rightBound, b.x + dir * push));
 
-          if (absDx < 48) {
+          if (absDx < 52) {
             const zDir = b.footY >= a.footY ? 1 : -1;
             const zPush = (minDistZ - dz) * 0.25;
             a.footY = Math.max(
@@ -2913,38 +2945,27 @@ export class FreeForAllEngine {
       brain.guardHoldTimer -= dt;
       inp.held.punch = true;
       inp.held.kick = true;
+      if (brain.guardHoldTimer <= 0) {
+        // Brief breather after guarding before re-engaging
+        this.aiDirector.releaseCpuToken(f.slotIndex, true);
+      }
       return inp;
     }
 
-    // Select closest living opponent (periodic retarget with mild crowding avoidance)
-    let target = this.fighters[brain.targetIdx];
-    if (
-      !target ||
-      target.slotIndex === f.slotIndex ||
-      target.isDead ||
-      brain.retargetTimer <= 0
-    ) {
-      brain.retargetTimer = 0.55 + Math.random() * 0.65;
-      let bestScore = Infinity;
-      let bestIdx = -1;
-      for (const cand of this.fighters) {
-        if (cand.slotIndex === f.slotIndex || cand.isDead) continue;
-        const d = Math.hypot(cand.x - f.x, (cand.footY - f.footY) * 1.6);
-        // Prefer low HP targets slightly
-        const hpBonus = cand.hp < 25 ? -75 : 0;
-        const score = d + hpBonus + Math.random() * 55;
-        if (score < bestScore) {
-          bestScore = score;
-          bestIdx = cand.slotIndex;
-        }
-      }
-      if (bestIdx >= 0) {
-        brain.targetIdx = bestIdx;
-        target = this.fighters[bestIdx];
-      }
-    }
+    // Consult centralized AI Director for target, Attack Token, and opposite-side Flanking Slot
+    const dir = this.cpuDirectives.get(f.slotIndex);
+    let target =
+      dir && dir.targetIdx >= 0 ? this.fighters[dir.targetIdx] : undefined;
 
-    if (!target || target.isDead) return inp;
+    if (!target || target.slotIndex === f.slotIndex || target.isDead) {
+      return inp;
+    }
+    brain.targetIdx = target.slotIndex;
+
+    const hasToken = dir?.hasAttackToken ?? true;
+    const isCircling = dir?.circling ?? false;
+    const desiredX = dir?.desiredX ?? target.x;
+    const desiredFootY = dir?.desiredFootY ?? target.footY;
 
     const dx = target.x - f.x;
     const dz = target.footY - f.footY;
@@ -2971,22 +2992,29 @@ export class FreeForAllEngine {
           ? 0.62
           : 1.1;
 
-    // 1. Combo chain execution
+    // 1. Combo chain execution (only while holding Attack Token)
     if (brain.comboQueue.length > 0 && f.grounded) {
-      brain.comboStepTimer -= dt;
-      if (brain.comboStepTimer <= 0) {
-        const nextMove = brain.comboQueue.shift();
-        if (nextMove && absDx < 168 && absDz <= FFA_DEPTH_TOLERANCE) {
-          inp.held[nextMove] = true;
-          inp.justPressed[nextMove] = true;
-          brain.comboStepTimer = nextMove === 'kick' ? 0.2 : 0.26;
-          if (brain.comboQueue.length === 0) {
-            brain.attackCooldown =
-              reactionMin + Math.random() * (reactionMax - reactionMin);
+      if (!hasToken) {
+        brain.comboQueue = [];
+      } else {
+        brain.comboStepTimer -= dt;
+        if (brain.comboStepTimer <= 0) {
+          const nextMove = brain.comboQueue.shift();
+          if (nextMove && absDx < 168 && absDz <= FFA_DEPTH_TOLERANCE) {
+            inp.held[nextMove] = true;
+            inp.justPressed[nextMove] = true;
+            brain.comboStepTimer = nextMove === 'kick' ? 0.2 : 0.26;
+            if (brain.comboQueue.length === 0) {
+              brain.attackCooldown =
+                reactionMin + Math.random() * (reactionMax - reactionMin);
+              if (target.isHuman) {
+                this.aiDirector.releaseCpuToken(f.slotIndex, true);
+              }
+            }
+            return inp;
+          } else {
+            brain.comboQueue = [];
           }
-          return inp;
-        } else {
-          brain.comboQueue = [];
         }
       }
     }
@@ -3024,23 +3052,38 @@ export class FreeForAllEngine {
       }
     }
 
-    // 3. 2.5D Approach & Depth Alignment (with subtle per-CPU lane bias to avoid center piling)
-    const desiredRange = 104;
-    if (absDx > desiredRange) {
-      inp.held[forwardKey] = true;
+    // 3. 2.5D Flanking-Slot Positioning OR Safe Circling (190–260px)
+    if (isCircling || !hasToken) {
+      const toOrbitX = desiredX - f.x;
+      const toOrbitZ = desiredFootY - f.footY;
+      if (Math.abs(toOrbitX) > 22) {
+        inp.held[toOrbitX > 0 ? 'right' : 'left'] = true;
+      } else if (absDx < 165 && absDz < 46) {
+        inp.held[dx >= 0 ? 'left' : 'right'] = true;
+      }
+      if (Math.abs(toOrbitZ) > 18) {
+        inp.held[toOrbitZ > 0 ? 'down' : 'up'] = true;
+      }
+      // Do not rush in or pile attacks onto a human whose tokens are full!
+      return inp;
+    }
+
+    // Walk into assigned left/right flanking slot around target
+    const toSlotX = desiredX - f.x;
+    const toSlotZ = desiredFootY - f.footY;
+    if (Math.abs(toSlotX) > 22) {
+      inp.held[toSlotX > 0 ? 'right' : 'left'] = true;
     } else if (absDx < 62) {
       inp.held[dx >= 0 ? 'left' : 'right'] = true;
     }
 
-    const laneBias = ((f.slotIndex % 3) - 1) * 14;
-    const adjDz = target.footY + laneBias - f.footY;
-    if (Math.abs(adjDz) > 20) {
-      inp.held[adjDz > 0 ? 'down' : 'up'] = true;
+    if (Math.abs(toSlotZ) > 20) {
+      inp.held[toSlotZ > 0 ? 'down' : 'up'] = true;
     } else if (absDx > 240 && Math.random() < 0.25) {
       inp.held[brain.strafeSign > 0 ? 'down' : 'up'] = true;
     }
 
-    // 4. Offensive actions when aligned in depth
+    // 4. Offensive actions when aligned in depth & holding an Attack Token
     if (brain.thinkTimer <= 0 && brain.attackCooldown <= 0 && f.grounded) {
       const delay = reactionMin + Math.random() * (reactionMax - reactionMin);
       brain.thinkTimer = delay;
@@ -3065,6 +3108,9 @@ export class FreeForAllEngine {
           inp.held.special = true;
           inp.justPressed.special = true;
           brain.attackCooldown = delay + 0.35;
+          if (target.isHuman) {
+            this.aiDirector.releaseCpuToken(f.slotIndex, true);
+          }
           return inp;
         }
 
@@ -3079,6 +3125,9 @@ export class FreeForAllEngine {
           inp.held.special = true;
           inp.justPressed.special = true;
           brain.attackCooldown = delay + 0.25;
+          if (target.isHuman) {
+            this.aiDirector.releaseCpuToken(f.slotIndex, true);
+          }
           return inp;
         }
 
@@ -3102,15 +3151,24 @@ export class FreeForAllEngine {
               brain.attackCooldown = 0.14;
             } else {
               brain.attackCooldown = delay;
+              if (target.isHuman) {
+                this.aiDirector.releaseCpuToken(f.slotIndex, true);
+              }
             }
           } else if (r < 0.8) {
             inp.held.kick = true;
             inp.justPressed.kick = true;
             brain.attackCooldown = delay;
+            if (target.isHuman) {
+              this.aiDirector.releaseCpuToken(f.slotIndex, true);
+            }
           } else {
             inp.held.heavy = true;
             inp.justPressed.heavy = true;
             brain.attackCooldown = delay + 0.1;
+            if (target.isHuman) {
+              this.aiDirector.releaseCpuToken(f.slotIndex, true);
+            }
           }
           return inp;
         }
@@ -4106,8 +4164,14 @@ export class FreeForAllEngine {
     );
 
     if (defender.hp <= 0) {
+      if (!defender.isHuman) {
+        this.aiDirector.releaseCpuToken(defender.slotIndex, false);
+      }
       this.handleFighterKO(defender, attacker.slotIndex, pushDir);
     } else {
+      if (!defender.isHuman) {
+        this.aiDirector.releaseCpuToken(defender.slotIndex, true);
+      }
       defender.action = 'HURT';
       defender.actionTimer = 0;
       defender.actionDuration = hitInfo.hitstun;

@@ -1,3 +1,4 @@
+import { Mission16AiDirector } from './aiDirector';
 import { InputManager, PlayerActionKey, PlayerInputState } from './input';
 import {
   ELEVATOR_BAYS,
@@ -15,6 +16,7 @@ import {
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
+  CpuDifficulty,
   FighterAction,
   FighterConfig,
   FighterId,
@@ -230,6 +232,7 @@ interface M16Enemy {
   deadTimer: number;
   strafeSign: 1 | -1;
   strafeTimer: number;
+  telegraphTimer: number;
 }
 
 interface M16Prop {
@@ -320,6 +323,7 @@ export interface Mission16EngineOptions {
   localSlotId: number;
   localFighterId: FighterId;
   localPalette: FighterPalette;
+  cpuDifficulty?: CpuDifficulty;
   input: InputManager;
   onHudUpdate: (hud: Mission16HudState) => void;
   onActComplete: (result: Mission16Result) => void;
@@ -416,6 +420,7 @@ export class Mission16Engine {
   // Entities
   private players: M16Player[] = [];
   private enemies: M16Enemy[] = [];
+  private aiDirector: Mission16AiDirector;
   private props: M16Prop[] = [];
   private items: M16Item[] = [];
   private projectiles: M16Projectile[] = [];
@@ -446,6 +451,7 @@ export class Mission16Engine {
     this.onHudUpdate = opts.onHudUpdate;
     this.onActComplete = opts.onActComplete;
     this.onGameOverExit = opts.onGameOverExit;
+    this.aiDirector = new Mission16AiDirector(opts.cpuDifficulty ?? 'medio');
 
     this.setupStageGeometry(0);
 
@@ -751,6 +757,7 @@ export class Mission16Engine {
           deadTimer: 0,
           strafeSign: 1,
           strafeTimer: 0,
+          telegraphTimer: 0,
         };
         this.enemies.push(e);
       } else {
@@ -982,6 +989,7 @@ export class Mission16Engine {
   private loadSection(idx: number, fullHealPlayers: boolean): void {
     this.setupStageGeometry(idx);
     this.enemies = [];
+    this.aiDirector.reset();
     this.items = [];
     this.projectiles = [];
     this.vfx = [];
@@ -2360,7 +2368,10 @@ export class Mission16Engine {
     }
     this.queueSfx(sfx);
 
+    // Immediately return any Attack Token & enter individual cooldown (1.2s–2.0s) when struck
+    e.telegraphTimer = 0;
     if (e.hp <= 0) {
+      this.aiDirector.removeEnemy(e.id);
       e.state = 'KO';
       e.stateTimer = 0;
       e.deadTimer = 1.1;
@@ -2370,6 +2381,7 @@ export class Mission16Engine {
       attacker.meter = Math.min(100, attacker.meter + 10);
       this.queueSfx('ko');
     } else {
+      this.aiDirector.releaseToken(e.id, true);
       e.state = 'HURT';
       e.stateTimer = 0;
       e.stateDuration = stunSec;
@@ -2600,11 +2612,46 @@ export class Mission16Engine {
       deadTimer: 0,
       strafeSign: Math.random() < 0.5 ? 1 : -1,
       strafeTimer: 1.2,
+      telegraphTimer: 0,
     });
   }
 
   private updateEnemies(dt: number): void {
     const livingPlayers = this.getLivingPlayers();
+    const minPlayX = Math.max(45, this.cameraMinX + 35);
+    const maxPlayX = Math.min(this.worldWidth - 45, this.cameraMaxX + CANVAS_WIDTH - 35);
+    const bounds = {
+      minX: minPlayX,
+      maxX: maxPlayX,
+      floorMinY: this.floorMinY,
+      floorMaxY: this.floorMaxY,
+    };
+
+    const directives = this.aiDirector.update(
+      dt,
+      this.players.map((p) => ({
+        slotId: p.slotId,
+        x: p.x,
+        footY: p.footY,
+        alive: !p.downed && p.hp > 0 && !p.escapedWindow,
+      })),
+      this.enemies.map((e) => ({
+        id: e.id,
+        kind: e.kind,
+        x: e.x,
+        footY: e.footY,
+        alive: e.state !== 'KO',
+        incapacitated: e.state === 'HURT' || e.state === 'KO',
+        busyAttacking:
+          e.state === 'WARN' || e.state === 'CHARGE' || e.state === 'ATTACK',
+      })),
+      bounds
+    );
+
+    const playerBySlot = new Map<number, M16Player>();
+    for (const p of livingPlayers) {
+      playerBySlot.set(p.slotId, p);
+    }
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -2630,6 +2677,7 @@ export class Mission16Engine {
           e.alpha = Math.max(0, e.deadTimer / 0.45);
         }
         if (e.deadTimer <= 0) {
+          this.aiDirector.removeEnemy(e.id);
           this.enemies.splice(i, 1);
         }
         continue;
@@ -2637,6 +2685,7 @@ export class Mission16Engine {
 
       if (e.state === 'HURT') {
         e.cellIdx = 4;
+        e.telegraphTimer = 0;
         e.stateTimer += dt;
         e.vx *= 0.86;
         e.x = clamp(e.x + e.vx * dt, 45, this.worldWidth - 45);
@@ -2647,35 +2696,35 @@ export class Mission16Engine {
         continue;
       }
 
-      // Find nearest living player
       if (livingPlayers.length === 0) {
         e.state = 'IDLE';
         e.cellIdx = 0;
+        e.telegraphTimer = 0;
         continue;
       }
-      let target = livingPlayers[0];
-      let bestDist = Infinity;
-      for (const p of livingPlayers) {
-        const d = Math.hypot(p.x - e.x, (p.footY - e.footY) * 1.4);
-        if (d < bestDist) {
-          bestDist = d;
-          target = p;
-        }
-      }
+
+      const dir = directives.get(e.id);
+      const target =
+        (dir ? playerBySlot.get(dir.targetSlotId) : undefined) ?? livingPlayers[0];
 
       const base = ENEMY_BASE_STATS[e.kind];
       const dx = target.x - e.x;
       const dy = target.footY - e.footY;
       const absDx = Math.abs(dx);
       const absDy = Math.abs(dy);
+      const hasToken = dir?.hasToken ?? false;
+      const desiredX = dir?.desiredX ?? target.x;
+      const desiredFootY = dir?.desiredFootY ?? target.footY;
+      const telegraphSec = dir?.telegraphSec ?? 0.35;
 
-      // ---- DASHER DA LIMPEZA (WARN -> HIGH-SPEED SQUEEGEE CHARGE) ----
+      // ---- DASHER DA LIMPEZA (CONSUMES ATTACK TOKEN: WARN -> HIGH-SPEED SQUEEGEE CHARGE) ----
       if (e.kind === 'dasher') {
         if (e.state === 'WARN') {
           e.cellIdx = 1; // crouch/warn
           e.warnAlert = true;
           e.stateTimer += dt;
-          if (e.stateTimer >= 0.55) {
+          const warnDuration = Math.max(0.38, telegraphSec + 0.14);
+          if (e.stateTimer >= warnDuration) {
             e.state = 'CHARGE';
             e.stateTimer = 0;
             e.stateDuration = 0.72;
@@ -2706,39 +2755,68 @@ export class Mission16Engine {
           }
           if (e.stateTimer >= e.stateDuration) {
             e.state = 'IDLE';
-            e.attackCooldown = 1.65;
             e.vx = 0;
+            e.telegraphTimer = 0;
+            this.aiDirector.releaseToken(e.id, true);
           }
           continue;
         }
 
-        // Approach to mid-range & align footY
         e.facing = dx >= 0 ? 1 : -1;
-        if (absDy > 20) {
-          e.footY = clamp(
-            e.footY + Math.sign(dy) * base.speed * 0.65 * dt,
-            this.floorMinY,
-            this.floorMaxY
-          );
+        let moving = false;
+
+        if (hasToken) {
+          // Move to tactical mid-range lane & launch WARN -> CHARGE
+          if (absDy > 20) {
+            e.footY = clamp(
+              e.footY + Math.sign(dy) * base.speed * 0.68 * dt,
+              this.floorMinY,
+              this.floorMaxY
+            );
+            moving = true;
+          }
+          if (absDx > 430) {
+            e.x += Math.sign(dx) * base.speed * dt;
+            moving = true;
+          } else if (absDx < 205) {
+            e.x -= Math.sign(dx) * base.speed * 0.78 * dt;
+            moving = true;
+          } else if (absDy <= 26) {
+            e.state = 'WARN';
+            e.stateTimer = 0;
+            e.warnAlert = true;
+            this.queueSfx('dasherAlert');
+            continue;
+          }
+        } else {
+          // Circling / staging at safe distance waiting for an Attack Token
+          const toX = desiredX - e.x;
+          const toY = desiredFootY - e.footY;
+          if (Math.abs(toX) > 22) {
+            e.x += Math.sign(toX) * base.speed * 0.54 * dt;
+            moving = true;
+          }
+          if (Math.abs(toY) > 16) {
+            e.footY = clamp(
+              e.footY + Math.sign(toY) * base.speed * 0.44 * dt,
+              this.floorMinY,
+              this.floorMaxY
+            );
+            moving = true;
+          }
+          if (absDx < 175 && absDy < 44) {
+            e.x -= Math.sign(dx || 1) * base.speed * 0.58 * dt;
+            moving = true;
+          }
         }
-        if (absDx > 440) {
-          e.x += Math.sign(dx) * base.speed * dt;
-        } else if (absDx < 200) {
-          e.x -= Math.sign(dx) * base.speed * 0.75 * dt;
-        } else if (absDy <= 26 && e.attackCooldown <= 0) {
-          e.state = 'WARN';
-          e.stateTimer = 0;
-          e.warnAlert = true;
-          this.queueSfx('dasherAlert');
-          continue;
-        }
+
         e.walkTime += dt;
-        e.cellIdx = absDx > 440 || absDx < 200 || absDy > 20 ? (Math.floor(e.walkTime * 8) % 2 === 0 ? 2 : 3) : 0;
+        e.cellIdx = moving ? (Math.floor(e.walkTime * 8) % 2 === 0 ? 2 : 3) : 0;
         e.x = clamp(e.x, 45, this.worldWidth - 45);
         continue;
       }
 
-      // ---- ARREMESSADOR DE TI (MID-RANGE SPINNING OFFICE PROJECTILES) ----
+      // ---- ARREMESSADOR DE TI (CONSUMES ATTACK TOKEN: TELEGRAPH -> THROW PROJECTILE) ----
       if (e.kind === 'ti') {
         if (e.state === 'ATTACK') {
           e.cellIdx = 3; // throw pose
@@ -2749,33 +2827,66 @@ export class Mission16Engine {
           }
           if (e.stateTimer >= 0.52) {
             e.state = 'IDLE';
-            e.attackCooldown = 1.9 + Math.random() * 0.65;
+            e.telegraphTimer = 0;
+            this.aiDirector.releaseToken(e.id, true);
           }
           continue;
         }
 
         e.facing = dx >= 0 ? 1 : -1;
         let moving = false;
-        if (absDy > 24) {
-          e.footY = clamp(
-            e.footY + Math.sign(dy) * base.speed * 0.62 * dt,
-            this.floorMinY,
-            this.floorMaxY
-          );
-          moving = true;
+
+        if (hasToken) {
+          if (absDy > 24) {
+            e.footY = clamp(
+              e.footY + Math.sign(dy) * base.speed * 0.64 * dt,
+              this.floorMinY,
+              this.floorMaxY
+            );
+            moving = true;
+          }
+          if (absDx > 465) {
+            e.x += Math.sign(dx) * base.speed * dt;
+            moving = true;
+          } else if (absDx < 235) {
+            e.x -= Math.sign(dx) * base.speed * 0.85 * dt;
+            moving = true;
+          } else if (absDy <= 32) {
+            // Brief telegraph pause before releasing the projectile
+            e.telegraphTimer += dt;
+            if (e.telegraphTimer >= telegraphSec) {
+              e.telegraphTimer = 0;
+              e.state = 'ATTACK';
+              e.stateTimer = 0;
+              e.attackHasHit = false;
+              continue;
+            }
+          } else {
+            e.telegraphTimer = 0;
+          }
+        } else {
+          // Circling / pacing at safe ranged distance waiting for an Attack Token
+          e.telegraphTimer = 0;
+          const toX = desiredX - e.x;
+          const toY = desiredFootY - e.footY;
+          if (Math.abs(toX) > 22) {
+            e.x += Math.sign(toX) * base.speed * 0.52 * dt;
+            moving = true;
+          }
+          if (Math.abs(toY) > 16) {
+            e.footY = clamp(
+              e.footY + Math.sign(toY) * base.speed * 0.44 * dt,
+              this.floorMinY,
+              this.floorMaxY
+            );
+            moving = true;
+          }
+          if (absDx < 200 && absDy < 46) {
+            e.x -= Math.sign(dx || 1) * base.speed * 0.62 * dt;
+            moving = true;
+          }
         }
-        if (absDx > 470) {
-          e.x += Math.sign(dx) * base.speed * dt;
-          moving = true;
-        } else if (absDx < 240) {
-          e.x -= Math.sign(dx) * base.speed * 0.85 * dt;
-          moving = true;
-        } else if (absDy <= 32 && e.attackCooldown <= 0) {
-          e.state = 'ATTACK';
-          e.stateTimer = 0;
-          e.attackHasHit = false;
-          continue;
-        }
+
         e.x = clamp(
           e.x,
           Math.max(55, this.cameraMinX + 45),
@@ -2802,39 +2913,88 @@ export class Mission16Engine {
         }
         if (e.stateTimer >= 0.56) {
           e.state = 'WALK';
-          e.attackCooldown = 0.85 + Math.random() * 0.55;
+          e.telegraphTimer = 0;
+          this.aiDirector.releaseToken(e.id, true);
         }
         continue;
       }
 
-      // Chase & align footY
       e.facing = dx >= 0 ? 1 : -1;
-      const desiredStopX = base.rangeX - 20;
       let moving = false;
-      if (absDx > desiredStopX) {
-        e.x += Math.sign(dx) * base.speed * dt;
-        moving = true;
-      }
-      if (absDy > 22) {
-        e.footY = clamp(
-          e.footY + Math.sign(dy) * base.speed * 0.58 * dt,
-          this.floorMinY,
-          this.floorMaxY
-        );
-        moving = true;
-      }
-      e.x = clamp(e.x, 45, this.worldWidth - 45);
 
-      if (absDx <= base.rangeX - 8 && absDy <= 32 && e.attackCooldown <= 0) {
-        e.state = 'ATTACK';
-        e.stateTimer = 0;
-        e.attackHasHit = false;
-        continue;
+      if (hasToken) {
+        // Walk into assigned left/right flanking slot (player.x ± 95, aligned footY)
+        const toSlotX = desiredX - e.x;
+        const toSlotY = desiredFootY - e.footY;
+
+        if (Math.abs(toSlotX) > 18) {
+          e.x += Math.sign(toSlotX) * base.speed * dt;
+          moving = true;
+        }
+        if (Math.abs(toSlotY) > 20) {
+          e.footY = clamp(
+            e.footY + Math.sign(toSlotY) * base.speed * 0.6 * dt,
+            this.floorMinY,
+            this.floorMaxY
+          );
+          moving = true;
+        }
+        e.x = clamp(e.x, 45, this.worldWidth - 45);
+
+        // Once positioned in flanking slot & in melee reach -> brief telegraph pause, then strike!
+        if (
+          Math.abs(toSlotX) <= 28 &&
+          absDx <= base.rangeX + 12 &&
+          absDy <= 30
+        ) {
+          e.telegraphTimer += dt;
+          if (e.telegraphTimer >= telegraphSec) {
+            e.telegraphTimer = 0;
+            e.state = 'ATTACK';
+            e.stateTimer = 0;
+            e.attackHasHit = false;
+            continue;
+          }
+        } else {
+          e.telegraphTimer = Math.max(0, e.telegraphTimer - dt * 1.5);
+        }
+      } else {
+        // CIRCLING STATE (no token): keep safe 180px–280px distance / staggered lane, pacing slowly!
+        e.telegraphTimer = 0;
+        const toOrbitX = desiredX - e.x;
+        const toOrbitY = desiredFootY - e.footY;
+
+        if (Math.abs(toOrbitX) > 20) {
+          e.x += Math.sign(toOrbitX) * base.speed * 0.52 * dt;
+          moving = true;
+        }
+        if (Math.abs(toOrbitY) > 16) {
+          e.footY = clamp(
+            e.footY + Math.sign(toOrbitY) * base.speed * 0.44 * dt,
+            this.floorMinY,
+            this.floorMaxY
+          );
+          moving = true;
+        }
+        // If player rushes right up to a circling enemy, gently back off / step aside
+        if (absDx < 155 && absDy < 42) {
+          e.x -= Math.sign(dx || 1) * base.speed * 0.56 * dt;
+          moving = true;
+        }
+        e.x = clamp(e.x, 45, this.worldWidth - 45);
       }
 
       e.walkTime += dt;
-      e.cellIdx = moving ? (Math.floor(e.walkTime * 7) % 2 === 0 ? 1 : 2) : 0;
+      e.cellIdx = moving ? (Math.floor(e.walkTime * (hasToken ? 7 : 5)) % 2 === 0 ? 1 : 2) : 0;
     }
+
+    // Soft Enemy Pushbox Repulsion so grounded enemies never stack on the same pixel
+    this.aiDirector.resolveEnemyPushboxes(this.enemies, {
+      minX: 45,
+      maxX: this.worldWidth - 45,
+      floorMinY: this.floorMinY,
+      floorMaxY: this.floorMaxY,
+    });
   }
 
   private spawnTiProjectile(e: M16Enemy): void {
