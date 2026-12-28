@@ -22,12 +22,15 @@ import {
   FighterId,
   FighterPalette,
   GameAssets,
+  KWID_TARGET_WIDTH,
   M16EnemyKind,
   M16EnemyState,
   M16ItemKind,
   M16NetPacket,
   M16PropKind,
   M16ProjectileKind,
+  M16SubBossAction,
+  Mission16BossHudState,
   Mission16HudPlayer,
   Mission16HudState,
   Mission16PlayerSummary,
@@ -37,15 +40,20 @@ import {
   NetM16EnemyState,
   NetM16InputPacket,
   NetM16ItemState,
+  NetM16KwidState,
   NetM16PlayerState,
   NetM16ProjectileState,
   NetM16PropState,
   NetM16StatePacket,
+  NetM16SubBossState,
   OnlineRole,
   SfxEventName,
   SpriteCell,
   TARGET_IDLE_HEIGHT,
 } from './types';
+
+const SUB_BOSS_ID = -101;
+const KWID_BOSS_ID = -102;
 
 const GRAVITY = 2250;
 const DEPTH_TOLERANCE = 58;
@@ -192,6 +200,7 @@ interface M16Player {
   comboTimer: number;
   kills: number;
   damageDealt: number;
+  kwidDamageDealt: number;
   revivesGiven: number;
   itemsPicked: number;
   timesDowned: number;
@@ -234,6 +243,49 @@ interface M16Enemy {
   strafeSign: 1 | -1;
   strafeTimer: number;
   telegraphTimer: number;
+}
+
+interface M16SubBoss {
+  x: number;
+  footY: number;
+  airY: number;
+  targetX: number;
+  targetFootY: number;
+  targetAirY: number;
+  vx: number;
+  vz: number;
+  vy: number;
+  facing: 1 | -1;
+  action: M16SubBossAction;
+  actionTimer: number;
+  actionDuration: number;
+  walkTime: number;
+  cellIdx: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  furyMode: boolean;
+  scale: number;
+  warnAlert: boolean;
+  alpha: number;
+  attackCooldown: number;
+  attackHasHit: boolean;
+  swoopDir: 1 | -1;
+  swoopCooldowns: Map<number, number>;
+  reinforcementsSpawned: boolean;
+  strafeSign: 1 | -1;
+  strafeTimer: number;
+}
+
+interface M16KwidBoss {
+  x: number;
+  footY: number;
+  hp: number;
+  maxHp: number;
+  stage: 0 | 1 | 2 | 3;
+  shakeTimer: number;
+  hitFlash: number;
+  destroyed: boolean;
 }
 
 interface M16Prop {
@@ -448,6 +500,11 @@ export class Mission16Engine {
   // Entities
   private players: M16Player[] = [];
   private enemies: M16Enemy[] = [];
+  private subBoss: M16SubBoss | null = null;
+  private kwidBoss: M16KwidBoss | null = null;
+  private furyRouteBonus = false;
+  private kwidAutoExplodeTimer = 0;
+  private bossClearDelay = 0;
   private aiDirector: Mission16AiDirector;
   private props: M16Prop[] = [];
   private items: M16Item[] = [];
@@ -455,6 +512,10 @@ export class Mission16Engine {
   private vfx: M16ActiveVfx[] = [];
   private guestVfx: NetFfaVfxItem[] = [];
   private glassShards: M16GlassShard[] = [];
+
+  // Reusable iOS-safe offscreen tint canvas (zero ctx.filter!)
+  private tintCanvas: HTMLCanvasElement | null = null;
+  private tintCtx: CanvasRenderingContext2D | null = null;
 
   private nextEntityId = 1;
   private netSeq = 0;
@@ -546,9 +607,11 @@ export class Mission16Engine {
     if (this.role !== 'host') return;
     this.continuesUsed = 0;
     this.elapsedTotal = 0;
+    this.furyRouteBonus = false;
     for (const p of this.players) {
       p.kills = 0;
       p.damageDealt = 0;
+      p.kwidDamageDealt = 0;
       p.revivesGiven = 0;
       p.itemsPicked = 0;
       p.timesDowned = 0;
@@ -745,6 +808,7 @@ export class Mission16Engine {
       local.combo = np.combo;
       local.kills = np.kills;
       local.damageDealt = np.damageDealt;
+      local.kwidDamageDealt = np.kwidDamageDealt ?? 0;
       local.revivesGiven = np.revivesGiven;
       local.itemsPicked = np.itemsPicked;
       local.escapedWindow = Boolean(np.escapedWindow);
@@ -832,6 +896,79 @@ export class Mission16Engine {
       damage: 0,
       life: 1,
     }));
+
+    // Reconcile Section 6 Sub-Boss Angolek P2 & Kwid
+    if (pkt.subBoss) {
+      const nb = pkt.subBoss;
+      if (!this.subBoss) {
+        this.subBoss = {
+          x: nb.x,
+          footY: nb.footY,
+          airY: nb.airY,
+          targetX: nb.x,
+          targetFootY: nb.footY,
+          targetAirY: nb.airY,
+          vx: 0,
+          vz: 0,
+          vy: 0,
+          facing: nb.facing,
+          action: nb.action,
+          actionTimer: 0,
+          actionDuration: 0,
+          walkTime: 0,
+          cellIdx: nb.cellIdx,
+          hp: nb.hp,
+          maxHp: nb.maxHp,
+          hitFlash: nb.hitFlash,
+          furyMode: nb.furyMode,
+          scale: nb.scale,
+          warnAlert: nb.warnAlert,
+          alpha: nb.alpha,
+          attackCooldown: 0,
+          attackHasHit: false,
+          swoopDir: nb.facing,
+          swoopCooldowns: new Map(),
+          reinforcementsSpawned: false,
+          strafeSign: 1,
+          strafeTimer: 0,
+        };
+      } else {
+        this.subBoss.targetX = nb.x;
+        this.subBoss.targetFootY = nb.footY;
+        this.subBoss.targetAirY = nb.airY;
+        this.subBoss.facing = nb.facing;
+        this.subBoss.action = nb.action;
+        this.subBoss.cellIdx = nb.cellIdx;
+        this.subBoss.hp = nb.hp;
+        this.subBoss.maxHp = nb.maxHp;
+        this.subBoss.hitFlash = nb.hitFlash;
+        this.subBoss.furyMode = nb.furyMode;
+        this.subBoss.scale = nb.scale;
+        this.subBoss.warnAlert = nb.warnAlert;
+        this.subBoss.alpha = nb.alpha;
+      }
+    } else {
+      this.subBoss = null;
+    }
+
+    if (pkt.kwid) {
+      const nk = pkt.kwid;
+      if (this.kwidBoss && !this.kwidBoss.destroyed && nk.destroyed) {
+        this.spawnKwidDebris(nk.x, nk.footY);
+      }
+      this.kwidBoss = {
+        x: nk.x,
+        footY: nk.footY,
+        hp: nk.hp,
+        maxHp: nk.maxHp,
+        stage: nk.stage,
+        shakeTimer: nk.shakeTimer,
+        hitFlash: nk.hitFlash,
+        destroyed: nk.destroyed,
+      };
+    } else {
+      this.kwidBoss = null;
+    }
 
     this.guestVfx = pkt.vfx;
     this.emitHud(pkt.waveLabel);
@@ -977,6 +1114,7 @@ export class Mission16Engine {
       comboTimer: 0,
       kills: 0,
       damageDealt: 0,
+      kwidDamageDealt: 0,
       revivesGiven: 0,
       itemsPicked: 0,
       timesDowned: 0,
@@ -1018,6 +1156,10 @@ export class Mission16Engine {
   private loadSection(idx: number, fullHealPlayers: boolean): void {
     this.setupStageGeometry(idx);
     this.enemies = [];
+    this.subBoss = null;
+    this.kwidBoss = null;
+    this.kwidAutoExplodeTimer = 0;
+    this.bossClearDelay = 0;
     this.aiDirector.reset();
     this.items = [];
     this.projectiles = [];
@@ -1035,7 +1177,7 @@ export class Mission16Engine {
     this.windowReady = false;
     this.windowEscapeTimer = 0;
 
-    // Place destructible office props
+    // Place destructible office / street props
     this.props = this.stage.props.map((pr) => ({
       id: this.nextEntityId++,
       kind: pr.kind,
@@ -1048,8 +1190,61 @@ export class Mission16Engine {
       drop: pr.drop,
     }));
 
-    // Position players cleanly on the left side
+    // Section 6: Parking Lot Dual Sub-Boss (Angolek P2 + White Kwid)
+    if (this.stage.subBossParking) {
+      this.furyRouteBonus = false;
+      const playerCount = Math.max(1, this.players.length);
+      const hpScale = 1 + (playerCount - 1) * 0.45;
+      const kwidMaxHp = Math.round(320 * hpScale);
+      const bossMaxHp = Math.round(340 * hpScale);
+
+      this.kwidBoss = {
+        x: 735,
+        footY: Math.round(clamp(590, this.floorMinY + 26, this.floorMaxY - 36)),
+        hp: kwidMaxHp,
+        maxHp: kwidMaxHp,
+        stage: 0,
+        shakeTimer: 0,
+        hitFlash: 0,
+        destroyed: false,
+      };
+
+      this.subBoss = {
+        x: 1030,
+        footY: Math.round(clamp(624, this.floorMinY + 40, this.floorMaxY - 22)),
+        airY: 0,
+        targetX: 1030,
+        targetFootY: 624,
+        targetAirY: 0,
+        vx: 0,
+        vz: 0,
+        vy: 0,
+        facing: -1,
+        action: 'IDLE',
+        actionTimer: 0,
+        actionDuration: 0,
+        walkTime: 0,
+        cellIdx: 0,
+        hp: bossMaxHp,
+        maxHp: bossMaxHp,
+        hitFlash: 0,
+        furyMode: false,
+        scale: 0.9,
+        warnAlert: false,
+        alpha: 1,
+        attackCooldown: 1.0,
+        attackHasHit: false,
+        swoopDir: -1,
+        swoopCooldowns: new Map(),
+        reinforcementsSpawned: false,
+        strafeSign: 1,
+        strafeTimer: 1.2,
+      };
+    }
+
+    // Position players cleanly on the left side (or falling from the sky on Section 5 Rua de Itajaí!)
     const midY = (this.floorMinY + this.floorMaxY) * 0.52;
+    const isSkyDrop = Boolean(this.stage.landingDrop);
     this.players.forEach((p, i) => {
       p.x = 150 + (i % 3) * 68;
       p.footY = clamp(
@@ -1057,19 +1252,19 @@ export class Mission16Engine {
         this.floorMinY + 14,
         this.floorMaxY - 14
       );
-      p.airY = 0;
+      p.airY = isSkyDrop ? -280 - i * 36 : 0;
       p.vx = 0;
       p.vz = 0;
-      p.vy = 0;
-      p.grounded = true;
+      p.vy = isSkyDrop ? 160 : 0;
+      p.grounded = !isSkyDrop;
       p.facing = 1;
-      p.action = 'IDLE';
+      p.action = isSkyDrop ? 'JUMP' : 'IDLE';
       p.actionTimer = 0;
       p.actionDuration = 0;
       p.superArmor = false;
       p.downed = false;
       p.reviveProgress = 0;
-      p.invuln = 1.4;
+      p.invuln = isSkyDrop ? 1.8 : 1.4;
       p.escapedWindow = false;
       if (fullHealPlayers || p.hp <= 0) {
         p.hp = p.maxHp;
@@ -1082,12 +1277,12 @@ export class Mission16Engine {
     });
 
     this.phase = 'INTRO';
-    this.phaseTimer = 1.65;
+    this.phaseTimer = isSkyDrop ? 1.85 : 1.65;
     this.teamWipeDelay = 0;
     this.gameOverTriggered = false;
     this.bannerText = `TRECHO ${this.stage.sectionNumber}: ${this.stage.name}`;
     this.bannerSub = this.stage.subtitle;
-    this.bannerTimer = 2.1;
+    this.bannerTimer = 2.2;
     this.queueSfx('round');
   }
 
@@ -1179,8 +1374,34 @@ export class Mission16Engine {
 
     // Phase state machine
     if (this.phase === 'INTRO') {
+      // Animate players dropping from the 5th-floor window onto Rua de Itajaí!
+      for (const p of this.players) {
+        p.scaleX += (1 - p.scaleX) * Math.min(1, dt * 14);
+        p.scaleY += (1 - p.scaleY) * Math.min(1, dt * 14);
+        if (!p.grounded || p.airY < 0) {
+          p.vy += GRAVITY * dt;
+          p.airY += p.vy * dt;
+          if (p.airY >= 0) {
+            p.airY = 0;
+            p.vy = 0;
+            p.grounded = true;
+            p.action = 'IDLE';
+            p.scaleX = 1.18;
+            p.scaleY = 0.84;
+            this.queueSfx('land');
+            this.screenShake = Math.max(this.screenShake, 6);
+          }
+        }
+      }
+
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
+        for (const p of this.players) {
+          p.airY = 0;
+          p.vy = 0;
+          p.grounded = true;
+          if (p.action === 'JUMP') p.action = 'IDLE';
+        }
         this.phase = 'PLAYING';
         this.bannerText = null;
         this.bannerSub = null;
@@ -1203,7 +1424,7 @@ export class Mission16Engine {
         if (this.sectionIndex + 1 < MISSION_16C_STAGES.length) {
           this.loadSection(this.sectionIndex + 1, false);
         } else {
-          this.finishAct1();
+          this.finishAct();
         }
       }
     } else if (this.phase === 'WINDOW_ESCAPE') {
@@ -1216,7 +1437,11 @@ export class Mission16Engine {
         p.escapedWindow = true;
       }
       if (this.windowEscapeTimer <= 0) {
-        this.finishAct1();
+        if (this.sectionIndex + 1 < MISSION_16C_STAGES.length) {
+          this.loadSection(this.sectionIndex + 1, false);
+        } else {
+          this.finishAct();
+        }
       }
     } else if (this.phase === 'PLAYING') {
       this.updatePlayers(dt);
@@ -1225,6 +1450,9 @@ export class Mission16Engine {
         this.updateWavesAndProgression(dt);
       }
       this.updateEnemies(dt);
+      if (this.stage.subBossParking) {
+        this.updateSubBossAndKwid(dt);
+      }
       if (anyLiving) {
         this.updateProjectiles(dt);
       } else {
@@ -1272,6 +1500,22 @@ export class Mission16Engine {
       e.x += (e.targetX - e.x) * lerp;
       e.footY += (e.targetFootY - e.footY) * lerp;
       e.airY += (e.targetAirY - e.airY) * lerp;
+    }
+    if (this.subBoss) {
+      this.subBoss.x += (this.subBoss.targetX - this.subBoss.x) * lerp;
+      this.subBoss.footY += (this.subBoss.targetFootY - this.subBoss.footY) * lerp;
+      this.subBoss.airY += (this.subBoss.targetAirY - this.subBoss.airY) * lerp;
+      if (this.subBoss.hitFlash > 0) {
+        this.subBoss.hitFlash = Math.max(0, this.subBoss.hitFlash - dt);
+      }
+    }
+    if (this.kwidBoss) {
+      if (this.kwidBoss.shakeTimer > 0) {
+        this.kwidBoss.shakeTimer = Math.max(0, this.kwidBoss.shakeTimer - dt);
+      }
+      if (this.kwidBoss.hitFlash > 0) {
+        this.kwidBoss.hitFlash = Math.max(0, this.kwidBoss.hitFlash - dt);
+      }
     }
     for (const it of this.items) {
       it.bobPhase += dt * 5;
@@ -1665,7 +1909,58 @@ export class Mission16Engine {
       p.moveHasHit = true;
     }
 
-    // Hit destructible office props
+    // Hit Sub-Boss Angolek P2
+    if (
+      this.subBoss &&
+      this.subBoss.action !== 'KO' &&
+      !p.alreadyHitEnemyIds.has(SUB_BOSS_ID)
+    ) {
+      const sb = this.subBoss;
+      const dx = (sb.x - p.x) * p.facing;
+      if (
+        Math.abs(sb.footY - p.footY) <= DEPTH_TOLERANCE + 10 &&
+        dx >= -40 &&
+        dx <= reachX + 16
+      ) {
+        p.alreadyHitEnemyIds.add(SUB_BOSS_ID);
+        this.damageSubBoss(
+          p,
+          spec.damage * 1.35,
+          spec.knockbackX * 0.5,
+          spec.isHeavy ? -190 : 0,
+          spec.hitstun * 0.75,
+          act === 'HEAVY' ? 'heavy' : act === 'KICK' ? 'kick' : 'punch'
+        );
+        p.meter = Math.min(100, p.meter + spec.meterGainHit * 0.9);
+        p.canCancelWindow = COMBO_CANCEL_WINDOW;
+        p.moveHasHit = true;
+      }
+    }
+
+    // Hit White Kwid Boss
+    if (
+      this.kwidBoss &&
+      !this.kwidBoss.destroyed &&
+      !p.alreadyHitEnemyIds.has(KWID_BOSS_ID)
+    ) {
+      const kw = this.kwidBoss;
+      if (
+        Math.abs(kw.footY - p.footY) <= DEPTH_TOLERANCE + 30 &&
+        Math.abs(hitCenterX - kw.x) <= KWID_TARGET_WIDTH * 0.46 + reachX * 0.45
+      ) {
+        p.alreadyHitEnemyIds.add(KWID_BOSS_ID);
+        this.damageKwid(
+          p,
+          spec.damage * 1.45,
+          act === 'HEAVY' ? 'heavy' : act === 'KICK' ? 'kick' : 'punch'
+        );
+        p.meter = Math.min(100, p.meter + spec.meterGainHit * 0.75);
+        p.canCancelWindow = COMBO_CANCEL_WINDOW;
+        p.moveHasHit = true;
+      }
+    }
+
+    // Hit destructible office/street props
     for (const pr of this.props) {
       if (pr.broken) continue;
       if (Math.abs(pr.footY - p.footY) > DEPTH_TOLERANCE + 10) continue;
@@ -1727,35 +2022,30 @@ export class Mission16Engine {
         this.queueSfx('whiff');
         break;
       case 'paulo': {
-        // 5 PPT slides enter staggered from the rear edge of the visible camera in back/front layers
+        // 5 PPT slides enter staggered via delay from the rear edge of the visible camera in back/front layers
         p.actionDuration = 0.62;
         this.queueSfx('ppt');
-        const startX = p.facing === 1 ? camLeft - 110 : camRight + 110;
-        const heights = [-195, -135, -225, -95, -165];
-        const layers: Array<'back' | 'front'> = [
-          'back',
-          'front',
-          'back',
-          'front',
-          'front',
-        ];
+        const startX =
+          p.facing === 1 ? this.cameraX - 95 : this.cameraX + CANVAS_WIDTH + 95;
+        const heights = [-210, -145, -180, -105, -130];
         for (let i = 0; i < 5; i++) {
           this.spawnVfx({
             t: 'PPT',
             ownerSlot: p.slotId,
-            x: startX + i * 165 * -p.facing,
+            x: startX,
             y: p.footY + heights[i],
             footY: p.footY,
-            vx: p.facing * 980,
+            vx: p.facing * 920,
             vy: 0,
             facing: p.facing,
             scale: 1.0,
             idx: i % 2 === 0 ? 1 : 2,
-            layer: layers[i],
+            layer: i % 2 === 0 ? 'back' : 'front',
             rot: (i % 2 === 0 ? -0.04 : 0.04) * p.facing,
             w: 158,
             h: 112,
-            duration: 2.2,
+            delay: i * 0.13,
+            duration: 2.6,
             damage: 14,
             hitsRemaining: 2,
           });
@@ -1900,6 +2190,27 @@ export class Mission16Engine {
         this.damageEnemy(e, p, 14, 240, -110, 0.28, 'punch');
         p.specialHitCooldowns.set(e.id, 0.13);
       }
+      if (
+        this.subBoss &&
+        this.subBoss.action !== 'KO' &&
+        Math.abs(this.subBoss.footY - p.footY) <= DEPTH_TOLERANCE + 18 &&
+        Math.abs(this.subBoss.x - (p.x + p.specialDir * 58)) <= 125 &&
+        (p.specialHitCooldowns.get(SUB_BOSS_ID) ?? 0) <= 0
+      ) {
+        this.damageSubBoss(p, 13, 180, -80, 0.2, 'punch');
+        p.specialHitCooldowns.set(SUB_BOSS_ID, 0.14);
+      }
+      if (
+        this.kwidBoss &&
+        !this.kwidBoss.destroyed &&
+        Math.abs(this.kwidBoss.footY - p.footY) <= DEPTH_TOLERANCE + 30 &&
+        Math.abs(this.kwidBoss.x - (p.x + p.specialDir * 58)) <=
+          KWID_TARGET_WIDTH * 0.45 + 95 &&
+        (p.specialHitCooldowns.get(KWID_BOSS_ID) ?? 0) <= 0
+      ) {
+        this.damageKwid(p, 14, 'punch');
+        p.specialHitCooldowns.set(KWID_BOSS_ID, 0.14);
+      }
       for (const pr of this.props) {
         if (
           !pr.broken &&
@@ -1944,6 +2255,68 @@ export class Mission16Engine {
               damage: 0,
               hitsRemaining: 0,
             });
+          }
+        }
+        if (
+          this.subBoss &&
+          this.subBoss.action !== 'KO' &&
+          !p.alreadyHitEnemyIds.has(SUB_BOSS_ID) &&
+          Math.abs(this.subBoss.footY - p.footY) <= DEPTH_TOLERANCE + 20
+        ) {
+          const dx = (this.subBoss.x - p.x) * p.specialDir;
+          if (dx >= -40 && dx <= 165) {
+            p.alreadyHitEnemyIds.add(SUB_BOSS_ID);
+            this.damageSubBoss(p, 32, 320, -200, 0.3, 'heavy');
+            if (!p.specialFlag) {
+              p.specialFlag = true;
+              this.queueSfx('stamp');
+              this.screenShake = Math.max(this.screenShake, 10);
+              this.spawnVfx({
+                t: 'STAMP_MARK',
+                ownerSlot: p.slotId,
+                x: this.subBoss.x,
+                y: this.subBoss.footY - 102,
+                footY: this.subBoss.footY + 4,
+                vx: 0,
+                vy: 0,
+                facing: p.specialDir,
+                scale: 1.0,
+                duration: 0.46,
+                damage: 0,
+                hitsRemaining: 0,
+              });
+            }
+          }
+        }
+        if (
+          this.kwidBoss &&
+          !this.kwidBoss.destroyed &&
+          !p.alreadyHitEnemyIds.has(KWID_BOSS_ID) &&
+          Math.abs(this.kwidBoss.footY - p.footY) <= DEPTH_TOLERANCE + 30
+        ) {
+          const kwDx = (this.kwidBoss.x - p.x) * p.specialDir;
+          if (kwDx >= -120 && kwDx <= KWID_TARGET_WIDTH * 0.48 + 130) {
+            p.alreadyHitEnemyIds.add(KWID_BOSS_ID);
+            this.damageKwid(p, 36, 'heavy');
+            if (!p.specialFlag) {
+              p.specialFlag = true;
+              this.queueSfx('stamp');
+              this.screenShake = Math.max(this.screenShake, 10);
+              this.spawnVfx({
+                t: 'STAMP_MARK',
+                ownerSlot: p.slotId,
+                x: this.kwidBoss.x,
+                y: this.kwidBoss.footY - 96,
+                footY: this.kwidBoss.footY + 4,
+                vx: 0,
+                vy: 0,
+                facing: p.specialDir,
+                scale: 1.0,
+                duration: 0.46,
+                damage: 0,
+                hitsRemaining: 0,
+              });
+            }
           }
         }
         for (const pr of this.props) {
@@ -2351,6 +2724,39 @@ export class Mission16Engine {
             );
           }
 
+          if (
+            this.subBoss &&
+            this.subBoss.action !== 'KO' &&
+            !p.alreadyHitEnemyIds.has(SUB_BOSS_ID) &&
+            Math.abs(this.subBoss.footY - p.footY) <= DEPTH_TOLERANCE + 28
+          ) {
+            const dx = (this.subBoss.x - p.x) * p.specialDir;
+            if (dx >= -55 && dx <= 215) {
+              p.alreadyHitEnemyIds.add(SUB_BOSS_ID);
+              this.damageSubBoss(
+                p,
+                isFinal ? 30 : 17,
+                isFinal ? 400 : 120,
+                isFinal ? -240 : -55,
+                isFinal ? 0.34 : 0.24,
+                isFinal ? 'heavy' : 'punch'
+              );
+            }
+          }
+
+          if (
+            this.kwidBoss &&
+            !this.kwidBoss.destroyed &&
+            !p.alreadyHitEnemyIds.has(KWID_BOSS_ID) &&
+            Math.abs(this.kwidBoss.footY - p.footY) <= DEPTH_TOLERANCE + 34
+          ) {
+            const kwDx = (this.kwidBoss.x - p.x) * p.specialDir;
+            if (kwDx >= -120 && kwDx <= KWID_TARGET_WIDTH * 0.48 + 185) {
+              p.alreadyHitEnemyIds.add(KWID_BOSS_ID);
+              this.damageKwid(p, isFinal ? 34 : 18, isFinal ? 'heavy' : 'punch');
+            }
+          }
+
           for (const pr of this.props) {
             if (pr.broken) continue;
             if (Math.abs(pr.footY - p.footY) > DEPTH_TOLERANCE + 24) continue;
@@ -2399,6 +2805,42 @@ export class Mission16Engine {
           hitsRemaining: 0,
         });
       }
+      if (
+        this.subBoss &&
+        this.subBoss.action !== 'KO' &&
+        Math.abs(this.subBoss.footY - p.footY) <= DEPTH_TOLERANCE + 26 &&
+        Math.abs(this.subBoss.x - p.x) <= 135 &&
+        (p.specialHitCooldowns.get(SUB_BOSS_ID) ?? 0) <= 0
+      ) {
+        this.damageSubBoss(p, 15, 220, -150, 0.22, 'kick');
+        p.specialHitCooldowns.set(SUB_BOSS_ID, 0.13);
+        this.spawnVfx({
+          t: 'FEATHER_BURST',
+          ownerSlot: p.slotId,
+          x: this.subBoss.x,
+          y: this.subBoss.footY - 90,
+          footY: this.subBoss.footY + 2,
+          vx: 0,
+          vy: 0,
+          facing: p.specialDir,
+          scale: 1.0,
+          rot: Math.random() * Math.PI * 2,
+          vRot: 5.5,
+          duration: 0.38,
+          damage: 0,
+          hitsRemaining: 0,
+        });
+      }
+      if (
+        this.kwidBoss &&
+        !this.kwidBoss.destroyed &&
+        Math.abs(this.kwidBoss.footY - p.footY) <= DEPTH_TOLERANCE + 34 &&
+        Math.abs(this.kwidBoss.x - p.x) <= KWID_TARGET_WIDTH * 0.48 + 90 &&
+        (p.specialHitCooldowns.get(KWID_BOSS_ID) ?? 0) <= 0
+      ) {
+        this.damageKwid(p, 16, 'kick');
+        p.specialHitCooldowns.set(KWID_BOSS_ID, 0.13);
+      }
       for (const pr of this.props) {
         if (
           !pr.broken &&
@@ -2437,16 +2879,66 @@ export class Mission16Engine {
     x: number,
     footY: number,
     skipCount = 0
-  ): M16Enemy | null {
-    const alive = this.enemies
-      .filter((e) => e.state !== 'KO')
-      .sort(
-        (a, b) =>
-          Math.hypot(a.x - x, (a.footY - footY) * 1.5) -
-          Math.hypot(b.x - x, (b.footY - footY) * 1.5)
-      );
-    if (alive.length === 0) return null;
-    return alive[skipCount % alive.length];
+  ): { id: number; x: number; footY: number; airY: number } | null {
+    const candidates: Array<{ id: number; x: number; footY: number; airY: number }> = [];
+    for (const e of this.enemies) {
+      if (e.state !== 'KO') {
+        candidates.push({ id: e.id, x: e.x, footY: e.footY, airY: e.airY });
+      }
+    }
+    if (this.subBoss && this.subBoss.action !== 'KO') {
+      candidates.push({
+        id: SUB_BOSS_ID,
+        x: this.subBoss.x,
+        footY: this.subBoss.footY,
+        airY: this.subBoss.airY,
+      });
+    }
+    if (this.kwidBoss && !this.kwidBoss.destroyed) {
+      candidates.push({
+        id: KWID_BOSS_ID,
+        x: this.kwidBoss.x,
+        footY: this.kwidBoss.footY,
+        airY: 0,
+      });
+    }
+    if (candidates.length === 0) return null;
+    candidates.sort(
+      (a, b) =>
+        Math.hypot(a.x - x, (a.footY - footY) * 1.5) -
+        Math.hypot(b.x - x, (b.footY - footY) * 1.5)
+    );
+    return candidates[skipCount % candidates.length];
+  }
+
+  private resolveLivingTarget(
+    targetId?: number
+  ): { id: number; x: number; footY: number; airY: number } | null {
+    if (targetId === undefined) return null;
+    if (targetId === SUB_BOSS_ID) {
+      if (this.subBoss && this.subBoss.action !== 'KO') {
+        return {
+          id: SUB_BOSS_ID,
+          x: this.subBoss.x,
+          footY: this.subBoss.footY,
+          airY: this.subBoss.airY,
+        };
+      }
+      return null;
+    }
+    if (targetId === KWID_BOSS_ID) {
+      if (this.kwidBoss && !this.kwidBoss.destroyed) {
+        return {
+          id: KWID_BOSS_ID,
+          x: this.kwidBoss.x,
+          footY: this.kwidBoss.footY,
+          airY: 0,
+        };
+      }
+      return null;
+    }
+    const e = this.enemies.find((x) => x.id === targetId && x.state !== 'KO');
+    return e ? { id: e.id, x: e.x, footY: e.footY, airY: e.airY } : null;
   }
 
   private spawnVfx(
@@ -2496,6 +2988,18 @@ export class Mission16Engine {
       }
 
       if (v.t === 'WIND_CONE') {
+        if (v.ownerSlot === 0) {
+          // Hostile Sub-Boss Angolek P2 Voo Rasante wind cone
+          if (!this.subBoss || this.subBoss.action !== 'VOO_RASANTE') {
+            this.vfx.splice(i, 1);
+            continue;
+          }
+          v.facing = this.subBoss.swoopDir;
+          v.x = this.subBoss.x + this.subBoss.swoopDir * (76 * this.subBoss.scale);
+          v.y = this.subBoss.footY + this.subBoss.airY - 64 * this.subBoss.scale;
+          v.footY = this.subBoss.footY + 2;
+          continue;
+        }
         if (!owner || owner.downed || owner.action !== 'SPECIAL_2') {
           this.vfx.splice(i, 1);
           continue;
@@ -2535,13 +3039,11 @@ export class Mission16Engine {
         continue;
       }
 
-      // ---- 2. WILL SUPER: PIGEON (ORBITAL SWARM AROUND NEAREST LIVING ENEMY) ----
+      // ---- 2. WILL SUPER: PIGEON (ORBITAL SWARM AROUND NEAREST LIVING ENEMY / BOSS / KWID) ----
       if (v.t === 'PIGEON') {
-        let target = this.enemies.find(
-          (e) => e.id === v.targetEnemyId && e.state !== 'KO'
-        );
+        let target = this.resolveLivingTarget(v.targetEnemyId);
         if (!target && owner) {
-          target = this.findNearestLivingEnemy(owner.x, owner.footY, 0) ?? undefined;
+          target = this.findNearestLivingEnemy(owner.x, owner.footY, 0);
           if (target) v.targetEnemyId = target.id;
         }
         const cx = target
@@ -2589,6 +3091,24 @@ export class Mission16Engine {
                 if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 22) continue;
                 if (Math.abs(e.x - v.x) > 74) continue;
                 this.damageEnemy(e, owner, v.damage, 95, -80, 0.3, 'punch');
+                struck = true;
+              }
+              if (
+                this.subBoss &&
+                this.subBoss.action !== 'KO' &&
+                Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 24 &&
+                Math.abs(this.subBoss.x - v.x) <= 84
+              ) {
+                this.damageSubBoss(owner, v.damage * 0.85, 75, -60, 0.2, 'punch');
+                struck = true;
+              }
+              if (
+                this.kwidBoss &&
+                !this.kwidBoss.destroyed &&
+                Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 34 &&
+                Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.45 + 45
+              ) {
+                this.damageKwid(owner, v.damage * 0.85, 'punch');
                 struck = true;
               }
               if (struck) {
@@ -2664,6 +3184,32 @@ export class Mission16Engine {
               struck = true;
               if (v.hitsRemaining <= 0) break;
             }
+            if (
+              v.hitsRemaining > 0 &&
+              this.subBoss &&
+              this.subBoss.action !== 'KO' &&
+              !v.hitSet.has(SUB_BOSS_ID) &&
+              Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 24 &&
+              Math.abs(this.subBoss.x - v.x) <= 95
+            ) {
+              v.hitSet.add(SUB_BOSS_ID);
+              this.damageSubBoss(owner, v.damage, 300, -220, 0.32, 'heavy');
+              v.hitsRemaining -= 1;
+              struck = true;
+            }
+            if (
+              v.hitsRemaining > 0 &&
+              this.kwidBoss &&
+              !this.kwidBoss.destroyed &&
+              !v.hitSet.has(KWID_BOSS_ID) &&
+              Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 34 &&
+              Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.48 + 65
+            ) {
+              v.hitSet.add(KWID_BOSS_ID);
+              this.damageKwid(owner, v.damage, 'heavy');
+              v.hitsRemaining -= 1;
+              struck = true;
+            }
             for (const pr of this.props) {
               if (
                 !pr.broken &&
@@ -2737,6 +3283,31 @@ export class Mission16Engine {
               );
               struck = true;
             }
+            if (
+              this.subBoss &&
+              this.subBoss.action !== 'KO' &&
+              Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 26 &&
+              Math.abs(this.subBoss.x - v.x) <= 145
+            ) {
+              this.damageSubBoss(
+                owner,
+                isFinal ? 24 : 11,
+                isFinal ? 420 : 25,
+                isFinal ? -240 : -75,
+                isFinal ? 0.36 : 0.22,
+                isFinal ? 'heavy' : 'punch'
+              );
+              struck = true;
+            }
+            if (
+              this.kwidBoss &&
+              !this.kwidBoss.destroyed &&
+              Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 34 &&
+              Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.48 + 100
+            ) {
+              this.damageKwid(owner, isFinal ? 28 : 13, isFinal ? 'heavy' : 'punch');
+              struck = true;
+            }
             for (const pr of this.props) {
               if (
                 !pr.broken &&
@@ -2763,11 +3334,9 @@ export class Mission16Engine {
         const aimDuration = v.aimDuration ?? 0.38;
         if (!v.soundPlayed) {
           // Continuously track target while aiming
-          let target = this.enemies.find(
-            (e) => e.id === v.targetEnemyId && e.state !== 'KO'
-          );
+          let target = this.resolveLivingTarget(v.targetEnemyId);
           if (!target && owner) {
-            target = this.findNearestLivingEnemy(owner.x, owner.footY, 0) ?? undefined;
+            target = this.findNearestLivingEnemy(owner.x, owner.footY, 0);
             if (target) v.targetEnemyId = target.id;
           }
           if (target) {
@@ -2827,6 +3396,31 @@ export class Mission16Engine {
             v.hitsRemaining -= 1;
             if (v.hitsRemaining <= 0) break;
           }
+          if (
+            v.hitsRemaining > 0 &&
+            this.subBoss &&
+            this.subBoss.action !== 'KO' &&
+            !v.hitSet.has(SUB_BOSS_ID) &&
+            Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 30 &&
+            Math.abs(this.subBoss.x - v.x) <= 72 &&
+            Math.abs(v.y - (this.subBoss.footY + this.subBoss.airY - 100)) <= 120
+          ) {
+            v.hitSet.add(SUB_BOSS_ID);
+            this.damageSubBoss(owner, v.damage, 140, -50, 0.22, 'kick');
+            v.hitsRemaining -= 1;
+          }
+          if (
+            v.hitsRemaining > 0 &&
+            this.kwidBoss &&
+            !this.kwidBoss.destroyed &&
+            !v.hitSet.has(KWID_BOSS_ID) &&
+            Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 34 &&
+            Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.45 + 32
+          ) {
+            v.hitSet.add(KWID_BOSS_ID);
+            this.damageKwid(owner, v.damage, 'kick');
+            v.hitsRemaining -= 1;
+          }
           for (const pr of this.props) {
             if (
               !pr.broken &&
@@ -2885,6 +3479,32 @@ export class Mission16Engine {
               v.hitsRemaining -= 1;
               struck = true;
               if (v.hitsRemaining <= 0) break;
+            }
+            if (
+              v.hitsRemaining > 0 &&
+              this.subBoss &&
+              this.subBoss.action !== 'KO' &&
+              !v.hitSet.has(SUB_BOSS_ID) &&
+              Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 26 &&
+              Math.abs(this.subBoss.x - v.x) <= 125
+            ) {
+              v.hitSet.add(SUB_BOSS_ID);
+              this.damageSubBoss(owner, v.damage, 340, -220, 0.34, 'heavy');
+              v.hitsRemaining -= 1;
+              struck = true;
+            }
+            if (
+              v.hitsRemaining > 0 &&
+              this.kwidBoss &&
+              !this.kwidBoss.destroyed &&
+              !v.hitSet.has(KWID_BOSS_ID) &&
+              Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 34 &&
+              Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.48 + 80
+            ) {
+              v.hitSet.add(KWID_BOSS_ID);
+              this.damageKwid(owner, v.damage, 'heavy');
+              v.hitsRemaining -= 1;
+              struck = true;
             }
             for (const pr of this.props) {
               if (
@@ -2974,6 +3594,22 @@ export class Mission16Engine {
                   this.damageEnemy(e, owner, 10, 20, 0, 0.25, 'punch');
                 }
               }
+              if (
+                this.subBoss &&
+                this.subBoss.action !== 'KO' &&
+                Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 26 &&
+                Math.abs(this.subBoss.x - v.x) <= 135
+              ) {
+                this.damageSubBoss(owner, 9, 20, 0, 0.18, 'punch');
+              }
+              if (
+                this.kwidBoss &&
+                !this.kwidBoss.destroyed &&
+                Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 36 &&
+                Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.48 + 90
+              ) {
+                this.damageKwid(owner, 10, 'punch');
+              }
               v.houseHitsLanded = hHits + 1;
               v.houseHitTimer = 0.13;
               this.screenShake = Math.max(this.screenShake, 5);
@@ -3001,6 +3637,22 @@ export class Mission16Engine {
               ) {
                 this.damageEnemy(e, owner, 38, 540, -350, 0.5, 'heavy');
               }
+            }
+            if (
+              this.subBoss &&
+              this.subBoss.action !== 'KO' &&
+              Math.abs(this.subBoss.x - v.x) <= 165 &&
+              Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 32
+            ) {
+              this.damageSubBoss(owner, 36, 380, -260, 0.36, 'heavy');
+            }
+            if (
+              this.kwidBoss &&
+              !this.kwidBoss.destroyed &&
+              Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.48 + 125 &&
+              Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 38
+            ) {
+              this.damageKwid(owner, 40, 'heavy');
             }
             for (const pr of this.props) {
               if (
@@ -3047,6 +3699,41 @@ export class Mission16Engine {
             hitCounts.set(e.id, cnt + 1);
             hitCooldowns.set(e.id, 0.11);
           }
+          if (
+            this.subBoss &&
+            this.subBoss.action !== 'KO' &&
+            Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 20 &&
+            Math.abs(this.subBoss.x - v.x) <= halfW + 32
+          ) {
+            const cnt = hitCounts.get(SUB_BOSS_ID) ?? 0;
+            if (cnt < 4 && (hitCooldowns.get(SUB_BOSS_ID) ?? 0) <= 0) {
+              const isLast = cnt >= 3;
+              this.damageSubBoss(
+                owner,
+                v.damage,
+                isLast ? 240 : 60,
+                isLast ? -120 : 0,
+                isLast ? 0.28 : 0.18,
+                isLast ? 'heavy' : 'punch'
+              );
+              hitCounts.set(SUB_BOSS_ID, cnt + 1);
+              hitCooldowns.set(SUB_BOSS_ID, 0.11);
+            }
+          }
+          if (
+            this.kwidBoss &&
+            !this.kwidBoss.destroyed &&
+            Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 32 &&
+            Math.abs(this.kwidBoss.x - v.x) <= halfW + KWID_TARGET_WIDTH * 0.44
+          ) {
+            const cnt = hitCounts.get(KWID_BOSS_ID) ?? 0;
+            if (cnt < 4 && (hitCooldowns.get(KWID_BOSS_ID) ?? 0) <= 0) {
+              const isLast = cnt >= 3;
+              this.damageKwid(owner, v.damage, isLast ? 'heavy' : 'punch');
+              hitCounts.set(KWID_BOSS_ID, cnt + 1);
+              hitCooldowns.set(KWID_BOSS_ID, 0.11);
+            }
+          }
           for (const pr of this.props) {
             if (
               !pr.broken &&
@@ -3073,6 +3760,28 @@ export class Mission16Engine {
       if (v.t === 'RAT' && !v.soundPlayed) {
         v.soundPlayed = true;
         this.queueSfx('rat');
+      }
+
+      // Hostile Sub-Boss Angolek P2 sonic wave ("Tô Fraco!", ownerSlot === 0) damages living players!
+      if (v.ownerSlot === 0 && v.t === 'SONIC_WAVE') {
+        for (const p of this.getLivingPlayers()) {
+          if (v.hitSet.has(p.slotId)) continue;
+          if (Math.abs(p.footY - v.footY) > DEPTH_TOLERANCE) continue;
+          if (Math.abs(p.x - v.x) > 76) continue;
+          if (p.airY < -95) continue;
+          v.hitSet.add(p.slotId);
+          this.damagePlayer(p, v.damage, v.facing, 280);
+          v.hitsRemaining -= 1;
+          if (v.hitsRemaining <= 0) break;
+        }
+        if (
+          v.hitsRemaining <= 0 ||
+          v.x < this.cameraX - 240 ||
+          v.x > this.cameraX + CANVAS_WIDTH + 240
+        ) {
+          this.vfx.splice(i, 1);
+        }
+        continue;
       }
 
       if (v.damage > 0 && v.hitsRemaining > 0 && owner) {
@@ -3115,6 +3824,46 @@ export class Mission16Engine {
             v.hitsRemaining -= 1;
             struck = true;
             if (v.hitsRemaining <= 0) break;
+          }
+
+          if (
+            v.hitsRemaining > 0 &&
+            this.subBoss &&
+            this.subBoss.action !== 'KO' &&
+            Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 26 &&
+            Math.abs(this.subBoss.x - v.x) <= hitRadiusX + 18 &&
+            (multiHit || !v.hitSet.has(SUB_BOSS_ID))
+          ) {
+            v.hitSet.add(SUB_BOSS_ID);
+            this.damageSubBoss(
+              owner,
+              v.damage,
+              v.t === 'EVICTION_WAVE' ? 380 : v.t === 'SONIC_WAVE' ? 240 : 140,
+              v.t === 'FIRE_PILLAR' ? -210 : v.t === 'EVICTION_WAVE' ? -150 : -50,
+              0.24,
+              v.t === 'EVICTION_WAVE' || v.t === 'FIRE_PILLAR' ? 'heavy' : 'punch'
+            );
+            v.hitsRemaining -= 1;
+            struck = true;
+          }
+
+          if (
+            v.hitsRemaining > 0 &&
+            this.kwidBoss &&
+            !this.kwidBoss.destroyed &&
+            Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 34 &&
+            Math.abs(this.kwidBoss.x - v.x) <=
+              KWID_TARGET_WIDTH * 0.45 + hitRadiusX * 0.65 &&
+            (multiHit || !v.hitSet.has(KWID_BOSS_ID))
+          ) {
+            v.hitSet.add(KWID_BOSS_ID);
+            this.damageKwid(
+              owner,
+              v.damage,
+              v.t === 'EVICTION_WAVE' || v.t === 'FIRE_PILLAR' ? 'heavy' : 'punch'
+            );
+            v.hitsRemaining -= 1;
+            struck = true;
           }
 
           for (const pr of this.props) {
@@ -3244,6 +3993,13 @@ export class Mission16Engine {
   }
 
   private updateWavesAndProgression(dt: number): void {
+    // Section 6 Parking Lot Dual Sub-Boss drives victory via updateSubBossAndKwid
+    if (this.stage.subBossParking) {
+      this.cameraMinX = 0;
+      this.cameraMaxX = Math.max(0, this.worldWidth - CANVAS_WIDTH);
+      this.goArrowActive = false;
+      return;
+    }
     if (this.elevatorCloseTimer > 0) {
       this.elevatorCloseTimer -= dt;
       if (this.elevatorCloseTimer <= 0) {
@@ -4079,10 +4835,573 @@ export class Mission16Engine {
     this.spawnWindowShards();
   }
 
-  private finishAct1(): void {
+  // =========================================================================
+  // SECTION 6: DUAL SUB-BOSS — ANGOLEK P2 (CLANDESTINO) + KWID BRANCO
+  // =========================================================================
+
+  private spawnKwidDebris(x: number, footY: number): void {
+    const colors = ['#ffffff', '#e2e8f0', '#facc15', '#f97316', '#94a3b8'];
+    for (let i = 0; i < 34; i++) {
+      this.glassShards.push({
+        x: x + (Math.random() * 240 - 120),
+        y: footY - 45 - Math.random() * 95,
+        vx: -340 + Math.random() * 680,
+        vy: -520 + Math.random() * 260,
+        size: 8 + Math.random() * 14,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 16,
+        life: 1.0 + Math.random() * 0.7,
+        color: colors[i % colors.length],
+      });
+    }
+  }
+
+  private damageKwid(
+    attacker: M16Player,
+    rawDamage: number,
+    sfx: 'punch' | 'kick' | 'heavy'
+  ): void {
+    const kw = this.kwidBoss;
+    if (!kw || kw.destroyed) return;
+
+    const dmg = Math.max(1, Math.round(rawDamage));
+    kw.hp = Math.max(0, kw.hp - dmg);
+    kw.shakeTimer = 0.16;
+    kw.hitFlash = 0.12;
+
+    attacker.damageDealt += dmg;
+    attacker.kwidDamageDealt += dmg;
+    attacker.combo += 1;
+    attacker.comboTimer = 2.4;
+
+    const ratio = kw.hp / Math.max(1, kw.maxHp);
+    const nextStage: 0 | 1 | 2 | 3 =
+      kw.hp <= 0 ? 3 : ratio <= 0.33 ? 2 : ratio <= 0.66 ? 1 : 0;
+    if (nextStage > kw.stage) {
+      kw.stage = nextStage;
+      this.spawnKwidDebris(kw.x, kw.footY);
+    }
+
+    this.spawnVfx({
+      t: 'HIT_SPARK',
+      ownerSlot: attacker.slotId,
+      x: kw.x + (Math.random() * 120 - 60),
+      y: kw.footY - 78 + (Math.random() * 34 - 17),
+      footY: kw.footY + 6,
+      vx: 0,
+      vy: 0,
+      facing: attacker.facing,
+      scale: sfx === 'heavy' ? 1.3 : 1.0,
+      rot: Math.random() * Math.PI * 2,
+      duration: 0.16,
+      damage: 0,
+      hitsRemaining: 0,
+    });
+
+    if (kw.hp <= 0) {
+      this.explodeKwid(true);
+    } else {
+      this.queueSfx(sfx === 'heavy' ? 'kwidHeavy' : 'kwidHit');
+      if (sfx === 'heavy') {
+        this.screenShake = Math.max(this.screenShake, 7);
+      }
+    }
+  }
+
+  private explodeKwid(destroyedByPlayers: boolean): void {
+    const kw = this.kwidBoss;
+    if (!kw || kw.destroyed) return;
+    kw.hp = 0;
+    kw.stage = 3;
+    kw.destroyed = true;
+    kw.shakeTimer = 0.32;
+    kw.hitFlash = 0.22;
+
+    this.queueSfx('kwidExplode');
+    this.screenShake = 18;
+    this.screenFlashColor = '#fde047';
+    this.screenFlashAlpha = 0.62;
+    this.spawnKwidDebris(kw.x, kw.footY);
+
+    if (destroyedByPlayers && this.subBoss && this.subBoss.action !== 'KO') {
+      // ROUTE B: KWID DESTROYED FIRST -> TRIGGER ANGOLEK MODO FÚRIA! (+2000 PTS BONUS!)
+      const sb = this.subBoss;
+      sb.furyMode = true;
+      sb.scale = 1.3;
+      sb.attackCooldown = 0.5;
+      sb.hitFlash = 0.28;
+      if (sb.hp < sb.maxHp * 0.4) {
+        sb.hp = Math.min(sb.maxHp, sb.hp + Math.round(sb.maxHp * 0.15));
+      }
+      this.furyRouteBonus = true;
+      this.superBanner = '★ ANGOLEK MODO FURIA! (+2000 PTS BONUS!) ★';
+      this.superBannerTimer = 3.2;
+      this.showToast('KWID DESTRUIDO! ANGOLEK ENFURECEU!');
+      this.queueSfx('toFraco');
+      this.screenShake = 20;
+    } else if (!this.subBoss || this.subBoss.action === 'KO') {
+      // Route A chain-reaction explosion complete -> clear Section 6!
+      this.bossClearDelay = 1.65;
+      this.bannerText = 'ESTACIONAMENTO LIMPO!';
+      this.bannerSub = 'ANGOLEK E KWID DERROTADOS!';
+      this.bannerTimer = 2.0;
+    }
+  }
+
+  private damageSubBoss(
+    attacker: M16Player,
+    rawDamage: number,
+    knockbackX: number,
+    knockbackY: number,
+    stunSec: number,
+    sfx: 'punch' | 'kick' | 'heavy'
+  ): void {
+    const sb = this.subBoss;
+    if (!sb || sb.action === 'KO') return;
+
+    const dmg = Math.max(1, Math.round(rawDamage));
+    sb.hp = Math.max(0, sb.hp - dmg);
+    sb.hitFlash = 0.13;
+
+    attacker.damageDealt += dmg;
+    attacker.combo += 1;
+    attacker.comboTimer = 2.4;
+
+    this.spawnVfx({
+      t: 'HIT_SPARK',
+      ownerSlot: attacker.slotId,
+      x: sb.x,
+      y: sb.footY + sb.airY - 96 * sb.scale,
+      footY: sb.footY + 4,
+      vx: 0,
+      vy: 0,
+      facing: attacker.facing,
+      scale: sfx === 'heavy' ? 1.25 : 0.95,
+      rot: Math.random() * Math.PI * 2,
+      duration: 0.16,
+      damage: 0,
+      hitsRemaining: 0,
+    });
+
+    if (sfx === 'heavy') {
+      this.screenShake = Math.max(this.screenShake, 7);
+    }
+    this.queueSfx(sfx);
+
+    if (sb.hp <= 0) {
+      sb.action = 'KO';
+      sb.actionTimer = 0;
+      sb.cellIdx = 12;
+      sb.warnAlert = false;
+      sb.vx = attacker.facing * Math.max(240, knockbackX);
+      sb.vz = 0;
+      sb.vy = -240;
+      sb.airY = Math.min(sb.airY, -4);
+      attacker.kills += 1;
+      attacker.meter = Math.min(100, attacker.meter + 18);
+      this.queueSfx('ko');
+      this.screenShake = Math.max(this.screenShake, 14);
+
+      // Cleanly K.O. any summoned parking-lot reinforcements
+      for (const e of this.enemies) {
+        if (e.state !== 'KO') {
+          this.aiDirector.removeEnemy(e.id);
+          e.hp = 0;
+          e.state = 'KO';
+          e.stateTimer = 0;
+          e.deadTimer = 0.9;
+          e.vy = -180;
+        }
+      }
+
+      if (this.kwidBoss && !this.kwidBoss.destroyed) {
+        // ROUTE A: Angolek KO'd while Kwid intact -> Kwid explodes in chain reaction 0.5s later!
+        this.kwidAutoExplodeTimer = 0.52;
+        this.showToast('ANGOLEK NOCAUTEADO! KWID EM CURTO-CIRCUITO!');
+      } else {
+        // ROUTE B: Fury Angolek defeated after Kwid destruction!
+        this.bossClearDelay = 1.65;
+        this.bannerText = 'ANGOLEK FURIA DERROTADO!';
+        this.bannerSub = '+2000 PTS BONUS PARA TODA A EQUIPE!';
+        this.bannerTimer = 2.0;
+      }
+      return;
+    }
+
+    // Super Armor during Voo Rasante dive (cannot be interrupted mid-flight!)
+    if (sb.action === 'VOO_RASANTE') {
+      return;
+    }
+
+    // Brief flinch on non-dive states (shorter in Fury Mode)
+    sb.warnAlert = false;
+    sb.action = 'HURT';
+    sb.actionTimer = 0;
+    sb.actionDuration = sb.furyMode ? Math.min(0.16, stunSec) : Math.min(0.24, stunSec);
+    sb.cellIdx = 11;
+    sb.vx = attacker.facing * knockbackX * (sb.furyMode ? 0.55 : 0.78);
+    sb.vz = 0;
+    if (knockbackY < 0 && !sb.furyMode) {
+      sb.vy = knockbackY * 0.7;
+      sb.airY = Math.min(sb.airY, -2);
+    }
+  }
+
+  private updateSubBossAndKwid(dt: number): void {
+    const kw = this.kwidBoss;
+    const sb = this.subBoss;
+
+    if (kw) {
+      if (kw.shakeTimer > 0) kw.shakeTimer = Math.max(0, kw.shakeTimer - dt);
+      if (kw.hitFlash > 0) kw.hitFlash = Math.max(0, kw.hitFlash - dt);
+    }
+
+    // Route A chain-reaction Kwid auto-explosion timer
+    if (this.kwidAutoExplodeTimer > 0) {
+      this.kwidAutoExplodeTimer -= dt;
+      if (this.kwidAutoExplodeTimer <= 0) {
+        this.kwidAutoExplodeTimer = 0;
+        this.explodeKwid(false);
+      }
+    }
+
+    // Post-victory dramatic pause before Act 2 MVP scoreboard
+    if (this.bossClearDelay > 0) {
+      this.bossClearDelay -= dt;
+      if (this.bossClearDelay <= 0) {
+        this.bossClearDelay = 0;
+        this.finishAct();
+        return;
+      }
+    }
+
+    if (!sb) return;
+
+    if (sb.hitFlash > 0) sb.hitFlash = Math.max(0, sb.hitFlash - dt);
+    if (sb.attackCooldown > 0) sb.attackCooldown = Math.max(0, sb.attackCooldown - dt);
+    for (const [slot, cd] of sb.swoopCooldowns.entries()) {
+      if (cd <= dt) sb.swoopCooldowns.delete(slot);
+      else sb.swoopCooldowns.set(slot, cd - dt);
+    }
+
+    // Gravity for KO / HURT knockups
+    if (sb.action !== 'VOO_RASANTE' && (sb.airY < 0 || sb.vy < 0)) {
+      sb.vy += GRAVITY * dt;
+      sb.airY += sb.vy * dt;
+      if (sb.airY >= 0) {
+        sb.airY = 0;
+        sb.vy = 0;
+      }
+    }
+
+    if (sb.action === 'KO') {
+      sb.cellIdx = 12;
+      sb.x = clamp(sb.x + sb.vx * dt, 70, this.worldWidth - 70);
+      sb.vx *= Math.max(0, 1 - dt * 5.5);
+      return;
+    }
+
+    // 50% HP Reinforcements (once): 1–2 zombies enter and are controlled by AI Director
+    if (!sb.reinforcementsSpawned && sb.hp <= sb.maxHp * 0.5) {
+      sb.reinforcementsSpawned = true;
+      this.showToast('REFORCOS DO ESTACIONAMENTO!');
+      this.spawnEnemyFromSpec({ kind: 'analista', side: 'left', delay: 0, laneRatio: 0.3 });
+      this.spawnEnemyFromSpec({ kind: 'estagiario', side: 'right', delay: 0, laneRatio: 0.78 });
+    }
+
+    const living = this.getLivingPlayers();
+    if (living.length === 0) {
+      sb.action = 'IDLE';
+      sb.cellIdx = 0;
+      sb.warnAlert = false;
+      sb.vx = 0;
+      sb.vz = 0;
+      return;
+    }
+
+    // Pick nearest living player
+    let target = living[0];
+    let bestDist = Infinity;
+    for (const p of living) {
+      const d = Math.hypot(p.x - sb.x, (p.footY - sb.footY) * 1.4);
+      if (d < bestDist) {
+        bestDist = d;
+        target = p;
+      }
+    }
+
+    const fury = sb.furyMode;
+    sb.actionTimer += dt;
+
+    if (sb.action === 'HURT') {
+      sb.cellIdx = 11;
+      sb.x = clamp(sb.x + sb.vx * dt, 70, this.worldWidth - 70);
+      sb.vx *= Math.max(0, 1 - dt * 7);
+      if (sb.actionTimer >= sb.actionDuration) {
+        sb.action = 'IDLE';
+        sb.actionTimer = 0;
+        sb.vx = 0;
+      }
+      return;
+    }
+
+    if (sb.action === 'PUNCH' || sb.action === 'KICK') {
+      const isKick = sb.action === 'KICK';
+      sb.cellIdx = isKick ? 6 : 5;
+      sb.vx *= Math.max(0, 1 - dt * 10);
+      sb.x = clamp(sb.x + sb.vx * dt, 70, this.worldWidth - 70);
+
+      const activeStart = fury ? 0.1 : 0.13;
+      const activeEnd = fury ? 0.24 : 0.3;
+      if (
+        !sb.attackHasHit &&
+        sb.actionTimer >= activeStart &&
+        sb.actionTimer <= activeEnd
+      ) {
+        const reach = (isKick ? 132 : 116) * sb.scale;
+        for (const p of living) {
+          if (Math.abs(p.footY - sb.footY) > DEPTH_TOLERANCE) continue;
+          const dx = (p.x - sb.x) * sb.facing;
+          if (dx >= -24 && dx <= reach) {
+            sb.attackHasHit = true;
+            this.damagePlayer(
+              p,
+              fury ? (isKick ? 19 : 16) : isKick ? 15 : 12,
+              sb.facing,
+              isKick ? 300 : 220
+            );
+            break;
+          }
+        }
+      }
+      if (sb.actionTimer >= sb.actionDuration) {
+        sb.action = 'IDLE';
+        sb.actionTimer = 0;
+        sb.attackCooldown = fury
+          ? 0.58 + Math.random() * 0.35
+          : 1.0 + Math.random() * 0.5;
+      }
+      return;
+    }
+
+    if (sb.action === 'TO_FRACO') {
+      sb.cellIdx = 8;
+      if (!sb.attackHasHit && sb.actionTimer >= (fury ? 0.14 : 0.18)) {
+        sb.attackHasHit = true;
+        this.queueSfx('toFraco');
+        this.spawnVfx({
+          t: 'SONIC_WAVE',
+          ownerSlot: 0, // Hostile Sub-Boss projectile
+          x: sb.x + sb.facing * (62 * sb.scale),
+          y: sb.footY - 102 * sb.scale,
+          footY: sb.footY,
+          vx: sb.facing * (fury ? 940 : 780),
+          vy: 0,
+          facing: sb.facing,
+          scale: fury ? 1.2 : 1.0,
+          w: fury ? 156 : 128,
+          duration: 1.6,
+          damage: fury ? 18 : 14,
+          hitsRemaining: 2,
+        });
+      }
+      if (sb.actionTimer >= sb.actionDuration) {
+        sb.action = 'IDLE';
+        sb.actionTimer = 0;
+        sb.attackCooldown = fury
+          ? 0.72 + Math.random() * 0.35
+          : 1.25 + Math.random() * 0.5;
+      }
+      return;
+    }
+
+    if (sb.action === 'VOO_WARN') {
+      sb.cellIdx = 4; // Crouch telegraph pose
+      sb.warnAlert = true;
+      sb.facing = target.x >= sb.x ? 1 : -1;
+      sb.swoopDir = sb.facing;
+      // Gently align lane during warning telegraph
+      const dy = target.footY - sb.footY;
+      sb.footY = clamp(
+        sb.footY + Math.sign(dy) * Math.min(Math.abs(dy), 120 * dt),
+        this.floorMinY + 8,
+        this.floorMaxY - 8
+      );
+      if (sb.actionTimer >= sb.actionDuration) {
+        sb.action = 'VOO_RASANTE';
+        sb.actionTimer = 0;
+        sb.actionDuration = fury ? 0.78 : 0.86;
+        sb.cellIdx = 9;
+        sb.warnAlert = false;
+        sb.airY = -52;
+        sb.swoopCooldowns.clear();
+        this.queueSfx('vooRasante');
+        this.spawnVfx({
+          t: 'WIND_CONE',
+          ownerSlot: 0,
+          x: sb.x + sb.swoopDir * (76 * sb.scale),
+          y: sb.footY + sb.airY - 64 * sb.scale,
+          footY: sb.footY + 2,
+          vx: 0,
+          vy: 0,
+          facing: sb.swoopDir,
+          scale: sb.scale,
+          duration: sb.actionDuration,
+          damage: 0,
+          hitsRemaining: 0,
+        });
+        this.spawnVfx({
+          t: 'FEATHER_BURST',
+          ownerSlot: 0,
+          x: sb.x - sb.swoopDir * 24,
+          y: sb.footY + sb.airY - 72,
+          footY: sb.footY + 2,
+          vx: 0,
+          vy: 0,
+          facing: sb.swoopDir,
+          scale: fury ? 1.25 : 1.05,
+          rot: 0,
+          vRot: 5.5,
+          duration: 0.42,
+          damage: 0,
+          hitsRemaining: 0,
+        });
+      }
+      return;
+    }
+
+    if (sb.action === 'VOO_RASANTE') {
+      sb.cellIdx = 9;
+      sb.facing = sb.swoopDir;
+      const swoopSpeed = fury ? 880 : 720;
+      sb.x = clamp(sb.x + sb.swoopDir * swoopSpeed * dt, 78, this.worldWidth - 78);
+      sb.airY = -52 + Math.sin(sb.actionTimer * 30) * 5;
+
+      for (const p of living) {
+        if ((sb.swoopCooldowns.get(p.slotId) ?? 0) > 0) continue;
+        if (Math.abs(p.footY - sb.footY) > DEPTH_TOLERANCE + 10) continue;
+        if (Math.abs(p.x - sb.x) > 84 * sb.scale) continue;
+        sb.swoopCooldowns.set(p.slotId, 0.38);
+        this.damagePlayer(p, fury ? 20 : 15, sb.swoopDir, 340);
+        this.spawnVfx({
+          t: 'FEATHER_BURST',
+          ownerSlot: 0,
+          x: p.x,
+          y: p.footY - 90,
+          footY: p.footY + 2,
+          vx: 0,
+          vy: 0,
+          facing: sb.swoopDir,
+          scale: 1.0,
+          rot: Math.random() * Math.PI * 2,
+          vRot: 5.5,
+          duration: 0.36,
+          damage: 0,
+          hitsRemaining: 0,
+        });
+      }
+
+      const hitEdge =
+        (sb.swoopDir === 1 && sb.x >= this.worldWidth - 84) ||
+        (sb.swoopDir === -1 && sb.x <= 84);
+      if (hitEdge || sb.actionTimer >= sb.actionDuration) {
+        sb.action = 'IDLE';
+        sb.actionTimer = 0;
+        sb.airY = 0;
+        sb.vy = 0;
+        sb.cellIdx = 0;
+        sb.attackCooldown = fury
+          ? 0.78 + Math.random() * 0.35
+          : 1.3 + Math.random() * 0.45;
+        this.queueSfx('land');
+      }
+      return;
+    }
+
+    // IDLE / WALK agile 2.5D movement & attack selection
+    sb.facing = target.x >= sb.x ? 1 : -1;
+    const dx = target.x - sb.x;
+    const absDx = Math.abs(dx);
+    const dy = target.footY - sb.footY;
+    const absDy = Math.abs(dy);
+
+    sb.strafeTimer -= dt;
+    if (sb.strafeTimer <= 0) {
+      sb.strafeSign = Math.random() < 0.5 ? 1 : -1;
+      sb.strafeTimer = 0.8 + Math.random() * 0.9;
+    }
+
+    const moveSpeed = fury ? 268 : 206; // +30% speed in Fury Mode!
+    const preferredX = absDx > 220 ? target.x - sb.facing * 95 : target.x - sb.facing * 105;
+    const desiredVx =
+      Math.abs(preferredX - sb.x) > 24
+        ? Math.sign(preferredX - sb.x) * moveSpeed
+        : 0;
+    const desiredVz =
+      absDy > 20
+        ? Math.sign(dy) * moveSpeed * 0.62
+        : sb.strafeSign * moveSpeed * 0.28;
+
+    sb.x = clamp(sb.x + desiredVx * dt, 78, this.worldWidth - 78);
+    sb.footY = clamp(
+      sb.footY + desiredVz * dt,
+      this.floorMinY + 10,
+      this.floorMaxY - 10
+    );
+
+    if (Math.abs(desiredVx) > 10 || Math.abs(desiredVz) > 10) {
+      sb.action = 'WALK';
+      sb.walkTime += dt * (fury ? 1.3 : 1.0);
+      sb.cellIdx = Math.floor(sb.walkTime * 9) % 2 === 0 ? 1 : 2;
+    } else {
+      sb.action = 'IDLE';
+      sb.cellIdx = 0;
+    }
+
+    // Choose next attack when cooldown expires
+    if (sb.attackCooldown <= 0) {
+      const roll = Math.random();
+      if (absDx <= 125 * sb.scale && absDy <= DEPTH_TOLERANCE) {
+        // Close range melee: Punch or Kick
+        const isKick = roll < 0.45;
+        sb.action = isKick ? 'KICK' : 'PUNCH';
+        sb.actionTimer = 0;
+        sb.actionDuration = fury ? (isKick ? 0.36 : 0.32) : isKick ? 0.46 : 0.42;
+        sb.attackHasHit = false;
+        sb.vx = sb.facing * 140;
+        this.queueSfx('whiff');
+      } else if (absDx >= 170 && absDx <= 680 && absDy <= DEPTH_TOLERANCE + 22) {
+        if (roll < 0.52) {
+          // Voo Rasante with ~450ms "!" warning above head!
+          sb.action = 'VOO_WARN';
+          sb.actionTimer = 0;
+          sb.actionDuration = fury ? 0.36 : 0.45;
+          sb.warnAlert = true;
+          sb.swoopDir = sb.facing;
+          this.queueSfx('dasherAlert');
+        } else {
+          // Ranged "Tô Fraco!" sonic wave
+          sb.action = 'TO_FRACO';
+          sb.actionTimer = 0;
+          sb.actionDuration = fury ? 0.42 : 0.54;
+          sb.attackHasHit = false;
+        }
+      } else if (absDx > 240 && roll < 0.42) {
+        // Long-range gap closer: Tô Fraco!
+        sb.action = 'TO_FRACO';
+        sb.actionTimer = 0;
+        sb.actionDuration = fury ? 0.42 : 0.54;
+        sb.attackHasHit = false;
+      }
+    }
+  }
+
+  private finishAct(): void {
     if (this.phase === 'ACT_CLEAR') return;
     this.phase = 'ACT_CLEAR';
     this.queueSfx('victory');
+
+    const furyBonusPoints = this.furyRouteBonus ? 2000 : 0;
 
     const sorted = [...this.players].sort(
       (a, b) =>
@@ -4090,6 +5409,9 @@ export class Mission16Engine {
     );
     const mvpSlot = sorted[0]?.slotId ?? 1;
 
+    const topKwid = [...this.players]
+      .filter((p) => p.kwidDamageDealt > 0)
+      .sort((a, b) => b.kwidDamageDealt - a.kwidDamageDealt)[0];
     const topReviver = [...this.players]
       .filter((p) => p.revivesGiven > 0)
       .sort((a, b) => b.revivesGiven - a.revivesGiven)[0];
@@ -4104,8 +5426,14 @@ export class Mission16Engine {
       let comicBadgeColor = '#38bdf8';
 
       if (isMvp) {
-        comicTitle = 'FUNCIONARIO DO MES (MVP)';
+        comicTitle =
+          this.players.length === 1 && p.kwidDamageDealt >= 120
+            ? 'DESTRUIDOR DE KWID (MVP)'
+            : 'FUNCIONARIO DO MES (MVP)';
         comicBadgeColor = '#facc15';
+      } else if (topKwid && topKwid.slotId === p.slotId && p.kwidDamageDealt >= 40) {
+        comicTitle = 'DESTRUIDOR DE KWID';
+        comicBadgeColor = '#f97316';
       } else if (topReviver && topReviver.slotId === p.slotId) {
         comicTitle = 'ANJO DA GUARDA';
         comicBadgeColor = '#4ade80';
@@ -4126,6 +5454,7 @@ export class Mission16Engine {
         palette: p.palette,
         name: p.config.shortName,
         damageDealt: Math.round(p.damageDealt),
+        kwidDamageDealt: Math.round(p.kwidDamageDealt),
         kills: p.kills,
         revivesGiven: p.revivesGiven,
         itemsPicked: p.itemsPicked,
@@ -4139,11 +5468,13 @@ export class Mission16Engine {
     });
 
     const result: Mission16Result = {
-      actNumber: 1,
+      actNumber: this.stage.act,
       roomCode: this.net.roomCode || '0000',
       durationSec: Math.round(this.elapsedTotal),
       continuesUsed: this.continuesUsed,
       totalKills: this.players.reduce((s, p) => s + p.kills, 0),
+      furyRouteBonus: this.furyRouteBonus,
+      furyBonusPoints,
       players: summaries,
     };
 
@@ -4210,6 +5541,7 @@ export class Mission16Engine {
           combo: p.combo,
           kills: p.kills,
           damageDealt: Math.round(p.damageDealt),
+          kwidDamageDealt: Math.round(p.kwidDamageDealt),
           revivesGiven: p.revivesGiven,
           itemsPicked: p.itemsPicked,
           escapedWindow: p.escapedWindow,
@@ -4232,6 +5564,35 @@ export class Mission16Engine {
           warnAlert: e.warnAlert,
         })
       ),
+      subBoss: this.subBoss
+        ? ({
+            x: Math.round(this.subBoss.x),
+            footY: Math.round(this.subBoss.footY),
+            airY: Math.round(this.subBoss.airY),
+            facing: this.subBoss.facing,
+            action: this.subBoss.action,
+            cellIdx: this.subBoss.cellIdx,
+            hp: Math.round(this.subBoss.hp),
+            maxHp: this.subBoss.maxHp,
+            hitFlash: Number(this.subBoss.hitFlash.toFixed(2)),
+            furyMode: this.subBoss.furyMode,
+            scale: Number(this.subBoss.scale.toFixed(2)),
+            warnAlert: this.subBoss.warnAlert,
+            alpha: Number(this.subBoss.alpha.toFixed(2)),
+          } satisfies NetM16SubBossState)
+        : null,
+      kwid: this.kwidBoss
+        ? ({
+            x: Math.round(this.kwidBoss.x),
+            footY: Math.round(this.kwidBoss.footY),
+            hp: Math.round(this.kwidBoss.hp),
+            maxHp: this.kwidBoss.maxHp,
+            stage: this.kwidBoss.stage,
+            shakeTimer: Number(this.kwidBoss.shakeTimer.toFixed(2)),
+            hitFlash: Number(this.kwidBoss.hitFlash.toFixed(2)),
+            destroyed: this.kwidBoss.destroyed,
+          } satisfies NetM16KwidState)
+        : null,
       props: this.props.map(
         (pr): NetM16PropState => ({
           id: pr.id,
@@ -4319,11 +5680,26 @@ export class Mission16Engine {
       isLocal: p.slotId === this.localSlotId,
     }));
 
+    const bossHud: Mission16BossHudState | null =
+      this.stage.subBossParking && (this.subBoss || this.kwidBoss)
+        ? {
+            angolekHp: Math.round(this.subBoss?.hp ?? 0),
+            angolekMaxHp: this.subBoss?.maxHp ?? 340,
+            angolekFury: Boolean(this.subBoss?.furyMode),
+            angolekAlive: Boolean(this.subBoss && this.subBoss.action !== 'KO'),
+            kwidHp: Math.round(this.kwidBoss?.hp ?? 0),
+            kwidMaxHp: this.kwidBoss?.maxHp ?? 320,
+            kwidStage: this.kwidBoss?.stage ?? 0,
+            kwidDestroyed: Boolean(this.kwidBoss?.destroyed),
+          }
+        : null;
+
     this.onHudUpdate({
       roomCode: this.net.roomCode || '0000',
       playerCount: Math.max(1, this.players.length),
       maxPlayers: M16_MAX_PLAYERS,
       localSlotId: this.localSlotId,
+      actNumber: this.stage.act,
       sectionIndex: this.sectionIndex,
       sectionTotal: MISSION_16C_STAGES.length,
       sectionName: this.stage.name,
@@ -4339,6 +5715,7 @@ export class Mission16Engine {
       showWaitTeam: this.tetherBlockedSlots.has(this.localSlotId),
       showCatchUpArrow: this.tetherLaggingSlots.has(this.localSlotId),
       windowReady: this.windowReady,
+      bossHud,
       players: hudPlayers,
       paused: this.paused,
       showCommandList: this.showCommandList,
@@ -4476,6 +5853,24 @@ export class Mission16Engine {
       });
     }
 
+    if (this.kwidBoss) {
+      const kw = this.kwidBoss;
+      drawList.push({
+        sortY: kw.footY,
+        priority: 1,
+        draw: () => this.renderKwidBoss(ctx, kw),
+      });
+    }
+
+    if (this.subBoss) {
+      const sb = this.subBoss;
+      drawList.push({
+        sortY: sb.footY,
+        priority: 2,
+        draw: () => this.renderSubBoss(ctx, sb),
+      });
+    }
+
     for (const p of this.players) {
       drawList.push({
         sortY: p.footY,
@@ -4572,6 +5967,19 @@ export class Mission16Engine {
       }
       return;
     }
+    if (this.stage.bgKind === 'rua_itajai') {
+      const tiles = this.stage.tileCount ?? 3;
+      const tileW = Math.round(this.worldWidth / tiles);
+      for (let i = 0; i < tiles; i++) {
+        const bg = i % 2 === 1 ? m16.bgRua2 : m16.bgRua1;
+        ctx.drawImage(bg, i * tileW, 0, tileW, CANVAS_HEIGHT);
+      }
+      return;
+    }
+    if (this.stage.bgKind === 'estacionamento') {
+      ctx.drawImage(this.assets.arenas.kwid, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      return;
+    }
     if (this.stage.bgKind === 'elevador') {
       ctx.drawImage(m16.bgElevador, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
       return;
@@ -4627,24 +6035,41 @@ export class Mission16Engine {
   }
 
   private renderProp(ctx: CanvasRenderingContext2D, pr: M16Prop): void {
-    const idx =
-      pr.kind === 'trash'
-        ? pr.broken
-          ? 7
-          : 6
-        : pr.kind === 'box'
-          ? pr.broken
-            ? 9
-            : 8
-          : pr.broken
-            ? 11
-            : 10;
-    const cell = this.assets.mission16.objetos[idx];
-    if (!cell) return;
+    const m16 = this.assets.mission16;
+    const isStreet = pr.kind === 'cone' || pr.kind === 'bag' || pr.kind === 'parcel';
 
-    const scale = pr.kind === 'cart' ? 1.55 : 1.32;
-    const w = Math.round(cell.width * scale);
-    const h = Math.round(cell.height * scale);
+    let cell: SpriteCell | undefined;
+    let w = 0;
+    let h = 0;
+
+    if (isStreet) {
+      const baseIdx = pr.kind === 'cone' ? 0 : pr.kind === 'bag' ? 1 : 2;
+      const intactCell = m16.propsRua[baseIdx];
+      cell = m16.propsRua[pr.broken ? baseIdx + 3 : baseIdx];
+      if (!cell || !intactCell) return;
+      const targetIntactH = pr.kind === 'bag' ? 98 : pr.kind === 'parcel' ? 92 : 94;
+      const scale = targetIntactH / Math.max(1, intactCell.height);
+      w = Math.round(cell.width * scale);
+      h = Math.round(cell.height * scale);
+    } else {
+      const idx =
+        pr.kind === 'trash'
+          ? pr.broken
+            ? 7
+            : 6
+          : pr.kind === 'box'
+            ? pr.broken
+              ? 9
+              : 8
+            : pr.broken
+              ? 11
+              : 10;
+      cell = m16.objetos[idx];
+      if (!cell) return;
+      const scale = pr.kind === 'cart' ? 1.55 : 1.32;
+      w = Math.round(cell.width * scale);
+      h = Math.round(cell.height * scale);
+    }
 
     ctx.save();
     ctx.fillStyle = 'rgba(0,0,0,0.42)';
@@ -4652,6 +6077,183 @@ export class Mission16Engine {
     ctx.ellipse(pr.x, pr.footY, Math.round(w * 0.42), 10, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.drawImage(cell.canvas, Math.round(pr.x - w * 0.5), Math.round(pr.footY - h + 6), w, h);
+    ctx.restore();
+  }
+
+  /**
+   * Fast iOS-safe pure-pixel sprite tinting via a single reusable offscreen canvas (ZERO ctx.filter!).
+   */
+  private drawTintedCell(
+    ctx: CanvasRenderingContext2D,
+    cell: SpriteCell,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+    tintColor: string
+  ): void {
+    if (!this.tintCanvas) {
+      this.tintCanvas = document.createElement('canvas');
+      this.tintCtx = this.tintCanvas.getContext('2d');
+    }
+    const tc = this.tintCanvas;
+    const tctx = this.tintCtx;
+    if (!tctx) {
+      ctx.drawImage(cell.canvas, dx, dy, dw, dh);
+      return;
+    }
+    if (tc.width !== cell.width || tc.height !== cell.height) {
+      tc.width = cell.width;
+      tc.height = cell.height;
+    }
+    tctx.clearRect(0, 0, tc.width, tc.height);
+    tctx.globalCompositeOperation = 'source-over';
+    tctx.imageSmoothingEnabled = false;
+    tctx.drawImage(cell.canvas, 0, 0);
+    tctx.globalCompositeOperation = 'source-atop';
+    tctx.fillStyle = tintColor;
+    tctx.fillRect(0, 0, tc.width, tc.height);
+    tctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(tc, dx, dy, dw, dh);
+  }
+
+  private renderKwidBoss(ctx: CanvasRenderingContext2D, kw: M16KwidBoss): void {
+    const baseCell = this.assets.kwid[0];
+    const cell = this.assets.kwid[kw.stage] ?? baseCell;
+    if (!cell || !baseCell) return;
+
+    const scale = KWID_TARGET_WIDTH / Math.max(1, baseCell.width);
+    const drawW = Math.round(cell.width * scale);
+    const drawH = Math.round(cell.height * scale);
+
+    let ox = 0;
+    let oy = 0;
+    if (kw.shakeTimer > 0) {
+      ox = Math.round((Math.random() - 0.5) * 12);
+      oy = Math.round((Math.random() - 0.5) * 6);
+    }
+
+    ctx.save();
+    // Asphalt shadow under Kwid tires
+    ctx.fillStyle = 'rgba(0,0,0,0.52)';
+    ctx.beginPath();
+    ctx.ellipse(kw.x, kw.footY + 2, Math.round(drawW * 0.44), 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.translate(Math.round(kw.x + ox), Math.round(kw.footY + 6 + oy));
+    ctx.scale(-1, 1); // Facing LEFT toward the approaching players!
+    if (kw.hitFlash > 0) {
+      this.drawTintedCell(
+        ctx,
+        cell,
+        Math.round(-drawW * 0.5),
+        -drawH,
+        drawW,
+        drawH,
+        'rgba(255,255,255,0.68)'
+      );
+    } else {
+      ctx.drawImage(cell.canvas, Math.round(-drawW * 0.5), -drawH, drawW, drawH);
+    }
+    ctx.restore();
+  }
+
+  private renderSubBoss(ctx: CanvasRenderingContext2D, sb: M16SubBoss): void {
+    const angolekAssets = this.assets.fighters.angolek;
+    const cells =
+      angolekAssets.p2AltCells && angolekAssets.p2AltCells.length > 0
+        ? angolekAssets.p2AltCells
+        : angolekAssets.cells;
+    if (!cells || cells.length === 0) return;
+
+    const cell = cells[clamp(sb.cellIdx, 0, cells.length - 1)] ?? cells[0];
+    const idleH = Math.max(1, cells[0]?.height ?? 100);
+    const scale = (TARGET_IDLE_HEIGHT * sb.scale) / idleH;
+    const w = Math.round(cell.width * scale);
+    const h = Math.round(cell.height * scale);
+
+    ctx.save();
+    ctx.globalAlpha = sb.alpha;
+
+    // Ground shadow (expanded in Fury Mode)
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(
+      sb.x,
+      sb.footY,
+      Math.round(48 * sb.scale),
+      Math.round(12 * sb.scale),
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+
+    // Subtle fiery pixel ring on ground when in Fury Mode
+    if (sb.furyMode && sb.action !== 'KO') {
+      const pulse = Math.floor(performance.now() / 85) % 2 === 0;
+      ctx.fillStyle = pulse ? 'rgba(239,68,68,0.48)' : 'rgba(254,240,138,0.42)';
+      ctx.beginPath();
+      ctx.ellipse(
+        sb.x,
+        sb.footY - 2,
+        Math.round(58 * sb.scale),
+        Math.round(16 * sb.scale),
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+
+    ctx.save();
+    ctx.translate(Math.round(sb.x), Math.round(sb.footY + sb.airY + 4));
+    ctx.scale(sb.facing, 1);
+
+    if (sb.hitFlash > 0) {
+      this.drawTintedCell(
+        ctx,
+        cell,
+        Math.round(-w * 0.5),
+        -h,
+        w,
+        h,
+        'rgba(255,255,255,0.72)'
+      );
+    } else if (sb.furyMode && sb.action !== 'KO') {
+      // Continuous fast iOS-safe alternating RED / WHITE Fury Mode flash (ZERO ctx.filter!)
+      const flashWhite = Math.floor(performance.now() / 85) % 2 === 0;
+      this.drawTintedCell(
+        ctx,
+        cell,
+        Math.round(-w * 0.5),
+        -h,
+        w,
+        h,
+        flashWhite ? 'rgba(255,255,255,0.46)' : 'rgba(239,35,35,0.54)'
+      );
+    } else {
+      ctx.drawImage(cell.canvas, Math.round(-w * 0.5), -h, w, h);
+    }
+    ctx.restore();
+
+    // "!" Alert icon [12] above head during Voo Rasante warning (~450ms)
+    if (sb.warnAlert) {
+      const alertCell = this.assets.mission16.objetos[12];
+      if (alertCell) {
+        const aw = Math.round(alertCell.width * 1.05);
+        const ah = Math.round(alertCell.height * 1.05);
+        const bounce = Math.round(Math.sin(performance.now() * 0.028) * 7);
+        ctx.drawImage(
+          alertCell.canvas,
+          Math.round(sb.x - aw * 0.5),
+          Math.round(sb.footY - h - ah - 12 + bounce),
+          aw,
+          ah
+        );
+      }
+    }
+
     ctx.restore();
   }
 
@@ -5065,8 +6667,8 @@ export class Mission16Engine {
       const isBelt = v.idx === 3;
       const cell = this.assets.edgarVfx[isBelt ? 3 : 2];
       if (!cell) return;
-      const w = isBelt ? 242 : 162;
-      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      const h = 112;
+      const w = Math.round((cell.width / Math.max(1, cell.height)) * h);
       ctx.save();
       ctx.translate(Math.round(v.x), Math.round(v.footY + 4));
       ctx.scale(v.facing, 1);

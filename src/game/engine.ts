@@ -5932,8 +5932,8 @@ export class OfficeFighterEngine {
           // Edgar Caramelo (13=run, 14=belt charge)
           const cell = this.assets.edgarVfx[v.t === 14 ? 3 : 2];
           if (!cell) continue;
-          const w = Math.round((v.t === 14 ? 196 : 162) * v.scale);
-          const h = Math.round((cell.height / cell.width) * w);
+          const h = 112;
+          const w = Math.round((cell.width / Math.max(1, cell.height)) * h);
           ctx.save();
           ctx.translate(Math.round(v.renderX), Math.round(v.renderY));
           ctx.scale(v.facing, 1);
@@ -6339,8 +6339,8 @@ export class OfficeFighterEngine {
         const isBelt = v.phase === 'BELT_CHARGE';
         const cell = this.assets.edgarVfx[isBelt ? 3 : 2];
         if (!cell) continue;
-        const w = isBelt ? 242 : 162;
-        const h = Math.round((cell.height / cell.width) * w);
+        const h = 112;
+        const w = Math.round((cell.width / Math.max(1, cell.height)) * h);
         ctx.save();
         ctx.fillStyle = 'rgba(0,0,0,0.48)';
         ctx.beginPath();

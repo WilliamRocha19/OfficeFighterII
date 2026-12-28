@@ -1326,7 +1326,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
   const modeLabel = isMission16
     ? m16Role === 'guest'
       ? `MISSAO 16°C · DROP-IN P${m16SlotId}${mission16Info?.roomCode ? ` (SALA ${mission16Info.roomCode})` : ''}`
-      : 'MISSAO 16°C · ATO 1 (CO-OP 1–6P)'
+      : 'MISSAO 16°C · ATO 1 & 2 (CO-OP 1–6P)'
     : isFfaOnline
       ? `FREE-FOR-ALL ONLINE · ${ffaTotalPlayers} JOGADORES`
       : isOnline
@@ -1746,7 +1746,7 @@ export const SelectScreen: React.FC<SelectScreenProps> = ({
 
                 <div className="bg-[#051024]/92 border-[3px] border-cyan-400 px-5 py-4 shadow-[6px_6px_0_#000] w-full max-w-[365px] flex flex-col gap-2.5">
                   <div className="font-arcade text-[13px] text-amber-300 arcade-text-shadow-sm">
-                    ATO 1 — FUGA DO ESCRITORIO
+                    ATO 1 &amp; 2 — ESCRITORIO AO ESTACIONAMENTO
                   </div>
                   <div className="font-arcade text-[9.5px] text-white leading-relaxed">
                     {m16Role === 'guest'

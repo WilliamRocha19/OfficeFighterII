@@ -756,19 +756,35 @@ export type M16EnemyState =
   | 'HURT'
   | 'KO';
 
-export type M16PropKind = 'trash' | 'box' | 'cart';
+export type M16PropKind = 'trash' | 'box' | 'cart' | 'cone' | 'bag' | 'parcel';
 export type M16ItemKind = 'coffee' | 'marmita';
 export type M16ProjectileKind = 'mouse' | 'keyboard' | 'toner' | 'monitor';
+
+export type M16SubBossAction =
+  | 'IDLE'
+  | 'WALK'
+  | 'PUNCH'
+  | 'KICK'
+  | 'TO_FRACO'
+  | 'VOO_WARN'
+  | 'VOO_RASANTE'
+  | 'HURT'
+  | 'KO';
 
 export interface Mission16Assets {
   zumbis: SpriteCell[][]; // [row 0..2][col 0..5] (Estagiário, Analista, Supervisor)
   especiais: SpriteCell[][]; // [row 0..1][col 0..5] (Dasher, Arremessador TI)
   objetos: SpriteCell[]; // 18 trimmed sprites from beatemup_etapa1_objetos.png (6x3)
   objetoUrls: string[]; // data URLs for HUD/UI sprites (heart, arrow, coffee, marmita, etc.)
+  propsRua: SpriteCell[]; // 6 trimmed sprites from props_rua_sheet.png (3x2)
   bgCorredor: HTMLImageElement; // bg_mod_corredor_escritorio.png (512x288)
   bgElevador: HTMLImageElement; // bg_elevador_hold.png (512x288)
+  bgRua1: HTMLImageElement; // bg_mod_rua_itajai_1.png (512x288)
+  bgRua2: HTMLImageElement; // bg_mod_rua_itajai_2.png (512x288)
   bgCorredorUrl: string;
   bgElevadorUrl: string;
+  bgRua1Url: string;
+  bgRua2Url: string;
 }
 
 export interface NetM16InputPacket {
@@ -807,6 +823,7 @@ export interface NetM16PlayerState {
   combo: number;
   kills: number;
   damageDealt: number;
+  kwidDamageDealt?: number;
   revivesGiven: number;
   itemsPicked: number;
   escapedWindow?: boolean;
@@ -826,6 +843,33 @@ export interface NetM16EnemyState {
   hitFlash: number;
   alpha: number;
   warnAlert: boolean;
+}
+
+export interface NetM16SubBossState {
+  x: number;
+  footY: number;
+  airY: number;
+  facing: 1 | -1;
+  action: M16SubBossAction;
+  cellIdx: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  furyMode: boolean;
+  scale: number;
+  warnAlert: boolean;
+  alpha: number;
+}
+
+export interface NetM16KwidState {
+  x: number;
+  footY: number;
+  hp: number;
+  maxHp: number;
+  stage: 0 | 1 | 2 | 3;
+  shakeTimer: number;
+  hitFlash: number;
+  destroyed: boolean;
 }
 
 export interface NetM16PropState {
@@ -858,7 +902,7 @@ export interface NetM16ProjectileState {
 export interface NetM16StatePacket {
   type: 'm16_state';
   seq: number;
-  sectionIndex: number; // 0..3
+  sectionIndex: number; // 0..5
   sectionName: string;
   sectionSub: string;
   phase:
@@ -888,6 +932,8 @@ export interface NetM16StatePacket {
   screenFlashAlpha: number;
   players: NetM16PlayerState[];
   enemies: NetM16EnemyState[];
+  subBoss?: NetM16SubBossState | null;
+  kwid?: NetM16KwidState | null;
   props: NetM16PropState[];
   items: NetM16ItemState[];
   projectiles: NetM16ProjectileState[];
@@ -901,6 +947,7 @@ export interface Mission16PlayerSummary {
   palette: FighterPalette;
   name: string;
   damageDealt: number;
+  kwidDamageDealt?: number;
   kills: number;
   revivesGiven: number;
   itemsPicked: number;
@@ -918,6 +965,8 @@ export interface Mission16Result {
   durationSec: number;
   continuesUsed: number;
   totalKills: number;
+  furyRouteBonus?: boolean;
+  furyBonusPoints?: number;
   players: Mission16PlayerSummary[];
 }
 
@@ -937,11 +986,23 @@ export interface Mission16HudPlayer {
   isLocal: boolean;
 }
 
+export interface Mission16BossHudState {
+  angolekHp: number;
+  angolekMaxHp: number;
+  angolekFury: boolean;
+  angolekAlive: boolean;
+  kwidHp: number;
+  kwidMaxHp: number;
+  kwidStage: 0 | 1 | 2 | 3;
+  kwidDestroyed: boolean;
+}
+
 export interface Mission16HudState {
   roomCode: string;
   playerCount: number;
   maxPlayers: number;
   localSlotId: number;
+  actNumber: number;
   sectionIndex: number;
   sectionTotal: number;
   sectionName: string;
@@ -963,6 +1024,7 @@ export interface Mission16HudState {
   showWaitTeam: boolean;
   showCatchUpArrow: boolean;
   windowReady: boolean;
+  bossHud?: Mission16BossHudState | null;
   players: Mission16HudPlayer[];
   paused: boolean;
   showCommandList: boolean;

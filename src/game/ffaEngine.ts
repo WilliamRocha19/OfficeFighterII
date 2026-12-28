@@ -6193,8 +6193,8 @@ export class FreeForAllEngine {
       const isBelt = v.phase === 'BELT_CHARGE';
       const cell = this.assets.edgarVfx[isBelt ? 3 : 2];
       if (!cell) return;
-      const w = isBelt ? 242 : 162;
-      const h = Math.round((cell.height / cell.width) * w);
+      const h = 112;
+      const w = Math.round((cell.width / Math.max(1, cell.height)) * h);
       ctx.save();
       ctx.translate(Math.round(v.x), Math.round(v.footY + 4));
       ctx.scale(v.facing, 1);

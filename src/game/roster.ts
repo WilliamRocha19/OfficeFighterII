@@ -58,6 +58,9 @@ export const ASSET_URLS = {
   m16Objetos: '/assets/aistudio/beatemup_etapa1_objetos.png',
   m16BgCorredor: '/assets/aistudio/bg_mod_corredor_escritorio.png',
   m16BgElevador: '/assets/aistudio/bg_elevador_hold.png',
+  m16BgRua1: '/assets/aistudio/bg_mod_rua_itajai_1.png',
+  m16BgRua2: '/assets/aistudio/bg_mod_rua_itajai_2.png',
+  m16PropsRua: '/assets/aistudio/props_rua_sheet.png',
 } as const;
 
 export const PLAYABLE_STAGE_IDS: StageId[] = [

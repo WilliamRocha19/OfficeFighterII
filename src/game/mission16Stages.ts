@@ -4,7 +4,9 @@ export type M16StageBgKind =
   | 'corredor_tiled'
   | 'escritorio'
   | 'elevador'
-  | 'quinto';
+  | 'quinto'
+  | 'rua_itajai'
+  | 'estacionamento';
 
 export interface M16EnemySpawnSpec {
   kind: M16EnemyKind;
@@ -52,6 +54,10 @@ export interface Mission16StageDef {
   floorMaxY: number; // ratio of 720
   holdTheLine?: boolean;
   windowEscape?: boolean;
+  /** True when players drop from the sky on entry (e.g. landing on Rua de Itajaí after the 5th-floor jump) */
+  landingDrop?: boolean;
+  /** True for Section 6 Parking Lot Dual Sub-Boss (Angolek P2 + White Kwid) */
+  subBossParking?: boolean;
   props: M16PropPlacement[];
   waves: M16WaveSpec[];
 }
@@ -335,5 +341,107 @@ export const MISSION_16C_STAGES: Mission16StageDef[] = [
         ],
       },
     ],
+  },
+
+  // =========================================================================
+  // TRECHO 5 — RUA DE ITAJAÍ (MODULAR ALTERNADO [1] -> [2] -> [1] = 3840px)
+  // =========================================================================
+  {
+    id: 'act2_rua_itajai',
+    act: 2,
+    sectionNumber: 5,
+    name: 'RUA DE ITAJAI',
+    subtitle: 'ATO 2 · TRECHO 5 — RUMO AO ESTACIONAMENTO',
+    bgKind: 'rua_itajai',
+    worldWidth: 3840,
+    tileCount: 3,
+    floorMinY: 0.7,
+    floorMaxY: 0.96,
+    landingDrop: true,
+    props: [
+      { kind: 'cone', xRatio: 0.13, laneRatio: 0.28, drop: 'coffee' },
+      { kind: 'bag', xRatio: 0.29, laneRatio: 0.76, drop: 'coffee' },
+      { kind: 'parcel', xRatio: 0.46, laneRatio: 0.2, drop: 'marmita' },
+      { kind: 'cone', xRatio: 0.62, laneRatio: 0.82, drop: 'coffee' },
+      { kind: 'bag', xRatio: 0.76, laneRatio: 0.24, drop: 'coffee' },
+      { kind: 'parcel', xRatio: 0.89, laneRatio: 0.72, drop: 'marmita' },
+    ],
+    waves: [
+      {
+        id: 'rua_w1',
+        label: 'HORDA 1/3',
+        triggerRatio: 0.14,
+        lockLeftRatio: 0.0,
+        lockRightRatio: 0.36,
+        spawns: [
+          { kind: 'analista', side: 'right', delay: 0.12, laneRatio: 0.32 },
+          { kind: 'analista', side: 'right', delay: 0.48, laneRatio: 0.76 },
+          { kind: 'dasher', side: 'right', delay: 0.88, laneRatio: 0.5 },
+          { kind: 'ti', side: 'left', delay: 1.25, laneRatio: 0.38 },
+        ],
+        extraCoopSpawns: [
+          { kind: 'analista', side: 'left', delay: 0.9, laneRatio: 0.72 },
+          { kind: 'supervisor', side: 'right', delay: 1.55, laneRatio: 0.56 },
+        ],
+      },
+      {
+        id: 'rua_w2',
+        label: 'HORDA 2/3',
+        triggerRatio: 0.47,
+        lockLeftRatio: 0.33,
+        lockRightRatio: 0.69,
+        spawns: [
+          { kind: 'supervisor', side: 'right', delay: 0.15, laneRatio: 0.36 },
+          { kind: 'dasher', side: 'left', delay: 0.5, laneRatio: 0.68 },
+          { kind: 'ti', side: 'right', delay: 0.85, laneRatio: 0.26, heavyThrowBias: true },
+          { kind: 'analista', side: 'right', delay: 1.2, laneRatio: 0.8 },
+          { kind: 'dasher', side: 'right', delay: 1.65, laneRatio: 0.48 },
+        ],
+        extraCoopSpawns: [
+          { kind: 'supervisor', side: 'left', delay: 1.35, laneRatio: 0.3 },
+          { kind: 'ti', side: 'left', delay: 1.9, laneRatio: 0.74 },
+        ],
+      },
+      {
+        id: 'rua_w3',
+        label: 'HORDA 3/3',
+        triggerRatio: 0.77,
+        lockLeftRatio: 0.66,
+        lockRightRatio: 1.0,
+        spawns: [
+          { kind: 'supervisor', side: 'right', delay: 0.12, laneRatio: 0.3 },
+          { kind: 'supervisor', side: 'left', delay: 0.45, laneRatio: 0.74 },
+          { kind: 'dasher', side: 'right', delay: 0.82, laneRatio: 0.52 },
+          { kind: 'ti', side: 'right', delay: 1.18, laneRatio: 0.24, heavyThrowBias: true },
+          { kind: 'ti', side: 'left', delay: 1.55, laneRatio: 0.82, heavyThrowBias: true },
+          { kind: 'analista', side: 'right', delay: 1.9, laneRatio: 0.62 },
+        ],
+        extraCoopSpawns: [
+          { kind: 'dasher', side: 'left', delay: 1.6, laneRatio: 0.36 },
+          { kind: 'supervisor', side: 'right', delay: 2.1, laneRatio: 0.68 },
+        ],
+      },
+    ],
+  },
+
+  // =========================================================================
+  // TRECHO 6 — ESTACIONAMENTO: SUB-CHEFE DUPLO ANGOLEK P2 + KWID BRANCO!
+  // =========================================================================
+  {
+    id: 'act2_estacionamento',
+    act: 2,
+    sectionNumber: 6,
+    name: 'ESTACIONAMENTO',
+    subtitle: 'SUB-CHEFE · VAGA RESERVADA DA DIRETORIA',
+    bgKind: 'estacionamento',
+    worldWidth: 1280,
+    floorMinY: 0.73,
+    floorMaxY: 0.95,
+    subBossParking: true,
+    props: [
+      { kind: 'cone', xRatio: 0.11, laneRatio: 0.24, drop: 'coffee' },
+      { kind: 'parcel', xRatio: 0.9, laneRatio: 0.82, drop: 'marmita' },
+    ],
+    waves: [],
   },
 ];

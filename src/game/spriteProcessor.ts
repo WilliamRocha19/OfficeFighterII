@@ -921,12 +921,12 @@ export async function loadAndProcessAssets(
     },
   ];
 
-  // Dynamic total step count (1 image per frame, including native P2 assets + 5 Mission 16C PNGs)
+  // Dynamic total step count (1 image per frame, including native P2 assets + 8 Mission 16C PNGs)
   const nativeP2ExtraSteps = sheetSpecs.reduce(
     (acc, s) => acc + (s.sheetP2Url ? 1 : 0) + (s.portraitP2Url ? 1 : 0),
     0
   );
-  const totalSteps = sheetSpecs.length * 2 + nativeP2ExtraSteps + 20;
+  const totalSteps = sheetSpecs.length * 2 + nativeP2ExtraSteps + 23;
   let completedSteps = 0;
 
   const reportStep = async (label: string) => {
@@ -1143,6 +1143,25 @@ export async function loadAndProcessAssets(
   const m16BgElevador = await loadImage(ASSET_URLS.m16BgElevador);
   await finishStep('Missão 16°C: Elevadores prontos');
 
+  // 4C) Missão 16°C (Etapa 2 — 3 PNGs 1x da Rua de Itajaí, ZERO chroma-key & ZERO green-spill!)
+  await reportStep('Missão 16°C: Rua de Itajaí (Bloco 1)...');
+  const m16BgRua1 = await loadImage(ASSET_URLS.m16BgRua1);
+  await finishStep('Missão 16°C: Rua de Itajaí 1 pronta');
+
+  await reportStep('Missão 16°C: Rua de Itajaí (Bloco 2)...');
+  const m16BgRua2 = await loadImage(ASSET_URLS.m16BgRua2);
+  await finishStep('Missão 16°C: Rua de Itajaí 2 pronta');
+
+  await reportStep('Missão 16°C: Props da Rua...');
+  const m16PropsRuaImg = await loadImage(ASSET_URLS.m16PropsRua);
+  const m16PropsRua = sliceAndTrimGrid(
+    prepareSourceCanvas(m16PropsRuaImg, true),
+    3,
+    2,
+    0
+  );
+  await finishStep('Missão 16°C: Props da Rua prontos');
+
   // 5) Finalize fighter data URLs & Kwid previews (native resolution & faithful palette)
   await reportStep('Finalizando sprites...');
 
@@ -1226,10 +1245,15 @@ export async function loadAndProcessAssets(
     especiais: m16EspRows,
     objetos: m16Objetos,
     objetoUrls: m16Objetos.map((c) => c.canvas.toDataURL('image/png')),
+    propsRua: m16PropsRua,
     bgCorredor: m16BgCorredor,
     bgElevador: m16BgElevador,
+    bgRua1: m16BgRua1,
+    bgRua2: m16BgRua2,
     bgCorredorUrl: ASSET_URLS.m16BgCorredor,
     bgElevadorUrl: ASSET_URLS.m16BgElevador,
+    bgRua1Url: ASSET_URLS.m16BgRua1,
+    bgRua2Url: ASSET_URLS.m16BgRua2,
   };
 
   onProgress?.(100, 'Pronto para a batalha!');

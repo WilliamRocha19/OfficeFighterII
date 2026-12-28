@@ -679,7 +679,7 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
           {/* Discreet squad & stage metadata row below central stage badge */}
           <div className="flex items-center justify-center gap-1.5">
             <span className="px-2 py-0.5 bg-[#050814]/85 border-2 border-cyan-500/70 font-arcade text-[8px] text-cyan-200 tabular-nums">
-              {hud.playerCount}/{hud.maxPlayers} JOGADORES · 16°C · ATO 1
+              {hud.playerCount}/{hud.maxPlayers} JOGADORES · 16°C · ATO {hud.actNumber}
             </span>
             {hud.pingMs !== null && !hud.isHost && (
               <span
@@ -812,6 +812,117 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
         )}
       </div>
 
+      {/* ================= SECTION 6 DUAL SUB-BOSS BAR PANEL (MOBILE-SAFE CENTER) ================= */}
+      {hud.bossHud && hud.phase !== 'CONTINUE' && (
+        <div className="relative z-10 flex justify-center mb-1.5 px-4">
+          <div
+            className={`w-[456px] max-w-[90%] bg-[#060c1d]/92 border-[3px] px-2.5 py-2 shadow-[4px_4px_0_#000] flex items-center gap-2.5 ${
+              hud.bossHud.angolekFury
+                ? 'border-red-500 shadow-[0_0_16px_rgba(239,68,68,0.55),4px_4px_0_#000]'
+                : 'border-amber-400'
+            }`}
+          >
+            {/* Angolek P2 Portrait */}
+            <div
+              className={`relative w-[50px] h-[50px] shrink-0 bg-[#140a14] border-2 overflow-hidden ${
+                hud.bossHud.angolekFury ? 'border-yellow-300 animate-pulse' : 'border-white'
+              }`}
+            >
+              <img
+                src={assets.fighters.angolek.portraitAltUrl}
+                alt="Angolek Clandestino"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain object-bottom pixelated"
+              />
+              {hud.bossHud.angolekFury && (
+                <span className="absolute bottom-0 inset-x-0 bg-red-600 text-yellow-200 font-arcade text-[6px] text-center leading-tight">
+                  FURIA
+                </span>
+              )}
+            </div>
+
+            {/* Angolek Clandestino + Kwid da Diretoria Bars */}
+            <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+              {/* Sub-Boss Bar */}
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`font-arcade text-[8.5px] arcade-text-shadow-sm truncate ${
+                      hud.bossHud.angolekFury
+                        ? 'text-yellow-300 animate-arcade-blink'
+                        : 'text-amber-200'
+                    }`}
+                  >
+                    {hud.bossHud.angolekFury
+                      ? 'ANGOLEK (MODO FURIA!)'
+                      : 'ANGOLEK CLANDESTINO'}
+                  </span>
+                  <span className="font-arcade text-[7.5px] text-slate-200 tabular-nums shrink-0">
+                    {hud.bossHud.angolekAlive
+                      ? `${hud.bossHud.angolekHp}/${hud.bossHud.angolekMaxHp}`
+                      : 'K.O.!'}
+                  </span>
+                </div>
+                <div className="relative w-full h-[13px] bg-[#1a070b] pixel-bevel-bar overflow-hidden">
+                  <div
+                    className={`h-full transition-[width] duration-100 ${
+                      hud.bossHud.angolekFury
+                        ? 'bg-gradient-to-r from-red-600 via-orange-500 to-yellow-300'
+                        : 'bg-gradient-to-r from-red-600 to-amber-400'
+                    }`}
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          (hud.bossHud.angolekHp / Math.max(1, hud.bossHud.angolekMaxHp)) * 100
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Kwid Compact Bar */}
+              <div className="flex items-center gap-2">
+                <span className="font-arcade text-[7.5px] text-cyan-300 whitespace-nowrap shrink-0">
+                  KWID DA DIRETORIA
+                </span>
+                <div className="relative flex-1 h-[9px] bg-[#0c1424] border border-slate-500 overflow-hidden">
+                  <div
+                    className={`h-full transition-[width] duration-100 ${
+                      hud.bossHud.kwidDestroyed
+                        ? 'bg-red-700'
+                        : hud.bossHud.kwidStage >= 2
+                          ? 'bg-orange-400'
+                          : 'bg-sky-300'
+                    }`}
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          (hud.bossHud.kwidHp / Math.max(1, hud.bossHud.kwidMaxHp)) * 100
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <span
+                  className={`font-arcade text-[7px] tabular-nums whitespace-nowrap shrink-0 ${
+                    hud.bossHud.kwidDestroyed ? 'text-red-400' : 'text-slate-200'
+                  }`}
+                >
+                  {hud.bossHud.kwidDestroyed
+                    ? 'DESTRUIDO!'
+                    : `${Math.round((hud.bossHud.kwidHp / Math.max(1, hud.bossHud.kwidMaxHp)) * 100)}%`}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ================= BOTTOM COMPACT FOOTER HINTS ================= */}
       <div className="relative z-10 flex items-center justify-center gap-4 text-[9px] font-arcade text-slate-100 arcade-text-shadow-sm">
         <button
@@ -941,7 +1052,7 @@ export const Mission16Act1ResultScreen: React.FC<
 
   const actions = isHost
     ? [
-        { label: '▶ JOGAR ATO 1 NOVAMENTE', fn: onPlayAgain, primary: true },
+        { label: '▶ JOGAR ATO 1–2 NOVAMENTE', fn: onPlayAgain, primary: true },
         { label: 'MENU PRINCIPAL', fn: onMainMenu, primary: false },
       ]
     : [{ label: 'MENU PRINCIPAL', fn: onMainMenu, primary: true }];
@@ -1013,10 +1124,10 @@ export const Mission16Act1ResultScreen: React.FC<
 
   return (
     <div className="relative w-[1280px] h-[720px] overflow-hidden flex flex-col justify-between bg-[#040914] select-none">
-      {/* Backdrop: Quinto Andar */}
+      {/* Backdrop: Estacionamento (Act 2) or Quinto Andar (Act 1) */}
       <img
-        src={assets.arenaUrls32.quinto}
-        alt="Quinto Andar"
+        src={result.actNumber >= 2 ? assets.arenaUrls32.kwid : assets.arenaUrls32.quinto}
+        alt={result.actNumber >= 2 ? 'Estacionamento' : 'Quinto Andar'}
         referrerPolicy="no-referrer"
         className="absolute inset-0 w-full h-full object-cover pixelated opacity-30"
       />
@@ -1040,7 +1151,7 @@ export const Mission16Act1ResultScreen: React.FC<
       {/* TOP TITLE HEADER */}
       <div className="relative z-20 pt-4 px-[116px] flex flex-col items-center gap-1.5">
         <PixelText
-          text="ATO 1 CONCLUIDO!"
+          text={`ATO ${result.actNumber} CONCLUIDO!`}
           nativeSize={18}
           scale={3.4}
           italic={true}
@@ -1051,9 +1162,19 @@ export const Mission16Act1ResultScreen: React.FC<
           shadowOffset={2}
           align="center"
         />
-        <div className="px-4 py-1 bg-[#071226]/90 border-2 border-cyan-400 font-arcade text-[9.5px] text-cyan-200 arcade-text-shadow-sm tabular-nums">
-          FUGA PELA JANELA DO QUINTO ANDAR · TEMPO {formatSeconds(result.durationSec)} ·{' '}
-          {result.totalKills} INIMIGOS · {result.continuesUsed} CONTINUES
+        <div className="flex items-center justify-center gap-2 flex-wrap">
+          <div className="px-4 py-1 bg-[#071226]/90 border-2 border-cyan-400 font-arcade text-[9.5px] text-cyan-200 arcade-text-shadow-sm tabular-nums">
+            {result.actNumber >= 2
+              ? 'ESTACIONAMENTO LIMPO · ANGOLEK & KWID DERROTADOS'
+              : 'FUGA PELA JANELA DO QUINTO ANDAR'}{' '}
+            · TEMPO {formatSeconds(result.durationSec)} · {result.totalKills} INIMIGOS ·{' '}
+            {result.continuesUsed} CONTINUES
+          </div>
+          {result.furyRouteBonus && (
+            <div className="px-3 py-1 bg-[#3b0a0a] border-2 border-yellow-300 font-arcade text-[9px] text-yellow-200 arcade-text-shadow-sm animate-pulse">
+              ★ ROTA FURIA! +{result.furyBonusPoints ?? 2000} PTS BONUS! ★
+            </div>
+          )}
         </div>
       </div>
 
@@ -1173,9 +1294,12 @@ export const Mission16Act1ResultScreen: React.FC<
                       {p.comicTitle}
                     </span>
 
-                    <div className="font-arcade text-[7.5px] text-slate-300 tabular-nums flex items-center gap-2">
+                    <div className="font-arcade text-[7.5px] text-slate-300 tabular-nums flex items-center gap-2 flex-wrap">
                       <span>KO:{p.kills}</span>
                       <span>DMG:{p.damageDealt}</span>
+                      {(p.kwidDamageDealt ?? 0) > 0 && (
+                        <span className="text-orange-300">KWID:{p.kwidDamageDealt}</span>
+                      )}
                       <span>REV:{p.revivesGiven}</span>
                       <span>CAF:{p.itemsPicked}</span>
                     </div>
@@ -1185,11 +1309,11 @@ export const Mission16Act1ResultScreen: React.FC<
             </div>
           </div>
 
-          {/* ATO 2 TEASER BANNER */}
+          {/* ATO 3 TEASER BANNER */}
           <div className="px-5 py-3 bg-[#101c3a] border-[3px] border-amber-400 shadow-[5px_5px_0_#000] flex items-center justify-center gap-3 text-center">
             <Snowflake size={18} className="text-cyan-300 shrink-0" />
             <span className="font-arcade text-[11px] text-yellow-300 arcade-text-shadow-sm tracking-wide">
-              ATO 2 (RUA DE ITAJAI &amp; ESTACIONAMENTO) EM BREVE!
+              ATO 3 (PARQUE &amp; PORTAL JAPONES — CHEFE FINAL) EM BREVE!
             </span>
             <Snowflake size={18} className="text-cyan-300 shrink-0" />
           </div>
