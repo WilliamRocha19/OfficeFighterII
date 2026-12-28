@@ -267,11 +267,15 @@ function sliceAndTrimGrid(
 /**
  * Column-Gap Slicer (anti-clipping for wide dynamic beat 'em up poses like Dasher squeegee & K.O.):
  * - Splits the sheet into `numRows` equal horizontal bands (`rowHeight = height / numRows`).
- * - Inside each band, scans vertical columns `x = 0..width-1` for contiguous spans containing
- *   opaque pixels (`alpha > 20`), merging tiny micro-gaps (`<= 3px`) so separated props/broom tips
- *   stay welded to their character.
- * - Tightly crops vertical bounding box (`minY..maxY`) per sprite so bottom sits strictly on soles/ground.
- * - Falls back cleanly to proportional splits if a row yields fewer/more spans than `expectedCols`.
+ * - Counts opaque pixels (`alpha > 15`) per vertical column `x = 0..width-1` (`colCounts[x]`).
+ * - Extracts contiguous spans where `colCounts[x] > 0`, treating even a 1px empty column as a split.
+ * - If `spans.length > expectedCols`: iteratively merges ONLY the adjacent pair with the smallest
+ *   horizontal empty gap until `spans.length === expectedCols`.
+ * - If `spans.length < expectedCols`: NEVER falls back to a uniform `w / expectedCols` grid;
+ *   iteratively splits ONLY the widest span at its interior column (`25%..75%`) with the minimum
+ *   `colCounts[x]` valley until `spans.length === expectedCols`.
+ * - Tightly trims each span vertically (`minY..maxY`) and horizontally (`minX..maxX`) for exact
+ *   bottom-center foot anchoring.
  */
 export function sliceByColumnGaps(
   prepared: PreparedCanvas,
@@ -293,62 +297,43 @@ export function sliceByColumnGaps(
     const imgData = srcCtx.getImageData(0, sy, w, sh);
     const d = imgData.data;
 
-    // 1) Mark columns with any pixel having alpha > 20
-    const colHasPixel = new Uint8Array(w);
+    // 1) Count opaque pixels (alpha > 15) in each vertical column x
+    const colCounts = new Int32Array(w);
     for (let x = 0; x < w; x++) {
+      let count = 0;
       for (let y = 0; y < sh; y++) {
-        if (d[(y * w + x) * 4 + 3] > 20) {
-          colHasPixel[x] = 1;
-          break;
+        if (d[(y * w + x) * 4 + 3] > 15) {
+          count++;
         }
       }
+      colCounts[x] = count;
     }
 
-    // 2) Extract raw contiguous horizontal spans
-    const rawSpans: Array<{ x0: number; x1: number }> = [];
+    // Extract contiguous horizontal spans where colCounts[x] > 0 (even a 1px empty gap splits!)
+    const spans: Array<{ x0: number; x1: number }> = [];
     let inSpan = false;
     let spanStart = 0;
     for (let x = 0; x < w; x++) {
-      if (colHasPixel[x]) {
+      if (colCounts[x] > 0) {
         if (!inSpan) {
           inSpan = true;
           spanStart = x;
         }
       } else if (inSpan) {
-        rawSpans.push({ x0: spanStart, x1: x - 1 });
+        spans.push({ x0: spanStart, x1: x - 1 });
         inSpan = false;
       }
     }
     if (inSpan) {
-      rawSpans.push({ x0: spanStart, x1: w - 1 });
+      spans.push({ x0: spanStart, x1: w - 1 });
     }
 
-    // 3) Merge micro-gaps <= 3px (e.g. detached shadow/broom handle pixels)
-    const merged: Array<{ x0: number; x1: number }> = [];
-    for (const sp of rawSpans) {
-      const prev = merged[merged.length - 1];
-      if (prev && sp.x0 - prev.x1 - 1 <= 3) {
-        prev.x1 = sp.x1;
-      } else {
-        merged.push({ ...sp });
-      }
-    }
-
-    // Filter out tiny stray specks (< 4px wide) if we have more spans than expected
-    let spans = merged;
-    if (spans.length > expectedCols) {
-      const nonSpecks = spans.filter((sp) => sp.x1 - sp.x0 + 1 >= 4);
-      if (nonSpecks.length >= expectedCols) {
-        spans = nonSpecks;
-      }
-    }
-
-    // If still more spans than expectedCols, iteratively merge the closest pair
+    // 2) If spans.length > expectedCols: iteratively merge ONLY the adjacent pair with the smallest empty gap
     while (spans.length > expectedCols && spans.length > 1) {
       let bestIdx = 0;
       let bestGap = Infinity;
       for (let i = 0; i < spans.length - 1; i++) {
-        const gap = spans[i + 1].x0 - spans[i].x1;
+        const gap = spans[i + 1].x0 - spans[i].x1 - 1;
         if (gap < bestGap) {
           bestGap = gap;
           bestIdx = i;
@@ -361,22 +346,63 @@ export function sliceByColumnGaps(
       spans.splice(bestIdx + 1, 1);
     }
 
-    // Safety fallback if fewer spans than expectedCols: split widest span or use uniform grid
-    if (spans.length < expectedCols) {
-      spans = [];
-      const colW = w / expectedCols;
-      for (let c = 0; c < expectedCols; c++) {
-        spans.push({
-          x0: Math.floor(c * colW),
-          x1: Math.max(Math.floor(c * colW), Math.floor((c + 1) * colW) - 1),
-        });
+    // 3) If spans.length < expectedCols: NEVER discard the row into a fixed w/expectedCols grid!
+    // Iteratively split ONLY the widest span at its interior column (25%..75%) with the lowest colCounts[x]
+    if (spans.length > 0) {
+      while (spans.length < expectedCols) {
+        let widestIdx = 0;
+        let widestW = -1;
+        for (let i = 0; i < spans.length; i++) {
+          const sw = spans[i].x1 - spans[i].x0 + 1;
+          if (sw > widestW) {
+            widestW = sw;
+            widestIdx = i;
+          }
+        }
+        if (widestW < 2) break;
+
+        const sp = spans[widestIdx];
+        const minSplitX = Math.min(
+          sp.x1 - 1,
+          sp.x0 + Math.max(1, Math.floor(widestW * 0.25))
+        );
+        const maxSplitX = Math.max(
+          minSplitX,
+          Math.min(sp.x1 - 1, sp.x0 + Math.floor(widestW * 0.75))
+        );
+        const midX = (sp.x0 + sp.x1) * 0.5;
+
+        let bestX = minSplitX;
+        let bestCount = Infinity;
+        let bestDistToMid = Infinity;
+        for (let x = minSplitX; x <= maxSplitX; x++) {
+          const c = colCounts[x];
+          const dist = Math.abs(x - midX);
+          if (c < bestCount || (c === bestCount && dist < bestDistToMid)) {
+            bestCount = c;
+            bestDistToMid = dist;
+            bestX = x;
+          }
+        }
+
+        const leftSpan = { x0: sp.x0, x1: bestX };
+        const rightSpan = { x0: bestX + 1, x1: sp.x1 };
+        spans.splice(widestIdx, 1, leftSpan, rightSpan);
       }
     }
 
-    // 4) Tight vertical crop (minY..maxY) + tight horizontal crop inside each span
+    // 4) Tight vertical (minY..maxY) and horizontal (minX..maxX) trim for each expected column (bottom-center anchored)
     const rowCells: SpriteCell[] = [];
     for (let c = 0; c < expectedCols; c++) {
       const sp = spans[c];
+      if (!sp || sp.x1 < sp.x0) {
+        const empty = document.createElement('canvas');
+        empty.width = 1;
+        empty.height = 1;
+        rowCells.push({ canvas: empty, width: 1, height: 1 });
+        continue;
+      }
+
       let minX = sp.x1;
       let maxX = sp.x0;
       let minY = sh;
@@ -384,7 +410,7 @@ export function sliceByColumnGaps(
 
       for (let y = 0; y < sh; y++) {
         for (let x = sp.x0; x <= sp.x1; x++) {
-          if (d[(y * w + x) * 4 + 3] > 20) {
+          if (d[(y * w + x) * 4 + 3] > 15) {
             if (x < minX) minX = x;
             if (x > maxX) maxX = x;
             if (y < minY) minY = y;

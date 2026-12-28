@@ -181,6 +181,7 @@ interface M16Player {
   // Special state fields
   specialDir: 1 | -1;
   specialHitCooldown: number;
+  specialHitCooldowns: Map<number, number>;
   specialHitsLanded: number;
   specialStep: number;
   specialFlag: boolean;
@@ -308,6 +309,33 @@ interface M16ActiveVfx {
   hitsRemaining: number;
   soundPlayed?: boolean;
   hitSet: Set<number>;
+  // Faithful FFA-parity VFX runtime fields (Host-authoritative)
+  startX?: number;
+  startY?: number;
+  orbitAngle?: number;
+  orbitRadius?: number;
+  orbitPhase?: number;
+  targetEnemyId?: number;
+  aimDuration?: number;
+  passedOwner?: boolean;
+  phase?:
+    | 'BLUEPRINT'
+    | 'HOUSE'
+    | 'EXPLOSION'
+    | 'APPROACH'
+    | 'BELT_CHARGE'
+    | 'GROUND'
+    | 'ANTI_AIR';
+  buildSoundPlayed?: boolean;
+  explodeSoundPlayed?: boolean;
+  explosionHitDone?: boolean;
+  houseHitsLanded?: number;
+  houseHitTimer?: number;
+  hitsLanded?: number;
+  maxHits?: number;
+  vRot?: number;
+  hitCounts?: Map<number, number>;
+  hitCooldowns?: Map<number, number>;
 }
 
 interface PendingSpawn {
@@ -940,6 +968,7 @@ export class Mission16Engine {
       lastUpTapTime: -10,
       specialDir: 1,
       specialHitCooldown: 0,
+      specialHitCooldowns: new Map(),
       specialHitsLanded: 0,
       specialStep: 0,
       specialFlag: false,
@@ -1325,9 +1354,9 @@ export class Mission16Engine {
       p.meter = Math.min(100, p.meter + dt * 1.2);
 
       // Jump detection (↑↑ double-tap OR kick+heavy chord)
+      const now = performance.now() / 1000;
       let jumpTriggered = false;
       if (p.slotId === 1) {
-        const now = performance.now() / 1000;
         if (inp.justPressed.up) {
           if (now - p.lastUpTapTime <= DOUBLE_TAP_UP_WINDOW) {
             jumpTriggered = true;
@@ -1349,8 +1378,34 @@ export class Mission16Engine {
         p.pendingJump = false;
       }
 
-      // Instant guard detection (punch + kick chord)
-      const guardHeld = inp.held.punch && inp.held.kick;
+      // Omni-directional Guard detection (PUNCH + KICK chord with 75ms/chord tolerance, matching ffaEngine.ts)
+      const guardHeld =
+        (inp.held.punch && inp.held.kick) ||
+        (inp.justPressed.punch &&
+          (inp.held.kick || now - inp.lastPressTime.kick < CHORD_WINDOW)) ||
+        (inp.justPressed.kick &&
+          (inp.held.punch || now - inp.lastPressTime.punch < CHORD_WINDOW));
+
+      // 75ms startup lenience: pressing SOCO + CHUTE 1 frame apart immediately cancels fresh unhit PUNCH/KICK into GUARD!
+      if (
+        p.grounded &&
+        guardHeld &&
+        (p.action === 'IDLE' ||
+          p.action === 'WALK_FWD' ||
+          p.action === 'WALK_BACK' ||
+          p.action === 'GUARD' ||
+          ((p.action === 'PUNCH' || p.action === 'KICK') &&
+            !p.moveHasHit &&
+            p.actionTimer < 0.075))
+      ) {
+        p.action = 'GUARD';
+        p.actionTimer = 0;
+        p.actionDuration = 0.22;
+        p.canCancelWindow = 0;
+        p.chainPunchCount = 0;
+        p.vx = 0;
+        p.vz = 0;
+      }
 
       const isBusy =
         p.action === 'PUNCH' ||
@@ -1386,35 +1441,60 @@ export class Mission16Engine {
             continue;
           }
           this.updatePlayerNormalAttack(p);
-          // Combo cancel: PUNCH -> KICK -> HEAVY, or cancel directly into Special 1 / Super 100%!
-          if (p.canCancelWindow > 0) {
-            const cancelSuper = InputManager.isSuperRequested(inp);
-            if (cancelSuper && p.meter >= 100 && p.grounded) {
-              this.startPlayerSpecial2(p);
-              continue;
-            }
-            if (inp.justPressed.special && !cancelSuper && p.meter >= 50 && p.grounded) {
-              this.startPlayerSpecial1(p);
-              continue;
-            }
-            if (p.action === 'PUNCH' && inp.justPressed.kick) {
-              this.startNormalAttack(p, 'KICK');
-              continue;
-            }
+          // Hit-cancel window: auto-Super at 100% on SPECIAL, or PUNCH -> PUNCH (x2) -> KICK -> HEAVY!
+          if (p.moveHasHit && p.canCancelWindow > 0) {
             if (
-              (p.action === 'PUNCH' || p.action === 'KICK') &&
-              inp.justPressed.heavy
+              p.grounded &&
+              (inp.justPressed.special ||
+                (p.meter >= 100 && InputManager.isSuperRequested(inp)))
             ) {
-              this.startNormalAttack(p, 'HEAVY');
-              continue;
+              if (p.meter >= 100) {
+                this.startPlayerSpecial2(p);
+                continue;
+              }
+              if (p.meter >= 50) {
+                this.startPlayerSpecial1(p);
+                continue;
+              }
+            }
+            if (p.action === 'PUNCH') {
+              if (inp.justPressed.kick) {
+                this.startNormalAttack(p, 'KICK', true);
+                continue;
+              }
+              if (inp.justPressed.punch && p.chainPunchCount < 2) {
+                this.startNormalAttack(p, 'PUNCH', true);
+                continue;
+              }
+              if (inp.justPressed.heavy && p.grounded) {
+                this.startNormalAttack(p, 'HEAVY', true);
+                continue;
+              }
+            } else if (p.action === 'KICK') {
+              if (inp.justPressed.heavy && p.grounded) {
+                this.startNormalAttack(p, 'HEAVY', true);
+                continue;
+              }
             }
           }
         }
 
         if (p.actionTimer >= p.actionDuration) {
+          const wasAngolekSuper =
+            p.action === 'SPECIAL_2' && p.fighterId === 'angolek';
+          if (wasAngolekSuper) {
+            p.airY = 0;
+            p.vy = 0;
+            p.grounded = true;
+            p.scaleX = 1.12;
+            p.scaleY = 0.88;
+            this.queueSfx('land');
+          }
           p.action = p.grounded ? 'IDLE' : 'JUMP';
           p.actionTimer = 0;
           p.actionDuration = 0;
+          p.canCancelWindow = 0;
+          p.chainPunchCount = 0;
           p.superArmor = false;
           p.vx = 0;
         }
@@ -1429,15 +1509,13 @@ export class Mission16Engine {
         p.action === 'GUARD';
 
       if (canAct) {
-        const superReq = InputManager.isSuperRequested(inp);
-        if (superReq && p.meter >= 100 && p.grounded) {
+        const specialTriggered =
+          p.grounded &&
+          (inp.justPressed.special ||
+            (p.meter >= 100 && InputManager.isSuperRequested(inp)));
+        if (specialTriggered && p.meter >= 100) {
           this.startPlayerSpecial2(p);
-        } else if (
-          inp.justPressed.special &&
-          !superReq &&
-          p.meter >= 50 &&
-          p.grounded
-        ) {
+        } else if (specialTriggered && p.meter >= 50) {
           this.startPlayerSpecial1(p);
         } else if (guardHeld && p.grounded) {
           p.action = 'GUARD';
@@ -1447,15 +1525,16 @@ export class Mission16Engine {
           p.grounded = false;
           p.vy = p.config.jumpVelocity;
           p.action = 'JUMP';
+          p.chainPunchCount = 0;
           p.scaleX = 0.88;
           p.scaleY = 1.14;
           this.queueSfx('jump');
         } else if (inp.justPressed.heavy && !guardHeld) {
-          this.startNormalAttack(p, 'HEAVY');
+          this.startNormalAttack(p, 'HEAVY', false);
         } else if (inp.justPressed.kick && !guardHeld) {
-          this.startNormalAttack(p, 'KICK');
+          this.startNormalAttack(p, 'KICK', false);
         } else if (inp.justPressed.punch && !guardHeld) {
-          this.startNormalAttack(p, 'PUNCH');
+          this.startNormalAttack(p, 'PUNCH', false);
         } else {
           const moveX = (inp.held.right ? 1 : 0) - (inp.held.left ? 1 : 0);
           const moveZ = (inp.held.down ? 1 : 0) - (inp.held.up ? 1 : 0);
@@ -1477,7 +1556,7 @@ export class Mission16Engine {
       p.x += p.vx * dt;
       p.footY = clamp(p.footY + p.vz * dt, this.floorMinY, this.floorMaxY);
 
-      if (!p.grounded) {
+      if (!p.grounded && !(p.action === 'SPECIAL_2' && p.fighterId === 'angolek')) {
         p.vy += GRAVITY * dt;
         p.airY += p.vy * dt;
         if (p.airY >= 0) {
@@ -1536,7 +1615,8 @@ export class Mission16Engine {
 
   private startNormalAttack(
     p: M16Player,
-    act: 'PUNCH' | 'KICK' | 'HEAVY'
+    act: 'PUNCH' | 'KICK' | 'HEAVY',
+    isChain = false
   ): void {
     const spec = this.getMoveSpec(p, act);
     p.action = act;
@@ -1544,6 +1624,8 @@ export class Mission16Engine {
     p.actionDuration = spec.startup + spec.active + spec.recovery;
     p.moveHasHit = false;
     p.canCancelWindow = 0;
+    p.chainPunchCount =
+      act === 'PUNCH' ? (isChain ? p.chainPunchCount + 1 : 1) : 0;
     p.alreadyHitEnemyIds.clear();
     if (p.grounded) {
       p.vx = p.facing * (act === 'HEAVY' ? 85 : 35);
@@ -1598,144 +1680,201 @@ export class Mission16Engine {
     p.actionTimer = 0;
     p.specialDir = p.facing;
     p.specialHitCooldown = 0;
+    p.specialHitCooldowns.clear();
     p.specialHitsLanded = 0;
     p.specialStep = 0;
     p.specialFlag = false;
+    p.canCancelWindow = 0;
+    p.chainPunchCount = 0;
     p.alreadyHitEnemyIds.clear();
     p.vx = 0;
     p.vz = 0;
+
+    const camLeft = this.cameraX;
+    const camRight = this.cameraX + CANVAS_WIDTH;
 
     switch (p.fighterId) {
       case 'will':
         p.actionDuration = 0.68;
         this.queueSfx('broom');
         break;
-      case 'gabriel':
+      case 'gabriel': {
         p.actionDuration = 0.56;
         this.queueSfx('flute');
+        // 5 rats spawn behind/in line with Gabriel forming a clean spaced row on the ground
+        const originX = p.x - p.facing * 90;
         for (let i = 0; i < 5; i++) {
           this.spawnVfx({
             t: 'RAT',
             ownerSlot: p.slotId,
-            x: p.x + p.facing * (45 + i * 28),
+            x: originX - p.facing * (i * 38),
             y: p.footY,
-            footY: clamp(p.footY + (i - 2) * 20, this.floorMinY, this.floorMaxY),
-            vx: p.facing * 640,
+            footY: p.footY,
+            vx: p.facing * (760 + (i % 2) * 45),
             vy: 0,
             facing: p.facing,
             scale: 1.0,
-            delay: i * 0.08,
-            duration: 1.15,
+            delay: i * 0.13,
+            duration: 2.0,
+            damage: 14,
+            hitsRemaining: 1,
+          });
+        }
+        break;
+      }
+      case 'caio':
+        p.actionDuration = 0.58;
+        this.queueSfx('whiff');
+        break;
+      case 'paulo': {
+        // 5 PPT slides enter staggered from the rear edge of the visible camera in back/front layers
+        p.actionDuration = 0.62;
+        this.queueSfx('ppt');
+        const startX = p.facing === 1 ? camLeft - 110 : camRight + 110;
+        const heights = [-195, -135, -225, -95, -165];
+        const layers: Array<'back' | 'front'> = [
+          'back',
+          'front',
+          'back',
+          'front',
+          'front',
+        ];
+        for (let i = 0; i < 5; i++) {
+          this.spawnVfx({
+            t: 'PPT',
+            ownerSlot: p.slotId,
+            x: startX + i * 165 * -p.facing,
+            y: p.footY + heights[i],
+            footY: p.footY,
+            vx: p.facing * 980,
+            vy: 0,
+            facing: p.facing,
+            scale: 1.0,
+            idx: i % 2 === 0 ? 1 : 2,
+            layer: layers[i],
+            rot: (i % 2 === 0 ? -0.04 : 0.04) * p.facing,
+            w: 158,
+            h: 112,
+            duration: 2.2,
             damage: 14,
             hitsRemaining: 2,
           });
         }
         break;
-      case 'caio':
-        p.actionDuration = 0.62;
-        this.queueSfx('stamp');
-        break;
-      case 'paulo':
-        p.actionDuration = 0.58;
-        this.queueSfx('ppt');
-        for (let i = 0; i < 5; i++) {
-          this.spawnVfx({
-            t: 'PPT',
-            ownerSlot: p.slotId,
-            x: p.x + p.facing * 50,
-            y: p.footY - 105 + (i - 2) * 18,
-            footY: clamp(p.footY + (i - 2) * 16, this.floorMinY, this.floorMaxY),
-            vx: p.facing * (680 + i * 35),
-            vy: 0,
-            facing: p.facing,
-            scale: 1.0,
-            idx: i % 2 === 0 ? 1 : 2,
-            layer: i % 2 === 0 ? 'front' : 'back',
-            delay: i * 0.07,
-            duration: 1.05,
-            damage: 13,
-            hitsRemaining: 2,
-          });
-        }
-        break;
-      case 'edgar':
-        p.actionDuration = 0.6;
+      }
+      case 'edgar': {
+        // 3 CCTV cameras pinned to the current visible camera edges, tracking target & firing real laser sprites
+        p.actionDuration = 0.72;
         this.queueSfx('cctvBeep');
-        for (let i = 0; i < 3; i++) {
+        const camCenterX = camLeft + CANVAS_WIDTH / 2;
+        const camConfigs: Array<{
+          mount: 'left' | 'top' | 'right';
+          x: number;
+          y: number;
+          facing: 1 | -1;
+          aimDuration: number;
+        }> = [
+          { mount: 'left', x: camLeft + 76, y: 210, facing: 1, aimDuration: 0.34 },
+          {
+            mount: 'top',
+            x: camCenterX,
+            y: 112,
+            facing: p.facing,
+            aimDuration: 0.47,
+          },
+          { mount: 'right', x: camRight - 76, y: 210, facing: -1, aimDuration: 0.6 },
+        ];
+        for (let i = 0; i < camConfigs.length; i++) {
+          const cfg = camConfigs[i];
           const target = this.findNearestLivingEnemy(p.x, p.footY, i);
-          const camX = p.x + (i - 1) * 210;
-          const camY = 140 + (i % 2) * 35;
+          const tx = target ? target.x : p.x + p.facing * 260;
+          const ty = target ? target.footY + target.airY - 105 : p.footY - 105;
+          const tFootY = target ? target.footY : p.footY;
           this.spawnVfx({
             t: 'CCTV_CAM',
             ownerSlot: p.slotId,
-            x: camX,
-            y: camY,
-            footY: p.footY,
+            x: cfg.x,
+            y: cfg.y,
+            footY: tFootY,
             vx: 0,
             vy: 0,
-            facing: p.facing,
+            facing: cfg.mount === 'top' ? (tx >= camCenterX ? 1 : -1) : cfg.facing,
             scale: 1.0,
-            mount: i === 0 ? 'left' : i === 1 ? 'top' : 'right',
-            tx: target ? target.x : p.x + p.facing * 320,
-            ty: target ? target.footY - 90 : p.footY - 90,
+            mount: cfg.mount,
+            tx,
+            ty,
             aiming: true,
-            delay: i * 0.14,
-            duration: 0.78,
-            damage: 24,
-            hitsRemaining: 1,
+            aimDuration: cfg.aimDuration,
+            targetEnemyId: target?.id,
+            duration: cfg.aimDuration + 0.38,
+            damage: 0,
+            hitsRemaining: 0,
           });
         }
         break;
+      }
       case 'vini':
-        p.actionDuration = 0.56;
+        p.actionDuration = 0.52;
         this.queueSfx('evictionWave');
         this.spawnVfx({
           t: 'EVICTION_WAVE',
           ownerSlot: p.slotId,
-          x: p.x + p.facing * 70,
-          y: p.footY - 95,
+          x: p.x + p.facing * 74,
+          y: p.footY - 110,
           footY: p.footY,
-          vx: p.facing * 590,
+          vx: p.facing * 980,
           vy: 0,
           facing: p.facing,
-          scale: 1.15,
-          duration: 0.95,
+          scale: 1.0,
+          w: 160,
+          duration: 1.5,
           damage: 28,
           hitsRemaining: 4,
         });
         break;
-      case 'miguel':
-        p.actionDuration = 0.58;
+      case 'miguel': {
+        p.actionDuration = 0.52;
         this.queueSfx('miguelCodeSolo');
+        const codeCell = this.assets.miguelVfx[0];
+        const drawH = 56;
+        const drawW = codeCell
+          ? Math.round((codeCell.width / Math.max(1, codeCell.height)) * drawH)
+          : 290;
         this.spawnVfx({
           t: 'CODE_SOLO',
           ownerSlot: p.slotId,
-          x: p.x + p.facing * 85,
-          y: p.footY - 108,
-          footY: p.footY,
-          vx: p.facing * 690,
-          vy: 0,
-          facing: p.facing,
-          scale: 1.15,
-          duration: 1.0,
-          damage: 14,
-          hitsRemaining: 4,
-        });
-        break;
-      case 'angolek':
-        p.actionDuration = 0.52;
-        this.queueSfx('toFraco');
-        this.spawnVfx({
-          t: 'SONIC_WAVE',
-          ownerSlot: p.slotId,
-          x: p.x + p.facing * 65,
-          y: p.footY - 82,
+          x: p.x + p.facing * Math.round(drawW * 0.34 + 46),
+          y: p.footY - 122,
           footY: p.footY,
           vx: p.facing * 740,
           vy: 0,
           facing: p.facing,
-          scale: 1.1,
-          duration: 0.95,
+          scale: 1.0,
+          w: drawW,
+          h: drawH,
+          duration: 2.8,
+          damage: 13,
+          hitsRemaining: 24,
+          hitCounts: new Map(),
+          hitCooldowns: new Map(),
+        });
+        break;
+      }
+      case 'angolek':
+        p.actionDuration = 0.48;
+        this.queueSfx('toFraco');
+        this.spawnVfx({
+          t: 'SONIC_WAVE',
+          ownerSlot: p.slotId,
+          x: p.x + p.facing * 58,
+          y: p.footY - 102,
+          footY: p.footY,
+          vx: p.facing * 1020,
+          vy: 0,
+          facing: p.facing,
+          scale: 1.0,
+          w: 128,
+          duration: 1.5,
           damage: 25,
           hitsRemaining: 4,
         });
@@ -1745,49 +1884,97 @@ export class Mission16Engine {
 
   private updatePlayerSpecial1(p: M16Player, dt: number): void {
     if (p.fighterId === 'will') {
-      // Sweeping broom turbo dash hitting enemies & props along path
+      // Sweeping broom turbo dash with per-enemy cooldown Map (0.13s) so multiple nearby enemies get hit simultaneously!
       p.facing = p.specialDir;
-      p.vx = p.specialDir * 720;
-      p.specialHitCooldown -= dt;
-      if (p.specialHitCooldown <= 0) {
+      p.vx = p.specialDir * 780;
+      for (const [eid, cd] of p.specialHitCooldowns.entries()) {
+        if (cd <= dt) p.specialHitCooldowns.delete(eid);
+        else p.specialHitCooldowns.set(eid, cd - dt);
+      }
+
+      for (const e of this.enemies) {
+        if (e.state === 'KO') continue;
+        if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 16) continue;
+        if (Math.abs(e.x - (p.x + p.specialDir * 58)) > 115) continue;
+        if ((p.specialHitCooldowns.get(e.id) ?? 0) > 0) continue;
+        this.damageEnemy(e, p, 14, 240, -110, 0.28, 'punch');
+        p.specialHitCooldowns.set(e.id, 0.13);
+      }
+      for (const pr of this.props) {
+        if (
+          !pr.broken &&
+          Math.abs(pr.x - (p.x + p.specialDir * 45)) < 105 &&
+          Math.abs(pr.footY - p.footY) < 68
+        ) {
+          this.breakProp(pr);
+        }
+      }
+    } else if (p.fighterId === 'caio') {
+      // Explosive giant rubber stamp dash: test collisions throughout the full advance (0.08..0.38s) using alreadyHitEnemyIds!
+      p.facing = p.specialDir;
+      if (p.actionTimer < 0.34) {
+        p.vx = p.specialDir * 720;
+      } else {
+        p.vx *= Math.max(0, 1 - dt * 14);
+      }
+
+      if (p.actionTimer >= 0.08 && p.actionTimer <= 0.38) {
         for (const e of this.enemies) {
-          if (e.state === 'KO') continue;
-          if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 16) continue;
-          if (Math.abs(e.x - (p.x + p.specialDir * 60)) > 110) continue;
-          this.damageEnemy(e, p, 14, 240, -110, 0.28, 'punch');
-          p.specialHitCooldown = 0.12;
+          if (e.state === 'KO' || p.alreadyHitEnemyIds.has(e.id)) continue;
+          if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 18) continue;
+          const dx = (e.x - p.x) * p.specialDir;
+          if (dx < -35 || dx > 155) continue;
+          p.alreadyHitEnemyIds.add(e.id);
+          this.damageEnemy(e, p, 34, 420, -240, 0.42, 'heavy');
+          if (!p.specialFlag) {
+            p.specialFlag = true;
+            this.queueSfx('stamp');
+            this.screenShake = Math.max(this.screenShake, 10);
+            this.spawnVfx({
+              t: 'STAMP_MARK',
+              ownerSlot: p.slotId,
+              x: e.x,
+              y: e.footY - 102,
+              footY: e.footY + 4,
+              vx: 0,
+              vy: 0,
+              facing: p.specialDir,
+              scale: 1.0,
+              duration: 0.46,
+              damage: 0,
+              hitsRemaining: 0,
+            });
+          }
         }
         for (const pr of this.props) {
-          if (!pr.broken && Math.abs(pr.x - p.x) < 95 && Math.abs(pr.footY - p.footY) < 65) {
+          if (pr.broken) continue;
+          if (Math.abs(pr.footY - p.footY) > DEPTH_TOLERANCE + 18) continue;
+          const pdx = (pr.x - p.x) * p.specialDir;
+          if (pdx >= -35 && pdx <= 155) {
             this.breakProp(pr);
           }
         }
       }
-    } else if (p.fighterId === 'caio') {
-      // Explosive giant rubber stamp dash
-      p.facing = p.specialDir;
-      if (p.actionTimer < 0.34) {
-        p.vx = p.specialDir * 640;
-      } else {
-        p.vx = 0;
-        if (!p.specialFlag) {
-          p.specialFlag = true;
-          this.screenShake = Math.max(this.screenShake, 10);
-          this.spawnVfx({
-            t: 'STAMP_MARK',
-            ownerSlot: p.slotId,
-            x: p.x + p.specialDir * 95,
-            y: p.footY - 90,
-            footY: p.footY,
-            vx: 0,
-            vy: 0,
-            facing: p.specialDir,
-            scale: 1.25,
-            duration: 0.45,
-            damage: 34,
-            hitsRemaining: 5,
-          });
-        }
+
+      // If dash connected with no enemies, slam the rubber stamp at the end of the advance
+      if (p.actionTimer >= 0.34 && !p.specialFlag) {
+        p.specialFlag = true;
+        this.queueSfx('stamp');
+        this.screenShake = Math.max(this.screenShake, 8);
+        this.spawnVfx({
+          t: 'STAMP_MARK',
+          ownerSlot: p.slotId,
+          x: p.x + p.specialDir * 95,
+          y: p.footY - 102,
+          footY: p.footY + 4,
+          vx: 0,
+          vy: 0,
+          facing: p.specialDir,
+          scale: 1.0,
+          duration: 0.46,
+          damage: 0,
+          hitsRemaining: 0,
+        });
       }
     }
   }
@@ -1804,9 +1991,12 @@ export class Mission16Engine {
     p.superArmor = true;
     p.specialDir = p.facing;
     p.specialHitCooldown = 0;
+    p.specialHitCooldowns.clear();
     p.specialHitsLanded = 0;
     p.specialStep = 0;
     p.specialFlag = false;
+    p.canCancelWindow = 0;
+    p.chainPunchCount = 0;
     p.alreadyHitEnemyIds.clear();
     p.vx = 0;
     p.vz = 0;
@@ -1819,94 +2009,116 @@ export class Mission16Engine {
       t: 'SUPER_RING',
       ownerSlot: p.slotId,
       x: p.x,
-      y: p.footY - 105,
+      y: p.footY - 108,
       footY: p.footY + 2,
       vx: 0,
       vy: 0,
       facing: p.facing,
       scale: 1.0,
-      duration: 0.42,
+      duration: 0.28,
       damage: 0,
       hitsRemaining: 0,
     });
 
+    const camLeft = this.cameraX;
+    const camRight = this.cameraX + CANVAS_WIDTH;
+
     switch (p.fighterId) {
       case 'will': {
-        p.actionDuration = 0.85;
+        // POMPO CLOUD: 7 pigeons enter from current camera edges, dive & furiously orbit nearest living enemy, then fly upward!
+        p.actionDuration = 1.05;
         this.queueSfx('pigeon');
-        for (let i = 0; i < 7; i++) {
+        const totalPigeons = 7;
+        for (let i = 0; i < totalPigeons; i++) {
           const target = this.findNearestLivingEnemy(p.x, p.footY, i);
-          const tx = target ? target.x : p.x + p.facing * (200 + i * 55);
-          const ty = target ? target.footY : p.footY;
+          const fromLeft = i % 2 === 0;
+          const startX = fromLeft
+            ? camLeft - 90 - i * 40
+            : camRight + 90 + i * 40;
+          const startY = 80 + (i % 4) * 70;
+          const tFootY = target ? target.footY : p.footY;
           this.spawnVfx({
             t: 'PIGEON',
             ownerSlot: p.slotId,
-            x: tx - p.facing * 260,
-            y: ty - 340 - i * 35,
-            footY: ty,
-            vx: p.facing * 520,
-            vy: 360,
-            facing: p.facing,
-            scale: 1.05,
-            tx,
-            ty,
-            delay: i * 0.08,
-            duration: 1.25,
-            damage: 20,
+            x: startX,
+            y: startY,
+            footY: tFootY,
+            vx: 0,
+            vy: 0,
+            facing: fromLeft ? 1 : -1,
+            scale: 0.92 + (i % 3) * 0.12,
+            startX,
+            startY,
+            orbitAngle: (i / totalPigeons) * Math.PI * 2,
+            orbitRadius: 75 + (i % 3) * 28,
+            orbitPhase: i * 0.12,
+            targetEnemyId: target?.id,
+            duration: 1.65,
+            damage: 14,
             hitsRemaining: 3,
           });
         }
         break;
       }
       case 'gabriel': {
-        p.actionDuration = 0.78;
+        // MIGUELITO: enters from rear camera edge, returns Gabriel to IDLE on crossing, and leaps into anti-air [2] if an enemy is airborne!
+        p.actionDuration = 1.05;
         this.queueSfx('miguel');
+        const startX = p.facing === 1 ? camLeft - 115 : camRight + 115;
         this.spawnVfx({
           t: 'MIGUEL',
           ownerSlot: p.slotId,
-          x: p.x - p.facing * 180,
-          y: p.footY,
+          x: startX,
+          y: p.footY + 4,
           footY: p.footY,
-          vx: p.facing * 880,
+          vx: p.facing * 1160,
           vy: 0,
           facing: p.facing,
-          scale: 1.15,
-          duration: 1.35,
-          damage: 42,
+          scale: 1.0,
+          idx: 1,
+          phase: 'GROUND',
+          passedOwner: false,
+          duration: 1.8,
+          damage: 34,
           hitsRemaining: 8,
         });
         break;
       }
       case 'caio': {
-        p.actionDuration = 0.9;
+        // CICLO PESADO: Washing machine + Whirlpool that actively pulls/sucks nearby enemies and blasts them on final hit!
+        p.actionDuration = 1.15;
         this.queueSfx('whirlpool');
+        const washerX = clamp(p.x + p.facing * 125, 70, this.worldWidth - 70);
+        const vortexX = clamp(p.x + p.facing * 260, 100, this.worldWidth - 100);
         this.spawnVfx({
           t: 'WASHING_MACHINE',
           ownerSlot: p.slotId,
-          x: p.x + p.facing * 110,
+          x: washerX,
           y: p.footY,
           footY: p.footY,
           vx: 0,
           vy: 0,
           facing: p.facing,
-          scale: 1.15,
-          duration: 1.25,
+          scale: 1.0,
+          duration: 1.72,
           damage: 0,
           hitsRemaining: 0,
         });
         this.spawnVfx({
           t: 'WHIRLPOOL',
           ownerSlot: p.slotId,
-          x: p.x + p.facing * 190,
+          x: vortexX,
           y: p.footY,
           footY: p.footY,
-          vx: p.facing * 260,
+          vx: p.facing * 92,
           vy: 0,
           facing: p.facing,
-          scale: 1.25,
-          duration: 1.25,
-          damage: 18,
-          hitsRemaining: 8,
+          scale: 1.0,
+          duration: 1.65,
+          damage: 14,
+          hitsRemaining: 6,
+          hitsLanded: 0,
+          maxHits: 6,
         });
         break;
       }
@@ -1926,39 +2138,49 @@ export class Mission16Engine {
             vx: 0,
             vy: 0,
             facing: p.facing,
-            scale: 1.2,
+            scale: 1.0,
+            w: 145,
+            h: 330,
             delay: i * 0.16,
-            duration: 0.72,
-            damage: 24,
+            duration: 0.78,
+            damage: 22,
             hitsRemaining: 4,
           });
         }
         break;
       }
       case 'edgar': {
-        p.actionDuration = 0.82;
+        // VIGIA CARAMELO: 2 faithful phases — spawns behind camera running [2], swaps to biting belt [3] upon passing Edgar & frees Edgar to IDLE!
+        p.actionDuration = 1.0;
         this.queueSfx('caramelo');
+        const startX = p.facing === 1 ? camLeft - 115 : camRight + 115;
         this.spawnVfx({
           t: 'CARAMELO',
           ownerSlot: p.slotId,
-          x: p.x + p.facing * 75,
+          x: startX,
           y: p.footY,
           footY: p.footY,
-          vx: p.facing * 820,
+          vx: p.facing * 980,
           vy: 0,
           facing: p.facing,
-          scale: 1.15,
-          duration: 1.35,
-          damage: 45,
-          hitsRemaining: 8,
+          scale: 1.0,
+          idx: 2,
+          phase: 'APPROACH',
+          duration: 1.95,
+          damage: 36,
+          hitsRemaining: 10,
         });
         break;
       }
       case 'vini': {
-        p.actionDuration = 0.92;
-        this.queueSfx('habiteseBuild');
+        // HABITE-SE!: 3 complete phases (0..0.32s BLUEPRINT -> 0.32..0.87s HOUSE w/ 4 hits -> 0.87..1.22s EXPLOSION)
+        p.actionDuration = 1.05;
         const target = this.findNearestLivingEnemy(p.x, p.footY, 0);
-        const hx = target ? target.x : p.x + p.facing * 210;
+        const hx = clamp(
+          target ? target.x : p.x + p.facing * 210,
+          100,
+          this.worldWidth - 100
+        );
         const hy = target ? target.footY : p.footY;
         this.spawnVfx({
           t: 'HABITESE',
@@ -1969,16 +2191,23 @@ export class Mission16Engine {
           vx: 0,
           vy: 0,
           facing: p.facing,
-          scale: 1.25,
-          duration: 1.15,
-          damage: 22,
-          hitsRemaining: 6,
+          scale: 1.0,
+          idx: 1,
+          phase: 'BLUEPRINT',
+          buildSoundPlayed: false,
+          explodeSoundPlayed: false,
+          explosionHitDone: false,
+          houseHitsLanded: 0,
+          houseHitTimer: 0.05,
+          duration: 1.22,
+          damage: 0,
+          hitsRemaining: 0,
         });
         break;
       }
       case 'miguel': {
         // Phase 1 (~420ms): Pose [9] drinking coffee + bottle cap splash [1] + pulsing Golden Aura [2]
-        // Phase 2 (~750ms): Forward dash barrage of 4 alternating punches ([7] -> [5] -> [7] -> [5]) + trails [3]
+        // Phase 2 (~760ms): Forward dash barrage of 4 alternating punches ([7] -> [5] -> [7] -> [5]) + trails [3]
         p.actionDuration = 1.18;
         this.queueSfx('miguelCaffeineCap');
         this.spawnVfx({
@@ -1991,6 +2220,8 @@ export class Mission16Engine {
           vy: -240,
           facing: p.facing,
           scale: 1.0,
+          rot: 0,
+          vRot: p.facing * 9.5,
           duration: 0.46,
           damage: 0,
           hitsRemaining: 0,
@@ -1999,12 +2230,12 @@ export class Mission16Engine {
           t: 'CAFFEINE_AURA',
           ownerSlot: p.slotId,
           x: p.x,
-          y: p.footY,
-          footY: p.footY - 1,
+          y: p.footY + 6,
+          footY: p.footY,
           vx: 0,
           vy: 0,
           facing: p.facing,
-          scale: 1.18,
+          scale: 1.0,
           duration: 1.2,
           damage: 0,
           hitsRemaining: 0,
@@ -2012,19 +2243,39 @@ export class Mission16Engine {
         break;
       }
       case 'angolek': {
-        p.actionDuration = 0.88;
+        // VOO RASANTE: airborne dive (grounded = false) with wind cone + feather bursts + per-enemy cooldown map!
+        p.actionDuration = 0.92;
+        p.grounded = false;
+        p.airY = -54;
+        p.vy = 0;
         this.queueSfx('vooRasante');
         this.spawnVfx({
           t: 'WIND_CONE',
           ownerSlot: p.slotId,
-          x: p.x + p.facing * 50,
-          y: p.footY - 80,
+          x: p.x + p.facing * 76,
+          y: p.footY + p.airY - 64,
           footY: p.footY + 2,
           vx: 0,
           vy: 0,
           facing: p.facing,
-          scale: 1.15,
-          duration: 0.72,
+          scale: 1.0,
+          duration: 0.92,
+          damage: 0,
+          hitsRemaining: 0,
+        });
+        this.spawnVfx({
+          t: 'FEATHER_BURST',
+          ownerSlot: p.slotId,
+          x: p.x - p.facing * 24,
+          y: p.footY + p.airY - 72,
+          footY: p.footY + 2,
+          vx: 0,
+          vy: 0,
+          facing: p.facing,
+          scale: 1.05,
+          rot: 0,
+          vRot: 5.5,
+          duration: 0.42,
           damage: 0,
           hitsRemaining: 0,
         });
@@ -2053,9 +2304,11 @@ export class Mission16Engine {
       } else {
         const phase2Time = p.actionTimer - PHASE1_END;
         const step = Math.min(4, Math.floor(phase2Time / 0.185) + 1);
+        const isFinal = step === 4;
         if (step > p.specialStep) {
           p.specialStep = step;
-          const isFinal = step === 4;
+          // Clear hit set on every new punch step so all 4 punches connect cleanly across the entire lunge!
+          p.alreadyHitEnemyIds.clear();
           p.vx = p.specialDir * (isFinal ? 760 : 620);
           p.vz = 0;
           p.scaleX = isFinal ? 1.16 : 1.08;
@@ -2066,97 +2319,116 @@ export class Mission16Engine {
           this.spawnVfx({
             t: 'CAFFEINE_TRAIL',
             ownerSlot: p.slotId,
-            x: p.x + p.specialDir * (isFinal ? 102 : 86),
-            y: p.footY - 115,
+            x: p.x + p.specialDir * (isFinal ? 104 : 88),
+            y: p.footY - 124,
             footY: p.footY + 2,
-            vx: p.specialDir * 240,
+            vx: p.specialDir * 160,
             vy: 0,
             facing: p.specialDir,
-            scale: isFinal ? 1.38 : 1.08,
-            duration: isFinal ? 0.28 : 0.21,
+            scale: isFinal ? 1.28 : 1.0,
+            duration: isFinal ? 0.24 : 0.17,
             damage: 0,
             hitsRemaining: 0,
           });
+        }
 
-          // Cleave ALL living enemies in depth band along Miguel's dash trajectory
+        // Active hitbox across the ENTIRE duration of each step (1..4), not only frame 1!
+        if (p.specialStep >= 1) {
           for (const e of this.enemies) {
-            if (e.state === 'KO') continue;
+            if (e.state === 'KO' || p.alreadyHitEnemyIds.has(e.id)) continue;
             if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 28) continue;
             const dx = (e.x - p.x) * p.specialDir;
-            if (dx < -55 || dx > 200) continue;
+            if (dx < -55 || dx > 205) continue;
+            p.alreadyHitEnemyIds.add(e.id);
             this.damageEnemy(
               e,
               p,
               isFinal ? 32 : 18,
-              isFinal ? 520 : 140,
+              isFinal ? 520 : 145,
               isFinal ? -310 : -70,
               isFinal ? 0.45 : 0.34,
               isFinal ? 'heavy' : 'punch'
             );
           }
 
-          // Smash ALL destructible office props along the punch barrage
           for (const pr of this.props) {
             if (pr.broken) continue;
             if (Math.abs(pr.footY - p.footY) > DEPTH_TOLERANCE + 24) continue;
             const pdx = (pr.x - p.x) * p.specialDir;
-            if (pdx >= -55 && pdx <= 195) {
+            if (pdx >= -55 && pdx <= 200) {
               this.breakProp(pr);
             }
           }
         }
 
-        // Smooth dash momentum across the 4-punch barrage + smash props directly in path
+        // Smooth dash momentum across the 4-punch barrage
         p.vx *= Math.max(0, 1 - dt * 3.8);
-        for (const pr of this.props) {
-          if (
-            !pr.broken &&
-            Math.abs(pr.x - p.x) < 95 &&
-            Math.abs(pr.footY - p.footY) < DEPTH_TOLERANCE + 16
-          ) {
-            this.breakProp(pr);
-          }
-        }
       }
     } else if (p.fighterId === 'angolek') {
-      // High-speed horizontal swoop hitting enemies & props in lane
-      p.vx = p.specialDir * 780;
-      p.airY = -36;
-      p.specialHitCooldown -= dt;
-      if (p.specialHitCooldown <= 0) {
-        for (const e of this.enemies) {
-          if (e.state === 'KO') continue;
-          if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 22) continue;
-          if (Math.abs(e.x - p.x) > 125) continue;
-          this.damageEnemy(e, p, 16, 260, -180, 0.3, 'kick');
-          p.specialHitCooldown = 0.11;
-          this.spawnVfx({
-            t: 'FEATHER_BURST',
-            ownerSlot: p.slotId,
-            x: e.x,
-            y: e.footY - 90,
-            footY: e.footY + 2,
-            vx: 0,
-            vy: 0,
-            facing: p.specialDir,
-            scale: 1.0,
-            duration: 0.35,
-            damage: 0,
-            hitsRemaining: 0,
-          });
-        }
-        for (const pr of this.props) {
-          if (
-            !pr.broken &&
-            Math.abs(pr.x - p.x) < 110 &&
-            Math.abs(pr.footY - p.footY) < DEPTH_TOLERANCE + 18
-          ) {
-            this.breakProp(pr);
-          }
+      // High-speed horizontal swoop (grounded = false) with per-enemy cooldown Map (0.12s)
+      p.grounded = false;
+      p.vx = p.specialDir * 860;
+      p.airY = -54 + Math.sin(p.actionTimer * 32) * 4;
+
+      for (const [eid, cd] of p.specialHitCooldowns.entries()) {
+        if (cd <= dt) p.specialHitCooldowns.delete(eid);
+        else p.specialHitCooldowns.set(eid, cd - dt);
+      }
+
+      for (const e of this.enemies) {
+        if (e.state === 'KO') continue;
+        if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 24) continue;
+        if (Math.abs(e.x - p.x) > 125) continue;
+        if ((p.specialHitCooldowns.get(e.id) ?? 0) > 0) continue;
+        this.damageEnemy(e, p, 16, 260, -180, 0.3, 'kick');
+        p.specialHitCooldowns.set(e.id, 0.12);
+        this.spawnVfx({
+          t: 'FEATHER_BURST',
+          ownerSlot: p.slotId,
+          x: e.x,
+          y: e.footY - 90,
+          footY: e.footY + 2,
+          vx: 0,
+          vy: 0,
+          facing: p.specialDir,
+          scale: 1.0,
+          rot: Math.random() * Math.PI * 2,
+          vRot: 5.5,
+          duration: 0.38,
+          damage: 0,
+          hitsRemaining: 0,
+        });
+      }
+      for (const pr of this.props) {
+        if (
+          !pr.broken &&
+          Math.abs(pr.x - p.x) < 110 &&
+          Math.abs(pr.footY - p.footY) < DEPTH_TOLERANCE + 18
+        ) {
+          this.breakProp(pr);
         }
       }
-      if (p.actionTimer >= p.actionDuration - 0.05) {
+
+      const minXBound = Math.max(70, this.cameraMinX + 60);
+      const maxXBound = Math.min(
+        this.worldWidth - 70,
+        this.cameraMaxX + CANVAS_WIDTH - 60
+      );
+      const hitWall =
+        (p.specialDir === 1 && p.x >= maxXBound - 10) ||
+        (p.specialDir === -1 && p.x <= minXBound + 10);
+      if (hitWall || p.actionTimer >= p.actionDuration - 0.02) {
         p.airY = 0;
+        p.vy = 0;
+        p.vx = 0;
+        p.grounded = true;
+        p.superArmor = false;
+        p.scaleX = 1.12;
+        p.scaleY = 0.88;
+        p.action = 'IDLE';
+        p.actionTimer = 0;
+        p.actionDuration = 0;
+        this.queueSfx('land');
       }
     }
   }
@@ -2190,6 +2462,12 @@ export class Mission16Engine {
   }
 
   private updateVfx(dt: number): void {
+    const minPlayX = Math.max(55, this.cameraMinX + 40);
+    const maxPlayX = Math.min(
+      this.worldWidth - 55,
+      this.cameraMaxX + CANVAS_WIDTH - 40
+    );
+
     for (let i = this.vfx.length - 1; i >= 0; i--) {
       const v = this.vfx[i];
       if (v.delay && v.delay > 0) {
@@ -2205,101 +2483,634 @@ export class Mission16Engine {
       const owner =
         this.players.find((p) => p.slotId === v.ownerSlot) ?? this.players[0];
 
-      // Follow caster for attached aura / wind cone (remove if caster was KO'd)
-      if ((v.t === 'CAFFEINE_AURA' || v.t === 'WIND_CONE') && owner) {
-        if (owner.downed) {
+      // ---- 1. ATTACHED CASTER VFX (CAFFEINE_AURA, WIND_CONE, SUPER_RING) ----
+      if (v.t === 'CAFFEINE_AURA') {
+        if (!owner || owner.downed || owner.action !== 'SPECIAL_2') {
           this.vfx.splice(i, 1);
           continue;
         }
-        v.x = owner.x + (v.t === 'WIND_CONE' ? owner.facing * 45 : 0);
-        v.y = owner.footY - (v.t === 'WIND_CONE' ? 85 : 0);
-        v.footY = owner.footY + (v.t === 'WIND_CONE' ? 2 : -1);
-      } else if (v.t === 'PIGEON') {
-        v.x += v.vx * dt;
-        v.y += v.vy * dt;
-        if (v.y > v.footY - 60) v.vy = -120;
-      } else if (v.t === 'CAFFEINE_CAP') {
-        v.x += v.vx * dt;
-        v.y += v.vy * dt;
-        v.vy += 900 * dt;
-      } else {
-        v.x += v.vx * dt;
-        v.y += v.vy * dt;
+        v.x = owner.x;
+        v.footY = owner.footY;
+        v.y = owner.footY + owner.airY + 6;
+        continue;
       }
 
-      if (v.t === 'CCTV_CAM' && v.age >= 0.32 && !v.soundPlayed) {
-        v.soundPlayed = true;
-        v.aiming = false;
-        this.queueSfx('laser');
-        if (owner && v.tx !== undefined && v.ty !== undefined) {
-          this.spawnVfx({
-            t: 'LASER_SHOT',
-            ownerSlot: v.ownerSlot,
-            x: v.x,
-            y: v.y,
-            footY: v.footY,
-            vx: 0,
-            vy: 0,
-            facing: v.facing,
-            scale: 1.0,
-            tx: v.tx,
-            ty: v.ty,
-            duration: 0.24,
-            damage: 24,
-            hitsRemaining: 2,
-          });
+      if (v.t === 'WIND_CONE') {
+        if (!owner || owner.downed || owner.action !== 'SPECIAL_2') {
+          this.vfx.splice(i, 1);
+          continue;
         }
+        v.facing = owner.specialDir;
+        v.x = owner.x + owner.specialDir * 76;
+        v.y = owner.footY + owner.airY - 64;
+        v.footY = owner.footY + 2;
+        continue;
       }
 
-      if (v.t === 'HABITESE' && v.age >= 0.72 && !v.soundPlayed) {
-        v.soundPlayed = true;
-        this.queueSfx('habiteseExplode');
-        this.screenShake = Math.max(this.screenShake, 12);
+      if (v.t === 'SUPER_RING') {
         if (owner) {
-          for (const e of this.enemies) {
-            if (e.state === 'KO') continue;
-            if (Math.abs(e.x - v.x) < 165 && Math.abs(e.footY - v.footY) < 95) {
-              this.damageEnemy(e, owner, 38, 380, -300, 0.45, 'heavy');
+          v.x = owner.x;
+          v.footY = owner.footY + 2;
+          v.y = owner.footY + owner.airY - 108;
+        }
+        continue;
+      }
+
+      if (v.t === 'FEATHER_BURST') {
+        v.rot = (v.rot ?? 0) + (v.vRot ?? 5.5) * dt;
+        continue;
+      }
+
+      if (v.t === 'CAFFEINE_CAP') {
+        v.x += v.vx * dt;
+        v.y += v.vy * dt;
+        v.vy += 520 * dt;
+        v.rot = (v.rot ?? 0) + (v.vRot ?? 9.5) * dt;
+        continue;
+      }
+
+      if (v.t === 'CAFFEINE_TRAIL' || v.t === 'WASHING_MACHINE' || v.t === 'STAMP_MARK' || v.t === 'HIT_SPARK') {
+        v.x += v.vx * dt;
+        v.y += v.vy * dt;
+        continue;
+      }
+
+      // ---- 2. WILL SUPER: PIGEON (ORBITAL SWARM AROUND NEAREST LIVING ENEMY) ----
+      if (v.t === 'PIGEON') {
+        let target = this.enemies.find(
+          (e) => e.id === v.targetEnemyId && e.state !== 'KO'
+        );
+        if (!target && owner) {
+          target = this.findNearestLivingEnemy(owner.x, owner.footY, 0) ?? undefined;
+          if (target) v.targetEnemyId = target.id;
+        }
+        const cx = target
+          ? target.x
+          : owner
+            ? owner.x + owner.facing * 240
+            : v.x;
+        const cFootY = target ? target.footY : owner ? owner.footY : v.footY;
+        const cy = target
+          ? target.footY + target.airY - 115
+          : (owner ? owner.footY : v.footY) - 115;
+        v.footY = cFootY;
+
+        const orbitAngle = v.orbitAngle ?? 0;
+        const orbitRadius = v.orbitRadius ?? 85;
+        const orbitPhase = v.orbitPhase ?? 0;
+
+        if (v.age < 0.38) {
+          const t = Math.min(1, v.age / 0.38);
+          const ease = 1 - Math.pow(1 - t, 3);
+          const prevX = v.x;
+          const sx = v.startX ?? v.x;
+          const sy = v.startY ?? v.y;
+          v.x = sx + (cx + Math.cos(orbitAngle) * orbitRadius - sx) * ease;
+          v.y = sy + (cy + Math.sin(orbitAngle) * 55 - sy) * ease;
+          v.facing = v.x >= prevX ? 1 : -1;
+        } else if (v.age < v.duration - 0.35) {
+          v.orbitAngle = orbitAngle + dt * 9.5;
+          const dive = Math.sin(v.age * 14 + orbitPhase * 10);
+          const desiredX =
+            cx +
+            Math.cos(v.orbitAngle) *
+              (orbitRadius * (0.45 + 0.55 * Math.abs(dive)));
+          const desiredY = cy + Math.sin(v.orbitAngle * 1.4) * 72;
+          v.facing = desiredX >= v.x ? 1 : -1;
+          v.x += (desiredX - v.x) * Math.min(1, dt * 14);
+          v.y += (desiredY - v.y) * Math.min(1, dt * 14);
+
+          if (owner && v.hitsRemaining > 0) {
+            v.hitCooldown -= dt;
+            if (v.hitCooldown <= 0) {
+              let struck = false;
+              for (const e of this.enemies) {
+                if (e.state === 'KO') continue;
+                if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 22) continue;
+                if (Math.abs(e.x - v.x) > 74) continue;
+                this.damageEnemy(e, owner, v.damage, 95, -80, 0.3, 'punch');
+                struck = true;
+              }
+              if (struck) {
+                v.hitsRemaining -= 1;
+                v.hitCooldown = 0.22;
+                this.screenShake = Math.max(this.screenShake, 5);
+              }
+            }
+          }
+        } else {
+          // Fly upward & away cleanly
+          v.x += v.facing * 680 * dt;
+          v.y -= 520 * dt;
+        }
+        continue;
+      }
+
+      // ---- 3. GABRIEL SUPER: MIGUELITO (AUTO-IDLE ON PASS + ANTI-AIR LEAP [2]) ----
+      if (v.t === 'MIGUEL') {
+        if (owner && !v.passedOwner) {
+          const passed =
+            (v.facing === 1 && v.x >= owner.x + 25) ||
+            (v.facing === -1 && v.x <= owner.x - 25);
+          if (passed) {
+            v.passedOwner = true;
+            if (owner.action === 'SPECIAL_2') {
+              owner.action = 'IDLE';
+              owner.actionTimer = 0;
+              owner.actionDuration = 0;
+              owner.superArmor = false;
             }
           }
         }
+
+        if (v.phase !== 'ANTI_AIR' && owner) {
+          const airTarget = this.enemies.find(
+            (e) =>
+              e.state !== 'KO' &&
+              Math.abs(e.footY - v.footY) <= DEPTH_TOLERANCE + 14 &&
+              e.airY < -35 &&
+              (e.x - v.x) * v.facing > -60 &&
+              Math.abs(e.x - v.x) < 460
+          );
+          if (airTarget) {
+            v.phase = 'ANTI_AIR';
+            v.idx = 2;
+            const aimX = airTarget.x + airTarget.vx * 0.08;
+            const aimY = airTarget.footY + airTarget.airY - 105;
+            const dx = aimX - v.x;
+            const dy = aimY - (v.y - 45);
+            const len = Math.max(1, Math.hypot(dx, dy));
+            v.vx = (dx / len) * 1320;
+            v.vy = Math.min(-340, (dy / len) * 1320);
+            v.facing = v.vx >= 0 ? 1 : -1;
+            this.queueSfx('miguel');
+          }
+        }
+
+        v.x += v.vx * dt;
+        v.y += v.vy * dt;
+
+        if (owner && v.hitsRemaining > 0) {
+          v.hitCooldown -= dt;
+          if (v.hitCooldown <= 0) {
+            let struck = false;
+            for (const e of this.enemies) {
+              if (e.state === 'KO' || v.hitSet.has(e.id)) continue;
+              if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 20) continue;
+              if (Math.abs(e.x - v.x) > 85) continue;
+              v.hitSet.add(e.id);
+              this.damageEnemy(e, owner, v.damage, 380, -290, 0.42, 'heavy');
+              v.hitsRemaining -= 1;
+              struck = true;
+              if (v.hitsRemaining <= 0) break;
+            }
+            for (const pr of this.props) {
+              if (
+                !pr.broken &&
+                Math.abs(pr.x - v.x) < 90 &&
+                Math.abs(pr.footY - v.footY) < 70
+              ) {
+                this.breakProp(pr);
+              }
+            }
+            if (struck) {
+              v.hitCooldown = 0.08;
+              this.screenShake = Math.max(this.screenShake, 9);
+            }
+          }
+        }
+
+        if (
+          v.x < this.cameraX - 280 ||
+          v.x > this.cameraX + CANVAS_WIDTH + 280 ||
+          v.y < -200
+        ) {
+          this.vfx.splice(i, 1);
+        }
+        continue;
       }
 
-      // Offensive hit checks against enemies & props (ZERO friendly fire!)
+      // ---- 4. CAIO SUPER: WHIRLPOOL (SUCTION PULL + MULTI-HIT + FINAL LAUNCH) ----
+      if (v.t === 'WHIRLPOOL') {
+        v.x = clamp(v.x + v.vx * dt, minPlayX + 35, maxPlayX - 35);
+        const maxHits = v.maxHits ?? 6;
+        const hitsLanded = v.hitsLanded ?? 0;
+
+        // Pull/suck nearby living enemies smoothly toward the vortex center!
+        if (owner && v.age < v.duration - 0.2) {
+          for (const e of this.enemies) {
+            if (e.state === 'KO') continue;
+            if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 20) continue;
+            const dx = v.x - e.x;
+            if (Math.abs(dx) < 300) {
+              e.x = clamp(
+                e.x + dx * Math.min(1, dt * 4.8),
+                45,
+                this.worldWidth - 45
+              );
+              e.footY = clamp(
+                e.footY + (v.footY - e.footY) * Math.min(1, dt * 3.0),
+                this.floorMinY,
+                this.floorMaxY
+              );
+            }
+          }
+        }
+
+        if (owner && hitsLanded < maxHits && v.age < v.duration - 0.14) {
+          v.hitCooldown -= dt;
+          if (v.hitCooldown <= 0) {
+            const isFinal = hitsLanded === maxHits - 1;
+            let struck = false;
+            for (const e of this.enemies) {
+              if (e.state === 'KO') continue;
+              if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 24) continue;
+              if (Math.abs(e.x - v.x) > 135) continue;
+              this.damageEnemy(
+                e,
+                owner,
+                isFinal ? 26 : 12,
+                isFinal ? 560 : 25,
+                isFinal ? -360 : -95,
+                isFinal ? 0.48 : 0.32,
+                isFinal ? 'heavy' : 'punch'
+              );
+              struck = true;
+            }
+            for (const pr of this.props) {
+              if (
+                !pr.broken &&
+                Math.abs(pr.x - v.x) < 125 &&
+                Math.abs(pr.footY - v.footY) < 75
+              ) {
+                this.breakProp(pr);
+              }
+            }
+            if (struck) {
+              v.hitsLanded = hitsLanded + 1;
+              v.hitCooldown = 0.2;
+              this.screenShake = Math.max(this.screenShake, isFinal ? 12 : 5);
+            } else {
+              v.hitCooldown = 0.06;
+            }
+          }
+        }
+        continue;
+      }
+
+      // ---- 5. EDGAR ESP 1: CCTV_CAM -> FAST MOVING LASER_SHOT SPRITE ----
+      if (v.t === 'CCTV_CAM') {
+        const aimDuration = v.aimDuration ?? 0.38;
+        if (!v.soundPlayed) {
+          // Continuously track target while aiming
+          let target = this.enemies.find(
+            (e) => e.id === v.targetEnemyId && e.state !== 'KO'
+          );
+          if (!target && owner) {
+            target = this.findNearestLivingEnemy(owner.x, owner.footY, 0) ?? undefined;
+            if (target) v.targetEnemyId = target.id;
+          }
+          if (target) {
+            v.tx = target.x;
+            v.ty = target.footY + target.airY - 105;
+            v.footY = target.footY;
+          }
+          if (v.mount === 'top' && v.tx !== undefined) {
+            v.facing = v.tx >= v.x ? 1 : -1;
+          }
+
+          if (v.age >= aimDuration) {
+            v.soundPlayed = true;
+            v.aiming = false;
+            this.queueSfx('laser');
+            this.screenShake = Math.max(this.screenShake, 4);
+            const lensX = v.x + v.facing * 32;
+            const lensY = v.y + (v.mount === 'top' ? 28 : 12);
+            const tx = v.tx ?? v.x + v.facing * 320;
+            const ty = v.ty ?? v.footY - 105;
+            const dx = tx - lensX;
+            const dy = ty - lensY;
+            const len = Math.max(1, Math.hypot(dx, dy));
+            const speed = 1360;
+            this.spawnVfx({
+              t: 'LASER_SHOT',
+              ownerSlot: v.ownerSlot,
+              x: lensX,
+              y: lensY,
+              footY: v.footY,
+              vx: (dx / len) * speed,
+              vy: (dy / len) * speed,
+              facing: v.facing,
+              scale: 1.0,
+              rot: Math.atan2(dy, dx),
+              duration: 1.4,
+              damage: 24,
+              hitsRemaining: 2,
+            });
+          }
+        }
+        continue;
+      }
+
+      if (v.t === 'LASER_SHOT') {
+        v.x += v.vx * dt;
+        v.y += v.vy * dt;
+        if (owner && v.hitsRemaining > 0) {
+          for (const e of this.enemies) {
+            if (e.state === 'KO' || v.hitSet.has(e.id)) continue;
+            if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 26) continue;
+            if (Math.abs(e.x - v.x) > 58) continue;
+            const eMidY = e.footY + e.airY - 100;
+            if (Math.abs(v.y - eMidY) > 105) continue;
+            v.hitSet.add(e.id);
+            this.damageEnemy(e, owner, v.damage, 190, -70, 0.3, 'kick');
+            v.hitsRemaining -= 1;
+            if (v.hitsRemaining <= 0) break;
+          }
+          for (const pr of this.props) {
+            if (
+              !pr.broken &&
+              Math.abs(pr.x - v.x) < 55 &&
+              Math.abs(pr.footY - v.footY) < 70
+            ) {
+              this.breakProp(pr);
+            }
+          }
+        }
+        if (
+          v.hitsRemaining <= 0 ||
+          v.x < this.cameraX - 180 ||
+          v.x > this.cameraX + CANVAS_WIDTH + 180 ||
+          v.y < -160 ||
+          v.y > CANVAS_HEIGHT + 160
+        ) {
+          this.vfx.splice(i, 1);
+        }
+        continue;
+      }
+
+      // ---- 6. EDGAR SUPER: VIGIA CARAMELO (PHASE 1 APPROACH [2] -> PHASE 2 BELT_CHARGE [3]) ----
+      if (v.t === 'CARAMELO') {
+        if (v.phase === 'APPROACH' && owner) {
+          const reached =
+            (v.facing === 1 && v.x >= owner.x + 52) ||
+            (v.facing === -1 && v.x <= owner.x - 52);
+          if (reached) {
+            v.phase = 'BELT_CHARGE';
+            v.idx = 3;
+            v.vx = v.facing * 1280;
+            this.queueSfx('caramelo');
+            this.screenShake = Math.max(this.screenShake, 9);
+            if (owner.action === 'SPECIAL_2') {
+              owner.action = 'IDLE';
+              owner.actionTimer = 0;
+              owner.actionDuration = 0;
+              owner.superArmor = false;
+            }
+          }
+        }
+
+        v.x += v.vx * dt;
+
+        if (v.phase === 'BELT_CHARGE' && owner && v.hitsRemaining > 0) {
+          v.hitCooldown -= dt;
+          if (v.hitCooldown <= 0) {
+            let struck = false;
+            for (const e of this.enemies) {
+              if (e.state === 'KO' || v.hitSet.has(e.id)) continue;
+              if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 24) continue;
+              if (Math.abs(e.x - v.x) > 115) continue;
+              v.hitSet.add(e.id);
+              this.damageEnemy(e, owner, v.damage, 480, -310, 0.45, 'heavy');
+              v.hitsRemaining -= 1;
+              struck = true;
+              if (v.hitsRemaining <= 0) break;
+            }
+            for (const pr of this.props) {
+              if (
+                !pr.broken &&
+                Math.abs(pr.x - v.x) < 110 &&
+                Math.abs(pr.footY - v.footY) < 75
+              ) {
+                this.breakProp(pr);
+              }
+            }
+            if (struck) {
+              v.hitCooldown = 0.08;
+              this.screenShake = Math.max(this.screenShake, 11);
+            }
+          }
+        }
+
+        if (
+          (v.facing === 1 && v.x > this.cameraX + CANVAS_WIDTH + 260) ||
+          (v.facing === -1 && v.x < this.cameraX - 260)
+        ) {
+          this.vfx.splice(i, 1);
+        }
+        continue;
+      }
+
+      // ---- 7. VINI SUPER: HABITE-SE! (3 COMPLETE PHASES: BLUEPRINT -> HOUSE -> EXPLOSION) ----
+      if (v.t === 'HABITESE') {
+        const BLUEPRINT_END = 0.32;
+        const HOUSE_END = 0.87;
+
+        if (v.age < BLUEPRINT_END) {
+          v.phase = 'BLUEPRINT';
+          v.idx = 1;
+          if (owner) {
+            for (const e of this.enemies) {
+              if (e.state === 'KO') continue;
+              if (
+                Math.abs(e.footY - v.footY) <= DEPTH_TOLERANCE + 20 &&
+                Math.abs(e.x - v.x) <= 115
+              ) {
+                e.x += (v.x - e.x) * Math.min(1, dt * 11);
+                e.footY = clamp(
+                  e.footY + (v.footY - e.footY) * Math.min(1, dt * 11),
+                  this.floorMinY,
+                  this.floorMaxY
+                );
+                e.vx *= 0.25;
+              }
+            }
+          }
+        } else if (v.age < HOUSE_END) {
+          v.phase = 'HOUSE';
+          v.idx = 2;
+          if (!v.buildSoundPlayed) {
+            v.buildSoundPlayed = true;
+            this.queueSfx('habiteseBuild');
+            this.screenShake = Math.max(this.screenShake, 7);
+          }
+          if (owner) {
+            // Keep trapped enemies pulled inside the shaking house
+            for (const e of this.enemies) {
+              if (e.state === 'KO') continue;
+              if (
+                Math.abs(e.footY - v.footY) <= DEPTH_TOLERANCE + 22 &&
+                Math.abs(e.x - v.x) <= 125
+              ) {
+                e.x += (v.x - e.x) * Math.min(1, dt * 16);
+                e.footY = clamp(
+                  e.footY + (v.footY - e.footY) * Math.min(1, dt * 16),
+                  this.floorMinY,
+                  this.floorMaxY
+                );
+                e.vx = 0;
+              }
+            }
+
+            const hTimer = (v.houseHitTimer ?? 0) - dt;
+            const hHits = v.houseHitsLanded ?? 0;
+            if (hHits < 4 && hTimer <= 0) {
+              for (const e of this.enemies) {
+                if (e.state === 'KO') continue;
+                if (
+                  Math.abs(e.footY - v.footY) <= DEPTH_TOLERANCE + 22 &&
+                  Math.abs(e.x - v.x) <= 125
+                ) {
+                  this.damageEnemy(e, owner, 10, 20, 0, 0.25, 'punch');
+                }
+              }
+              v.houseHitsLanded = hHits + 1;
+              v.houseHitTimer = 0.13;
+              this.screenShake = Math.max(this.screenShake, 5);
+            } else {
+              v.houseHitTimer = hTimer;
+            }
+          }
+        } else {
+          v.phase = 'EXPLOSION';
+          v.idx = 3;
+          if (!v.explodeSoundPlayed) {
+            v.explodeSoundPlayed = true;
+            this.queueSfx('habiteseExplode');
+            this.screenShake = Math.max(this.screenShake, 13);
+            this.screenFlashColor = '#fde68a';
+            this.screenFlashAlpha = 0.32;
+          }
+          if (!v.explosionHitDone && owner) {
+            v.explosionHitDone = true;
+            for (const e of this.enemies) {
+              if (e.state === 'KO') continue;
+              if (
+                Math.abs(e.x - v.x) <= 155 &&
+                Math.abs(e.footY - v.footY) <= DEPTH_TOLERANCE + 30
+              ) {
+                this.damageEnemy(e, owner, 38, 540, -350, 0.5, 'heavy');
+              }
+            }
+            for (const pr of this.props) {
+              if (
+                !pr.broken &&
+                Math.abs(pr.x - v.x) < 155 &&
+                Math.abs(pr.footY - v.footY) < 95
+              ) {
+                this.breakProp(pr);
+              }
+            }
+          }
+        }
+        continue;
+      }
+
+      // ---- 8. MIGUEL ESP 1: CODE_SOLO (PIERCING MULTI-HIT PER ENEMY) ----
+      if (v.t === 'CODE_SOLO') {
+        v.x += v.vx * dt;
+        const hitCounts = v.hitCounts ?? (v.hitCounts = new Map());
+        const hitCooldowns = v.hitCooldowns ?? (v.hitCooldowns = new Map());
+        for (const [eid, cd] of hitCooldowns.entries()) {
+          if (cd <= dt) hitCooldowns.delete(eid);
+          else hitCooldowns.set(eid, cd - dt);
+        }
+        if (owner) {
+          const halfW = (v.w ?? 260) * 0.46;
+          for (const e of this.enemies) {
+            if (e.state === 'KO') continue;
+            if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 16) continue;
+            if (Math.abs(e.x - v.x) > halfW + 25) continue;
+            const cnt = hitCounts.get(e.id) ?? 0;
+            if (cnt >= 4) continue;
+            if ((hitCooldowns.get(e.id) ?? 0) > 0) continue;
+            const isLast = cnt >= 3;
+            this.damageEnemy(
+              e,
+              owner,
+              v.damage,
+              isLast ? 310 : 75,
+              isLast ? -150 : 0,
+              isLast ? 0.36 : 0.24,
+              isLast ? 'heavy' : 'punch'
+            );
+            hitCounts.set(e.id, cnt + 1);
+            hitCooldowns.set(e.id, 0.11);
+          }
+          for (const pr of this.props) {
+            if (
+              !pr.broken &&
+              Math.abs(pr.x - v.x) < halfW &&
+              Math.abs(pr.footY - v.footY) < 70
+            ) {
+              this.breakProp(pr);
+            }
+          }
+        }
+        if (
+          v.x < this.cameraX - 280 ||
+          v.x > this.cameraX + CANVAS_WIDTH + 280
+        ) {
+          this.vfx.splice(i, 1);
+        }
+        continue;
+      }
+
+      // ---- 9. STANDARD PROJECTILES & PILLARS (RAT, PPT, FIRE_PILLAR, EVICTION_WAVE, SONIC_WAVE) ----
+      v.x += v.vx * dt;
+      v.y += v.vy * dt;
+
+      if (v.t === 'RAT' && !v.soundPlayed) {
+        v.soundPlayed = true;
+        this.queueSfx('rat');
+      }
+
       if (v.damage > 0 && v.hitsRemaining > 0 && owner) {
         v.hitCooldown -= dt;
         if (v.hitCooldown <= 0) {
           const hitRadiusX =
-            v.t === 'WHIRLPOOL' || v.t === 'FIRE_PILLAR' || v.t === 'STAMP_MARK'
-              ? 115
-              : v.t === 'LASER_SHOT'
+            v.t === 'FIRE_PILLAR'
+              ? 88
+              : v.t === 'PPT'
                 ? 85
-                : 90;
-          const checkX = v.t === 'LASER_SHOT' && v.tx !== undefined ? v.tx : v.x;
-          const checkFootY =
-            v.t === 'LASER_SHOT' && v.ty !== undefined ? v.ty + 90 : v.footY;
-
+                : v.t === 'RAT'
+                  ? 54
+                  : 90;
+          const multiHit = v.t === 'FIRE_PILLAR';
           let struck = false;
+
           for (const e of this.enemies) {
             if (e.state === 'KO') continue;
-            if (Math.abs(e.footY - checkFootY) > DEPTH_TOLERANCE + 30) continue;
-            if (Math.abs(e.x - checkX) > hitRadiusX) continue;
-            // Single-hit projectiles remember enemies hit; multi-hit specials tick cleanly
-            const multiHit =
-              v.t === 'WHIRLPOOL' ||
-              v.t === 'FIRE_PILLAR' ||
-              v.t === 'CODE_SOLO' ||
-              v.t === 'HABITESE';
+            if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 24) continue;
+            if (Math.abs(e.x - v.x) > hitRadiusX) continue;
             if (!multiHit && v.hitSet.has(e.id)) continue;
             v.hitSet.add(e.id);
             this.damageEnemy(
               e,
               owner,
               v.damage,
-              v.t === 'EVICTION_WAVE' ? 420 : 210,
-              v.t === 'WHIRLPOOL' || v.t === 'FIRE_PILLAR' ? -240 : -90,
-              0.28,
-              v.damage >= 24 ? 'heavy' : 'punch'
+              v.t === 'EVICTION_WAVE'
+                ? 540
+                : v.t === 'SONIC_WAVE'
+                  ? 340
+                  : 190,
+              v.t === 'FIRE_PILLAR'
+                ? -280
+                : v.t === 'EVICTION_WAVE'
+                  ? -200
+                  : -70,
+              0.3,
+              v.t === 'EVICTION_WAVE' || v.t === 'FIRE_PILLAR' ? 'heavy' : 'punch'
             );
             v.hitsRemaining -= 1;
             struck = true;
@@ -2309,17 +3120,29 @@ export class Mission16Engine {
           for (const pr of this.props) {
             if (
               !pr.broken &&
-              Math.abs(pr.x - checkX) < hitRadiusX &&
-              Math.abs(pr.footY - checkFootY) < 75
+              Math.abs(pr.x - v.x) < hitRadiusX &&
+              Math.abs(pr.footY - v.footY) < 70
             ) {
               this.breakProp(pr);
             }
           }
 
           if (struck) {
-            v.hitCooldown = 0.16;
+            v.hitCooldown = v.t === 'FIRE_PILLAR' ? 0.16 : 0.08;
+            if (v.t === 'RAT' && v.hitsRemaining <= 0) {
+              this.vfx.splice(i, 1);
+              continue;
+            }
           }
         }
+      }
+
+      // Prune off-screen travelling projectiles
+      if (
+        (v.t === 'RAT' || v.t === 'PPT' || v.t === 'EVICTION_WAVE' || v.t === 'SONIC_WAVE') &&
+        (v.x < this.cameraX - 240 || v.x > this.cameraX + CANVAS_WIDTH + 240)
+      ) {
+        this.vfx.splice(i, 1);
       }
     }
   }
@@ -2358,7 +3181,7 @@ export class Mission16Engine {
       facing: attacker.facing,
       scale: sfx === 'heavy' ? 1.25 : 0.95,
       rot: Math.random() * Math.PI * 2,
-      duration: 0.22,
+      duration: 0.16,
       damage: 0,
       hitsRemaining: 0,
     });
@@ -2404,7 +3227,8 @@ export class Mission16Engine {
       vy: 0,
       facing: 1,
       scale: 1.0,
-      duration: 0.22,
+      rot: Math.random() * Math.PI * 2,
+      duration: 0.16,
       damage: 0,
       hitsRemaining: 0,
     });
@@ -3062,6 +3886,13 @@ export class Mission16Engine {
     p.actionTimer = 0;
     p.actionDuration = 0;
     p.superArmor = false;
+    p.canCancelWindow = 0;
+    p.chainPunchCount = 0;
+    if (p.fighterId === 'angolek') {
+      p.airY = 0;
+      p.vy = 0;
+      p.grounded = true;
+    }
     p.vx = hitDir * 140;
     p.vz = 0;
     this.queueSfx('ko');
@@ -3442,12 +4273,15 @@ export class Mission16Engine {
             y: Math.round(v.y),
             footY: Math.round(v.footY),
             facing: v.facing,
-            scale: v.scale,
+            scale: Number(v.scale.toFixed(2)),
             idx: v.idx,
             layer: v.layer,
-            rot: v.rot,
-            tx: v.tx,
-            ty: v.ty,
+            w: v.w !== undefined ? Math.round(v.w) : undefined,
+            h: v.h !== undefined ? Math.round(v.h) : undefined,
+            rot: v.rot !== undefined ? Number(v.rot.toFixed(3)) : undefined,
+            isGuard: v.isGuard,
+            tx: v.tx !== undefined ? Math.round(v.tx) : undefined,
+            ty: v.ty !== undefined ? Math.round(v.ty) : undefined,
             aiming: v.aiming,
             mount: v.mount,
             age: Number(v.age.toFixed(2)),
@@ -3545,44 +4379,6 @@ export class Mission16Engine {
       this.renderQuintoWindow(ctx);
     }
 
-    // 4) Y-Sorted 2.5D Drawables (props, items, enemies, players, projectiles, VFX)
-    const drawList: Array<{ sortY: number; draw: () => void }> = [];
-
-    for (const pr of this.props) {
-      drawList.push({
-        sortY: pr.footY,
-        draw: () => this.renderProp(ctx, pr),
-      });
-    }
-
-    for (const it of this.items) {
-      drawList.push({
-        sortY: it.footY + 1,
-        draw: () => this.renderItem(ctx, it),
-      });
-    }
-
-    for (const e of this.enemies) {
-      drawList.push({
-        sortY: e.footY,
-        draw: () => this.renderEnemy(ctx, e),
-      });
-    }
-
-    for (const p of this.players) {
-      drawList.push({
-        sortY: p.footY,
-        draw: () => this.renderPlayer(ctx, p),
-      });
-    }
-
-    for (const proj of this.projectiles) {
-      drawList.push({
-        sortY: proj.footY + 2,
-        draw: () => this.renderProjectile(ctx, proj),
-      });
-    }
-
     const vfxToDraw: Array<{
       t: NetFfaVfxItem['t'];
       x: number;
@@ -3591,11 +4387,17 @@ export class Mission16Engine {
       facing: 1 | -1;
       scale: number;
       idx?: number;
+      layer?: 'back' | 'front';
+      w?: number;
+      h?: number;
       rot?: number;
+      isGuard?: boolean;
       tx?: number;
       ty?: number;
       aiming?: boolean;
+      mount?: 'left' | 'top' | 'right';
       age: number;
+      duration?: number;
     }> =
       this.role === 'host'
         ? this.vfx
@@ -3608,11 +4410,17 @@ export class Mission16Engine {
               facing: v.facing,
               scale: v.scale,
               idx: v.idx,
+              layer: v.layer,
+              w: v.w,
+              h: v.h,
               rot: v.rot,
+              isGuard: v.isGuard,
               tx: v.tx,
               ty: v.ty,
               aiming: v.aiming,
+              mount: v.mount,
               age: v.age,
+              duration: v.duration,
             }))
         : this.guestVfx.map((v) => ({
             t: v.t,
@@ -3622,21 +4430,110 @@ export class Mission16Engine {
             facing: v.facing,
             scale: v.scale,
             idx: v.idx,
+            layer: v.layer,
+            w: v.w,
+            h: v.h,
             rot: v.rot,
+            isGuard: v.isGuard,
             tx: v.tx,
             ty: v.ty,
             aiming: v.aiming,
+            mount: v.mount,
             age: v.age ?? 0,
           }));
 
+    // 3.5) Back-layer PPT slides (behind all fighters, enemies, props)
     for (const v of vfxToDraw) {
+      if (v.t === 'PPT' && v.layer === 'back') {
+        this.renderVfxItem(ctx, v);
+      }
+    }
+
+    // 4) Y-Sorted 2.5D Drawables (props, items, enemies, players, projectiles, VFX)
+    const drawList: Array<{ sortY: number; priority: number; draw: () => void }> = [];
+
+    for (const pr of this.props) {
       drawList.push({
-        sortY: v.footY + (v.t === 'CAFFEINE_AURA' ? -2 : 4),
+        sortY: pr.footY,
+        priority: 1,
+        draw: () => this.renderProp(ctx, pr),
+      });
+    }
+
+    for (const it of this.items) {
+      drawList.push({
+        sortY: it.footY + 1,
+        priority: 1,
+        draw: () => this.renderItem(ctx, it),
+      });
+    }
+
+    for (const e of this.enemies) {
+      drawList.push({
+        sortY: e.footY,
+        priority: 1,
+        draw: () => this.renderEnemy(ctx, e),
+      });
+    }
+
+    for (const p of this.players) {
+      drawList.push({
+        sortY: p.footY,
+        priority: 2,
+        draw: () => this.renderPlayer(ctx, p),
+      });
+    }
+
+    for (const proj of this.projectiles) {
+      drawList.push({
+        sortY: proj.footY + 2,
+        priority: 2,
+        draw: () => this.renderProjectile(ctx, proj),
+      });
+    }
+
+    for (const v of vfxToDraw) {
+      if (v.t === 'PPT' && v.layer === 'back') continue;
+      if (v.t === 'HABITESE') {
+        const isBlueprint = v.idx === 1 || (v.idx === undefined && v.age < 0.32);
+        const isHouse = !isBlueprint && (v.idx === 2 || (v.idx === undefined && v.age < 0.87));
+        const sortY = isBlueprint ? v.footY - 3 : isHouse ? v.footY + 3 : 9500;
+        drawList.push({
+          sortY,
+          priority: isBlueprint ? 0 : 3,
+          draw: () => this.renderVfxItem(ctx, v),
+        });
+        continue;
+      }
+      if (v.t === 'CAFFEINE_AURA') {
+        // Strictly behind Miguel at his footY
+        drawList.push({
+          sortY: v.footY - 1,
+          priority: 0,
+          draw: () => this.renderVfxItem(ctx, v),
+        });
+        continue;
+      }
+      const isOverlayVfx =
+        v.t === 'HIT_SPARK' ||
+        v.t === 'CCTV_CAM' ||
+        v.t === 'LASER_SHOT' ||
+        v.t === 'PIGEON' ||
+        v.t === 'FEATHER_BURST' ||
+        v.t === 'STAMP_MARK' ||
+        v.t === 'CAFFEINE_CAP' ||
+        v.t === 'CAFFEINE_TRAIL' ||
+        v.t === 'SUPER_RING';
+      drawList.push({
+        sortY: isOverlayVfx ? 9500 : v.footY + (v.t === 'PPT' ? 6 : 2),
+        priority: 3,
         draw: () => this.renderVfxItem(ctx, v),
       });
     }
 
-    drawList.sort((a, b) => a.sortY - b.sortY);
+    drawList.sort((a, b) =>
+      a.sortY !== b.sortY ? a.sortY - b.sortY : a.priority - b.priority
+    );
     for (const item of drawList) {
       item.draw();
     }
@@ -3962,177 +4859,419 @@ export class Mission16Engine {
       facing: 1 | -1;
       scale: number;
       idx?: number;
+      layer?: 'back' | 'front';
+      w?: number;
+      h?: number;
       rot?: number;
+      isGuard?: boolean;
       tx?: number;
       ty?: number;
       aiming?: boolean;
+      mount?: 'left' | 'top' | 'right';
       age: number;
+      duration?: number;
     }
   ): void {
-    ctx.save();
-    if (v.t === 'SUPER_RING') {
-      const prog = clamp(v.age / 0.42, 0, 1);
-      const radius = 34 + prog * 155;
-      ctx.strokeStyle = prog < 0.5 ? '#fef08a' : '#38bdf8';
-      ctx.lineWidth = Math.max(2, Math.round((1 - prog) * 10));
-      ctx.globalAlpha = 1 - prog;
-      ctx.beginPath();
-      ctx.arc(v.x, v.y, radius, 0, Math.PI * 2);
-      ctx.stroke();
+    ctx.imageSmoothingEnabled = false;
+
+    if (v.t === 'PPT') {
+      const cell = this.assets.vfx[v.idx === 2 ? 2 : 1];
+      if (!cell) return;
+      const w = v.w ?? 158;
+      const h = v.h ?? 112;
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      if (v.rot) ctx.rotate(v.rot);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
       ctx.restore();
       return;
     }
 
-    if (v.t === 'LASER_SHOT' && v.tx !== undefined && v.ty !== undefined) {
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.moveTo(v.x, v.y);
-      ctx.lineTo(v.tx, v.ty);
-      ctx.stroke();
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(v.x, v.y);
-      ctx.lineTo(v.tx, v.ty);
-      ctx.stroke();
+    if (v.t === 'PIGEON') {
+      const cell = this.assets.vfx[0];
+      if (!cell) return;
+      const w = Math.round(92 * v.scale);
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      const flap = 1 + Math.sin(v.age * 32) * 0.14;
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, flap);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
       ctx.restore();
       return;
     }
 
-    let cell: SpriteCell | undefined;
-    let baseScale = 1.65;
-    switch (v.t) {
-      case 'HIT_SPARK':
-        cell = this.assets.vfx[4];
-        baseScale = 1.4;
-        break;
-      case 'PPT':
-        cell = this.assets.vfx[v.idx === 2 ? 2 : 1];
-        baseScale = 1.45;
-        break;
-      case 'PIGEON':
-        cell = this.assets.vfx[0];
-        baseScale = 1.45;
-        break;
-      case 'FIRE_PILLAR':
-        cell = this.assets.vfx[3];
-        baseScale = 2.05;
-        break;
-      case 'RAT':
-        cell = this.assets.gabrielVfx[0];
-        baseScale = 1.5;
-        break;
-      case 'MIGUEL':
-        cell = this.assets.gabrielVfx[1];
-        baseScale = 1.75;
-        break;
-      case 'WASHING_MACHINE':
-        cell = this.assets.caioVfx[0];
-        baseScale = 1.85;
-        break;
-      case 'WHIRLPOOL':
-        cell = this.assets.caioVfx[1];
-        baseScale = 1.9;
-        break;
-      case 'STAMP_MARK':
-        cell = this.assets.caioVfx[2];
-        baseScale = 1.8;
-        break;
-      case 'CCTV_CAM':
-        cell = this.assets.edgarVfx[0];
-        baseScale = 1.4;
-        break;
-      case 'CARAMELO':
-        cell = this.assets.edgarVfx[3] ?? this.assets.edgarVfx[2];
-        baseScale = 1.8;
-        break;
-      case 'SONIC_WAVE':
-        cell = this.assets.angolekVfx[0];
-        baseScale = 1.7;
-        break;
-      case 'WIND_CONE':
-        cell = this.assets.angolekVfx[1];
-        baseScale = 1.75;
-        break;
-      case 'FEATHER_BURST':
-        cell = this.assets.angolekVfx[2];
-        baseScale = 1.5;
-        break;
-      case 'EVICTION_WAVE':
-        cell = this.assets.viniVfx[0];
-        baseScale = 1.85;
-        break;
-      case 'HABITESE':
-        cell =
-          v.age < 0.28
-            ? this.assets.viniVfx[1]
-            : v.age < 0.72
-              ? this.assets.viniVfx[2]
-              : this.assets.viniVfx[3];
-        baseScale = 1.9;
-        break;
-      case 'CODE_SOLO':
-        cell = this.assets.miguelVfx[0];
-        baseScale = 1.65;
-        break;
-      case 'CAFFEINE_CAP':
-        cell = this.assets.miguelVfx[1];
-        baseScale = 1.45;
-        break;
-      case 'CAFFEINE_AURA':
-        cell = this.assets.miguelVfx[2];
-        baseScale = 1.85;
-        break;
-      case 'CAFFEINE_TRAIL':
-        cell = this.assets.miguelVfx[3];
-        baseScale = 1.55;
-        break;
+    if (v.t === 'FIRE_PILLAR') {
+      const cell = this.assets.vfx[3];
+      if (!cell) return;
+      const dur = v.duration ?? 0.78;
+      const riseT = Math.min(1, v.age / 0.14);
+      const fadeT = v.age > dur - 0.22 ? Math.max(0, (dur - v.age) / 0.22) : 1;
+      const pulse = 1 + Math.sin(v.age * 36) * 0.08;
+      const drawW = Math.round((v.w ?? 145) * (0.92 + Math.sin(v.age * 28) * 0.1));
+      const drawH = Math.round((v.h ?? 330) * riseT * pulse);
+      ctx.save();
+      ctx.globalAlpha = fadeT;
+      ctx.translate(Math.round(v.x), Math.round(v.footY + 6));
+      ctx.drawImage(cell.canvas, Math.round(-drawW / 2), -drawH, drawW, drawH);
+      ctx.restore();
+      return;
     }
 
-    if (v.t === 'CCTV_CAM' && v.aiming && v.tx !== undefined && v.ty !== undefined) {
-      ctx.strokeStyle = 'rgba(239,68,68,0.65)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([8, 6]);
-      ctx.beginPath();
-      ctx.moveTo(v.x, v.y);
-      ctx.lineTo(v.tx, v.ty);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    if (cell) {
-      const auraPulse =
-        v.t === 'CAFFEINE_AURA' ? 1 + Math.sin(v.age * 26) * 0.08 : 1;
-      const sc = baseScale * v.scale * auraPulse;
-      const w = Math.round(cell.width * sc);
-      const h = Math.round(cell.height * sc);
-      const isGroundAnchored =
-        v.t === 'FIRE_PILLAR' ||
-        v.t === 'RAT' ||
-        v.t === 'MIGUEL' ||
-        v.t === 'WASHING_MACHINE' ||
-        v.t === 'WHIRLPOOL' ||
-        v.t === 'CARAMELO' ||
-        v.t === 'HABITESE' ||
-        v.t === 'CAFFEINE_AURA';
-      if (v.t === 'CAFFEINE_AURA') {
-        ctx.globalAlpha = v.age > 1.05 ? Math.max(0.15, (1.2 - v.age) / 0.15) : 0.92;
-      } else if (v.t === 'CAFFEINE_TRAIL') {
-        ctx.globalAlpha = Math.max(0.15, 1 - v.age * 3.1);
-      }
+    if (v.t === 'HIT_SPARK') {
+      const cell = this.assets.vfx[4];
+      if (!cell) return;
+      const dur = v.duration ?? 0.16;
+      const t = clamp(v.age / Math.max(0.01, dur), 0, 1);
+      const size = Math.round(98 * v.scale * (0.7 + t * 0.65));
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - t);
       ctx.translate(Math.round(v.x), Math.round(v.y));
       if (v.rot) ctx.rotate(v.rot);
-      // Never mirror Miguel's CODE_SOLO text ("print('Hello World')") horizontally
-      if (v.t !== 'CODE_SOLO') {
-        ctx.scale(v.facing, 1);
+      if (v.isGuard) {
+        ctx.filter = 'hue-rotate(165deg) saturate(1.8) brightness(1.2)';
       }
-      if (isGroundAnchored) {
-        ctx.drawImage(cell.canvas, Math.round(-w * 0.5), -h + 8, w, h);
-      } else {
-        ctx.drawImage(cell.canvas, Math.round(-w * 0.5), Math.round(-h * 0.5), w, h);
-      }
+      ctx.drawImage(cell.canvas, Math.round(-size / 2), Math.round(-size / 2), size, size);
+      ctx.filter = 'none';
+      ctx.restore();
+      return;
     }
-    ctx.restore();
+
+    if (v.t === 'RAT') {
+      const cell = this.assets.gabrielVfx[0];
+      if (!cell) return;
+      const w = 104;
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.footY + 4));
+      ctx.scale(v.facing, 1);
+      ctx.rotate(Math.sin(v.age * 34) * 0.08);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'MIGUEL') {
+      const isAntiAir = v.idx === 2;
+      const cell = this.assets.gabrielVfx[isAntiAir ? 2 : 1];
+      if (!cell) return;
+      const w = isAntiAir ? 158 : 148;
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'WASHING_MACHINE') {
+      const cell = this.assets.caioVfx[0];
+      if (!cell) return;
+      const dur = v.duration ?? 1.72;
+      const h = 195;
+      const w = Math.round((cell.width / Math.max(1, cell.height)) * h);
+      const fade = v.age > dur - 0.25 ? Math.max(0, (dur - v.age) / 0.25) : 1;
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(Math.round(v.x + Math.sin(v.age * 78) * 4), Math.round(v.footY + 6));
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'WHIRLPOOL') {
+      const cell = this.assets.caioVfx[1];
+      if (!cell) return;
+      const dur = v.duration ?? 1.65;
+      const rise = Math.min(1, v.age / 0.16);
+      const fade = v.age > dur - 0.25 ? Math.max(0, (dur - v.age) / 0.25) : 1;
+      const h = Math.round(315 * rise);
+      const w = Math.round((cell.width / Math.max(1, cell.height)) * h);
+      const spinFlip = Math.floor(v.age * 16) % 2 === 0 ? 1 : -1;
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(Math.round(v.x), Math.round(v.footY + 8));
+      ctx.scale(spinFlip, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'STAMP_MARK') {
+      const cell = this.assets.caioVfx[2];
+      if (!cell) return;
+      const dur = v.duration ?? 0.46;
+      const p = clamp(v.age / Math.max(0.01, dur), 0, 1);
+      const size = Math.round(168 * v.scale * (0.75 + p * 0.55));
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - p * 0.9);
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.drawImage(cell.canvas, Math.round(-size / 2), Math.round(-size / 2), size, size);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'CCTV_CAM') {
+      const cell = this.assets.edgarVfx[0];
+      if (!cell) return;
+      const dur = v.duration ?? 0.92;
+      const fade = v.age > dur - 0.18 ? Math.max(0, (dur - v.age) / 0.18) : 1;
+      const scale = v.mount === 'top' ? 0.92 : 1;
+      const rot = v.mount === 'top' ? 0.55 * v.facing : 0;
+      const w = Math.round(112 * scale);
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      const lensX = Math.round(v.x + v.facing * 30 * scale);
+      const lensY = Math.round(v.y + (rot !== 0 ? 26 : 12));
+
+      if (v.aiming && v.tx !== undefined && v.ty !== undefined) {
+        ctx.save();
+        ctx.globalAlpha = fade * 0.85;
+        ctx.strokeStyle = '#ff1e1e';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(lensX, lensY);
+        ctx.lineTo(Math.round(v.tx), Math.round(v.ty));
+        ctx.stroke();
+        ctx.strokeRect(Math.round(v.tx - 16), Math.round(v.ty - 16), 32, 32);
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.rotate(rot);
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'LASER_SHOT') {
+      const cell = this.assets.edgarVfx[1];
+      if (!cell) return;
+      const w = 152;
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.rotate(v.rot ?? 0);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'CARAMELO') {
+      const isBelt = v.idx === 3;
+      const cell = this.assets.edgarVfx[isBelt ? 3 : 2];
+      if (!cell) return;
+      const w = isBelt ? 242 : 162;
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.footY + 4));
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'SONIC_WAVE') {
+      const cell = this.assets.angolekVfx[0];
+      if (!cell) return;
+      const w = v.w ?? 128;
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'WIND_CONE') {
+      const cell = this.assets.angolekVfx[1];
+      if (!cell) return;
+      const w = Math.round(168 * (1 + Math.sin(v.age * 42) * 0.08));
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.globalAlpha = 0.92;
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'FEATHER_BURST') {
+      const cell = this.assets.angolekVfx[2];
+      if (!cell) return;
+      const dur = v.duration ?? 0.38;
+      const p = clamp(v.age / Math.max(0.01, dur), 0, 1);
+      const size = Math.round(126 * v.scale * (0.75 + p * 0.65));
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - p * 0.85);
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      if (v.rot) ctx.rotate(v.rot);
+      ctx.drawImage(cell.canvas, Math.round(-size / 2), Math.round(-size / 2), size, size);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'SUPER_RING') {
+      // Pure pixel stepped burst matching ffaEngine.ts (no smooth anti-aliased arc)
+      const dur = v.duration ?? 0.28;
+      const p = clamp(v.age / Math.max(0.01, dur), 0, 1);
+      const rx = Math.round(v.x);
+      const ry = Math.round(v.y);
+      const r = Math.round((32 + p * 84) / 4) * 4;
+      const inner = Math.round((r * 0.64) / 4) * 4;
+      const alpha = Math.max(0, 1 - p);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const steps = 16;
+      for (let i = 0; i < steps; i++) {
+        const ang = (i / steps) * Math.PI * 2 + p * 0.5;
+        const px = Math.round((rx + Math.cos(ang) * r) / 4) * 4;
+        const py = Math.round((ry + Math.sin(ang) * r) / 4) * 4;
+        ctx.fillStyle = i % 2 === 0 ? '#38bdf8' : '#fef08a';
+        ctx.fillRect(px - 4, py - 4, 8, 8);
+      }
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const px = Math.round((rx + Math.cos(ang) * inner) / 4) * 4;
+        const py = Math.round((ry + Math.sin(ang) * inner) / 4) * 4;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(px - 2, py - 2, 4, 4);
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'EVICTION_WAVE') {
+      const cell = this.assets.viniVfx[0];
+      if (!cell) return;
+      const w = v.w ?? 160;
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'HABITESE') {
+      const isBlueprint = v.idx === 1 || (v.idx === undefined && v.age < 0.32);
+      if (isBlueprint) {
+        const cell = this.assets.viniVfx[1];
+        if (!cell) return;
+        const p = Math.min(1, v.age / 0.14);
+        const w = Math.round(206 * (0.28 + 0.72 * p));
+        const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+        ctx.save();
+        ctx.translate(Math.round(v.x), Math.round(v.footY + 4));
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h * 0.72), w, h);
+        ctx.restore();
+        return;
+      }
+
+      const isHouse = v.idx === 2 || (v.idx === undefined && v.age < 0.87);
+      if (isHouse) {
+        const cell = this.assets.viniVfx[2];
+        if (!cell) return;
+        const houseAge = Math.max(0, v.age - 0.32);
+        const growP = Math.min(1, houseAge / 0.14);
+        const w = 198;
+        const fullH = Math.round((cell.height / Math.max(1, cell.width)) * w);
+        const curH = Math.max(24, Math.round(fullH * (0.18 + 0.82 * growP)));
+        const shakeX = Math.round(Math.sin(houseAge * 72) * 5);
+        const shakeY = Math.round(Math.cos(houseAge * 62) * 3);
+        ctx.save();
+        ctx.translate(Math.round(v.x) + shakeX, Math.round(v.footY + 10) + shakeY);
+        ctx.drawImage(cell.canvas, Math.round(-w / 2), -curH, w, curH);
+        ctx.restore();
+        return;
+      }
+
+      const cell = this.assets.viniVfx[3];
+      if (!cell) return;
+      const expAge = Math.max(0, v.age - 0.87);
+      const p = Math.min(1, expAge / 0.35);
+      const w = Math.round(244 * (0.78 + p * 0.42));
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - Math.max(0, (p - 0.55) / 0.45));
+      ctx.translate(Math.round(v.x), Math.round(v.footY - 76));
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'CODE_SOLO') {
+      // Miguel Solo de Código: print("Hello World") — NEVER mirror horizontally!
+      const cell = this.assets.miguelVfx[0];
+      if (!cell) return;
+      const h = v.h ?? 56;
+      const w = v.w ?? Math.round((cell.width / Math.max(1, cell.height)) * h);
+      ctx.save();
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'CAFFEINE_CAP') {
+      const cell = this.assets.miguelVfx[1];
+      if (!cell) return;
+      const dur = v.duration ?? 0.46;
+      const p = clamp(v.age / Math.max(0.01, dur), 0, 1);
+      const scale = 0.88 + p * 0.28;
+      const alpha = Math.max(0, 1 - Math.max(0, (p - 0.55) / 0.45));
+      const w = Math.round(118 * scale);
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      if (v.rot) ctx.rotate(v.rot);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'CAFFEINE_AURA') {
+      const cell = this.assets.miguelVfx[2];
+      if (!cell) return;
+      const dur = v.duration ?? 1.2;
+      const p = clamp(v.age / Math.max(0.01, dur), 0, 1);
+      const pulse = 0.96 + Math.sin(v.age * 36) * 0.06;
+      const alpha = p > 0.85 ? Math.max(0, 1 - (p - 0.85) / 0.15) : 0.94;
+      const h = Math.round(268 * pulse);
+      const w = Math.round((cell.width / Math.max(1, cell.height)) * h);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), -h, w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'CAFFEINE_TRAIL') {
+      const cell = this.assets.miguelVfx[3];
+      if (!cell) return;
+      const dur = v.duration ?? 0.21;
+      const p = clamp(v.age / Math.max(0.01, dur), 0, 1);
+      const scale = v.scale * (0.92 + p * 0.25);
+      const alpha = Math.max(0, 1 - p * 0.92);
+      const w = Math.round(160 * scale);
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+    }
   }
 }
