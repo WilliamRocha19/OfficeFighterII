@@ -3785,7 +3785,7 @@ export class FreeForAllEngine {
         };
         const isFinal = attacker.diveHitsLanded >= 5;
         const hit = this.applyBoxToAllEnemies(attacker, attacker.footY, box, {
-          damage: isFinal ? 8 : 5,
+          damage: isFinal ? 11 : 6,
           knockbackX: isFinal ? 540 : 175,
           knockbackY: isFinal ? -320 : -110,
           hitstop: isFinal ? 0.075 : 0.03,
@@ -4587,7 +4587,7 @@ export class FreeForAllEngine {
               bottom: v.y + 58,
             };
             const hit = this.applyBoxToAllEnemies(owner, v.footY, hitBox, {
-              damage: 5,
+              damage: 7,
               knockbackX: 75,
               knockbackY: -60,
               hitstop: 0.03,
@@ -4858,7 +4858,7 @@ export class FreeForAllEngine {
             };
             const isFinal = v.hitsLanded === v.maxHits - 1;
             const hit = this.applyBoxToAllEnemies(owner, v.footY, box, {
-              damage: isFinal ? 9 : 4,
+              damage: isFinal ? 12 : 6,
               knockbackX: isFinal ? 580 : 20,
               knockbackY: isFinal ? -420 : -110,
               hitstop: isFinal ? 0.08 : 0.025,
@@ -5224,7 +5224,7 @@ export class FreeForAllEngine {
                 bottom: v.footY + 12,
               };
               this.applyBoxToAllEnemies(owner, v.footY, box, {
-                damage: 4,
+                damage: 6,
                 knockbackX: 18,
                 knockbackY: 0,
                 hitstop: 0.02,
@@ -5274,7 +5274,7 @@ export class FreeForAllEngine {
               bottom: v.footY + 14,
             };
             this.applyBoxToAllEnemies(owner, v.footY, box, {
-              damage: 12,
+              damage: 15,
               knockbackX: 590,
               knockbackY: -395,
               hitstop: 0.08,

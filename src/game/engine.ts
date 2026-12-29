@@ -31,7 +31,7 @@ import {
 const GRAVITY = 2250;
 const ROUND_TIME_NORMAL = 60;
 const ROUND_TIME_BONUS = 40;
-const NORMAL_1V1_HP_MULT = 1.5;
+const NORMAL_1V1_HP_MULT = 2.0;
 const TENTH_HOUR_FREEZE_DURATION = 1.3;
 const TENTH_HOUR_PULSE_DURATION = 0.16;
 const COMBO_CANCEL_WINDOW = 0.24;
@@ -3039,7 +3039,7 @@ export class OfficeFighterEngine {
         };
         const isFinal = attacker.diveHitsLanded >= 5;
         const hit = this.applyAttackBoxToTargets(attacker, box, {
-          damage: this.kwid.active ? 7 : isFinal ? 8 : 5,
+          damage: this.kwid.active ? 7 : isFinal ? 11 : 6,
           knockbackX: isFinal ? 540 : 175,
           knockbackY: isFinal ? -320 : -110,
           hitstop: isFinal ? 0.08 : 0.032,
@@ -3832,7 +3832,7 @@ export class OfficeFighterEngine {
               bottom: v.y + 58,
             };
             const hit = this.applyAttackBoxToTargets(owner, hitBox, {
-              damage: 5,
+              damage: 7,
               knockbackX: 75,
               knockbackY: -60,
               hitstop: 0.03,
@@ -4189,7 +4189,7 @@ export class OfficeFighterEngine {
             };
             const isFinal = v.hitsLanded === v.maxHits - 1;
             const hit = this.applyAttackBoxToTargets(owner, box, {
-              damage: this.kwid.active ? 6 : isFinal ? 9 : 4,
+              damage: this.kwid.active ? 6 : isFinal ? 12 : 6,
               knockbackX: isFinal ? 620 : 18,
               knockbackY: isFinal ? -440 : -110,
               hitstop: isFinal ? 0.085 : 0.025,
@@ -4672,7 +4672,7 @@ export class OfficeFighterEngine {
                 bottom: gy + 10,
               };
               const hit = this.applyAttackBoxToTargets(owner, box, {
-                damage: v.isKwidTarget ? 6 : 4,
+                damage: v.isKwidTarget ? 6 : 6,
                 knockbackX: 8,
                 knockbackY: 0,
                 hitstop: 0.02,
@@ -4736,7 +4736,7 @@ export class OfficeFighterEngine {
               bottom: gy + 12,
             };
             this.applyAttackBoxToTargets(owner, box, {
-              damage: v.isKwidTarget ? 18 : 12,
+              damage: v.isKwidTarget ? 18 : 15,
               knockbackX: 590,
               knockbackY: -395,
               hitstop: 0.09,

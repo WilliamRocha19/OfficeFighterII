@@ -243,6 +243,10 @@ interface M16Enemy {
   strafeSign: 1 | -1;
   strafeTimer: number;
   telegraphTimer: number;
+  comboHitsTaken: number;
+  recentDamage: number;
+  knockdownGroundedTime: number;
+  wakeupInvuln: number;
 }
 
 interface M16SubBoss {
@@ -414,11 +418,11 @@ const ENEMY_BASE_STATS: Record<
   M16EnemyKind,
   { hp: number; speed: number; dmg: number; scaleMult: number; rangeX: number }
 > = {
-  estagiario: { hp: 42, speed: 175, dmg: 7, scaleMult: 0.96, rangeX: 98 },
-  analista: { hp: 68, speed: 162, dmg: 10, scaleMult: 1.0, rangeX: 104 },
-  supervisor: { hp: 105, speed: 145, dmg: 14, scaleMult: 1.08, rangeX: 112 },
-  dasher: { hp: 78, speed: 205, dmg: 15, scaleMult: 1.02, rangeX: 135 },
-  ti: { hp: 72, speed: 155, dmg: 10, scaleMult: 1.0, rangeX: 100 },
+  estagiario: { hp: 85, speed: 175, dmg: 7, scaleMult: 0.96, rangeX: 98 },
+  analista: { hp: 125, speed: 162, dmg: 10, scaleMult: 1.0, rangeX: 104 },
+  supervisor: { hp: 185, speed: 145, dmg: 14, scaleMult: 1.08, rangeX: 112 },
+  dasher: { hp: 140, speed: 205, dmg: 15, scaleMult: 1.02, rangeX: 135 },
+  ti: { hp: 130, speed: 155, dmg: 10, scaleMult: 1.0, rangeX: 100 },
 };
 
 const PROJ_SPECS: Record<
@@ -850,6 +854,10 @@ export class Mission16Engine {
           strafeSign: 1,
           strafeTimer: 0,
           telegraphTimer: 0,
+          comboHitsTaken: 0,
+          recentDamage: 0,
+          knockdownGroundedTime: 0,
+          wakeupInvuln: 0,
         };
         this.enemies.push(e);
       } else {
@@ -1060,7 +1068,7 @@ export class Mission16Engine {
   ): M16Player {
     const cfg = getFighterConfig(fighterId);
     const resolved = this.resolvePlayerCells(fighterId, palette, slotId);
-    const maxHp = 120; // Generous co-op beat 'em up HP pool
+    const maxHp = 200; // Generous co-op beat 'em up HP pool (Coffee +30% = +60 HP, Marmita +75% = +150 HP)
     const player: M16Player = {
       slotId,
       fighterId,
@@ -1890,7 +1898,7 @@ export class Mission16Engine {
 
     // Hit enemies (multi-hit cleave across overlapping enemies in beat 'em up!)
     for (const e of this.enemies) {
-      if (e.state === 'KO' || p.alreadyHitEnemyIds.has(e.id)) continue;
+      if (!this.isEnemyHittable(e) || p.alreadyHitEnemyIds.has(e.id)) continue;
       if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE) continue;
       const dx = (e.x - p.x) * p.facing;
       if (dx < -35 || dx > reachX) continue;
@@ -2183,7 +2191,7 @@ export class Mission16Engine {
       }
 
       for (const e of this.enemies) {
-        if (e.state === 'KO') continue;
+        if (!this.isEnemyHittable(e)) continue;
         if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 16) continue;
         if (Math.abs(e.x - (p.x + p.specialDir * 58)) > 115) continue;
         if ((p.specialHitCooldowns.get(e.id) ?? 0) > 0) continue;
@@ -2231,7 +2239,7 @@ export class Mission16Engine {
 
       if (p.actionTimer >= 0.08 && p.actionTimer <= 0.38) {
         for (const e of this.enemies) {
-          if (e.state === 'KO' || p.alreadyHitEnemyIds.has(e.id)) continue;
+          if (!this.isEnemyHittable(e) || p.alreadyHitEnemyIds.has(e.id)) continue;
           if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 18) continue;
           const dx = (e.x - p.x) * p.specialDir;
           if (dx < -35 || dx > 155) continue;
@@ -2427,7 +2435,7 @@ export class Mission16Engine {
             orbitPhase: i * 0.12,
             targetEnemyId: target?.id,
             duration: 1.65,
-            damage: 14,
+            damage: 19,
             hitsRemaining: 3,
           });
         }
@@ -2488,7 +2496,7 @@ export class Mission16Engine {
           facing: p.facing,
           scale: 1.0,
           duration: 1.65,
-          damage: 14,
+          damage: 17,
           hitsRemaining: 6,
           hitsLanded: 0,
           maxHits: 6,
@@ -2708,7 +2716,7 @@ export class Mission16Engine {
         // Active hitbox across the ENTIRE duration of each step (1..4), not only frame 1!
         if (p.specialStep >= 1) {
           for (const e of this.enemies) {
-            if (e.state === 'KO' || p.alreadyHitEnemyIds.has(e.id)) continue;
+            if (!this.isEnemyHittable(e) || p.alreadyHitEnemyIds.has(e.id)) continue;
             if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 28) continue;
             const dx = (e.x - p.x) * p.specialDir;
             if (dx < -55 || dx > 205) continue;
@@ -2720,7 +2728,8 @@ export class Mission16Engine {
               isFinal ? 520 : 145,
               isFinal ? -310 : -70,
               isFinal ? 0.45 : 0.34,
-              isFinal ? 'heavy' : 'punch'
+              isFinal ? 'heavy' : 'punch',
+              isFinal ? 'force' : 'suppress'
             );
           }
 
@@ -2782,11 +2791,22 @@ export class Mission16Engine {
       }
 
       for (const e of this.enemies) {
-        if (e.state === 'KO') continue;
+        if (!this.isEnemyHittable(e)) continue;
         if (Math.abs(e.footY - p.footY) > DEPTH_TOLERANCE + 24) continue;
         if (Math.abs(e.x - p.x) > 125) continue;
         if ((p.specialHitCooldowns.get(e.id) ?? 0) > 0) continue;
-        this.damageEnemy(e, p, 16, 260, -180, 0.3, 'kick');
+        const isFollowUp = p.alreadyHitEnemyIds.has(e.id);
+        p.alreadyHitEnemyIds.add(e.id);
+        this.damageEnemy(
+          e,
+          p,
+          isFollowUp ? 28 : 20,
+          isFollowUp ? 440 : 210,
+          isFollowUp ? -260 : -110,
+          isFollowUp ? 0.42 : 0.3,
+          isFollowUp ? 'heavy' : 'kick',
+          isFollowUp ? 'force' : 'suppress'
+        );
         p.specialHitCooldowns.set(e.id, 0.12);
         this.spawnVfx({
           t: 'FEATHER_BURST',
@@ -2812,7 +2832,7 @@ export class Mission16Engine {
         Math.abs(this.subBoss.x - p.x) <= 135 &&
         (p.specialHitCooldowns.get(SUB_BOSS_ID) ?? 0) <= 0
       ) {
-        this.damageSubBoss(p, 15, 220, -150, 0.22, 'kick');
+        this.damageSubBoss(p, 19, 220, -150, 0.22, 'kick');
         p.specialHitCooldowns.set(SUB_BOSS_ID, 0.13);
         this.spawnVfx({
           t: 'FEATHER_BURST',
@@ -2838,7 +2858,7 @@ export class Mission16Engine {
         Math.abs(this.kwidBoss.x - p.x) <= KWID_TARGET_WIDTH * 0.48 + 90 &&
         (p.specialHitCooldowns.get(KWID_BOSS_ID) ?? 0) <= 0
       ) {
-        this.damageKwid(p, 16, 'kick');
+        this.damageKwid(p, 20, 'kick');
         p.specialHitCooldowns.set(KWID_BOSS_ID, 0.13);
       }
       for (const pr of this.props) {
@@ -2882,8 +2902,15 @@ export class Mission16Engine {
   ): { id: number; x: number; footY: number; airY: number } | null {
     const candidates: Array<{ id: number; x: number; footY: number; airY: number }> = [];
     for (const e of this.enemies) {
-      if (e.state !== 'KO') {
+      if (this.isEnemyHittable(e)) {
         candidates.push({ id: e.id, x: e.x, footY: e.footY, airY: e.airY });
+      }
+    }
+    if (candidates.length === 0) {
+      for (const e of this.enemies) {
+        if (e.state !== 'KO') {
+          candidates.push({ id: e.id, x: e.x, footY: e.footY, airY: e.airY });
+        }
       }
     }
     if (this.subBoss && this.subBoss.action !== 'KO') {
@@ -3087,7 +3114,7 @@ export class Mission16Engine {
             if (v.hitCooldown <= 0) {
               let struck = false;
               for (const e of this.enemies) {
-                if (e.state === 'KO') continue;
+                if (!this.isEnemyHittable(e)) continue;
                 if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 22) continue;
                 if (Math.abs(e.x - v.x) > 74) continue;
                 this.damageEnemy(e, owner, v.damage, 95, -80, 0.3, 'punch');
@@ -3175,7 +3202,7 @@ export class Mission16Engine {
           if (v.hitCooldown <= 0) {
             let struck = false;
             for (const e of this.enemies) {
-              if (e.state === 'KO' || v.hitSet.has(e.id)) continue;
+              if (!this.isEnemyHittable(e) || v.hitSet.has(e.id)) continue;
               if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 20) continue;
               if (Math.abs(e.x - v.x) > 85) continue;
               v.hitSet.add(e.id);
@@ -3242,10 +3269,10 @@ export class Mission16Engine {
         const maxHits = v.maxHits ?? 6;
         const hitsLanded = v.hitsLanded ?? 0;
 
-        // Pull/suck nearby living enemies smoothly toward the vortex center!
+        // Pull/suck nearby hittable enemies smoothly toward the vortex center!
         if (owner && v.age < v.duration - 0.2) {
           for (const e of this.enemies) {
-            if (e.state === 'KO') continue;
+            if (!this.isEnemyHittable(e)) continue;
             if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 20) continue;
             const dx = v.x - e.x;
             if (Math.abs(dx) < 300) {
@@ -3269,17 +3296,18 @@ export class Mission16Engine {
             const isFinal = hitsLanded === maxHits - 1;
             let struck = false;
             for (const e of this.enemies) {
-              if (e.state === 'KO') continue;
+              if (!this.isEnemyHittable(e)) continue;
               if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 24) continue;
               if (Math.abs(e.x - v.x) > 135) continue;
               this.damageEnemy(
                 e,
                 owner,
-                isFinal ? 26 : 12,
+                isFinal ? 34 : 17,
                 isFinal ? 560 : 25,
                 isFinal ? -360 : -95,
                 isFinal ? 0.48 : 0.32,
-                isFinal ? 'heavy' : 'punch'
+                isFinal ? 'heavy' : 'punch',
+                isFinal ? 'force' : 'suppress'
               );
               struck = true;
             }
@@ -3291,7 +3319,7 @@ export class Mission16Engine {
             ) {
               this.damageSubBoss(
                 owner,
-                isFinal ? 24 : 11,
+                isFinal ? 32 : 16,
                 isFinal ? 420 : 25,
                 isFinal ? -240 : -75,
                 isFinal ? 0.36 : 0.22,
@@ -3305,7 +3333,7 @@ export class Mission16Engine {
               Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 34 &&
               Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.48 + 100
             ) {
-              this.damageKwid(owner, isFinal ? 28 : 13, isFinal ? 'heavy' : 'punch');
+              this.damageKwid(owner, isFinal ? 36 : 18, isFinal ? 'heavy' : 'punch');
               struck = true;
             }
             for (const pr of this.props) {
@@ -3386,7 +3414,7 @@ export class Mission16Engine {
         v.y += v.vy * dt;
         if (owner && v.hitsRemaining > 0) {
           for (const e of this.enemies) {
-            if (e.state === 'KO' || v.hitSet.has(e.id)) continue;
+            if (!this.isEnemyHittable(e) || v.hitSet.has(e.id)) continue;
             if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 26) continue;
             if (Math.abs(e.x - v.x) > 58) continue;
             const eMidY = e.footY + e.airY - 100;
@@ -3471,7 +3499,7 @@ export class Mission16Engine {
           if (v.hitCooldown <= 0) {
             let struck = false;
             for (const e of this.enemies) {
-              if (e.state === 'KO' || v.hitSet.has(e.id)) continue;
+              if (!this.isEnemyHittable(e) || v.hitSet.has(e.id)) continue;
               if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 24) continue;
               if (Math.abs(e.x - v.x) > 115) continue;
               v.hitSet.add(e.id);
@@ -3541,7 +3569,7 @@ export class Mission16Engine {
           v.idx = 1;
           if (owner) {
             for (const e of this.enemies) {
-              if (e.state === 'KO') continue;
+              if (!this.isEnemyHittable(e)) continue;
               if (
                 Math.abs(e.footY - v.footY) <= DEPTH_TOLERANCE + 20 &&
                 Math.abs(e.x - v.x) <= 115
@@ -3567,7 +3595,7 @@ export class Mission16Engine {
           if (owner) {
             // Keep trapped enemies pulled inside the shaking house
             for (const e of this.enemies) {
-              if (e.state === 'KO') continue;
+              if (!this.isEnemyHittable(e)) continue;
               if (
                 Math.abs(e.footY - v.footY) <= DEPTH_TOLERANCE + 22 &&
                 Math.abs(e.x - v.x) <= 125
@@ -3586,12 +3614,12 @@ export class Mission16Engine {
             const hHits = v.houseHitsLanded ?? 0;
             if (hHits < 4 && hTimer <= 0) {
               for (const e of this.enemies) {
-                if (e.state === 'KO') continue;
+                if (!this.isEnemyHittable(e)) continue;
                 if (
                   Math.abs(e.footY - v.footY) <= DEPTH_TOLERANCE + 22 &&
                   Math.abs(e.x - v.x) <= 125
                 ) {
-                  this.damageEnemy(e, owner, 10, 20, 0, 0.25, 'punch');
+                  this.damageEnemy(e, owner, 14, 20, 0, 0.25, 'punch', 'suppress');
                 }
               }
               if (
@@ -3600,7 +3628,7 @@ export class Mission16Engine {
                 Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 26 &&
                 Math.abs(this.subBoss.x - v.x) <= 135
               ) {
-                this.damageSubBoss(owner, 9, 20, 0, 0.18, 'punch');
+                this.damageSubBoss(owner, 13, 20, 0, 0.18, 'punch');
               }
               if (
                 this.kwidBoss &&
@@ -3608,7 +3636,7 @@ export class Mission16Engine {
                 Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 36 &&
                 Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.48 + 90
               ) {
-                this.damageKwid(owner, 10, 'punch');
+                this.damageKwid(owner, 14, 'punch');
               }
               v.houseHitsLanded = hHits + 1;
               v.houseHitTimer = 0.13;
@@ -3630,12 +3658,12 @@ export class Mission16Engine {
           if (!v.explosionHitDone && owner) {
             v.explosionHitDone = true;
             for (const e of this.enemies) {
-              if (e.state === 'KO') continue;
+              if (!this.isEnemyHittable(e)) continue;
               if (
                 Math.abs(e.x - v.x) <= 155 &&
                 Math.abs(e.footY - v.footY) <= DEPTH_TOLERANCE + 30
               ) {
-                this.damageEnemy(e, owner, 38, 540, -350, 0.5, 'heavy');
+                this.damageEnemy(e, owner, 46, 540, -350, 0.5, 'heavy', 'force');
               }
             }
             if (
@@ -3644,7 +3672,7 @@ export class Mission16Engine {
               Math.abs(this.subBoss.x - v.x) <= 165 &&
               Math.abs(this.subBoss.footY - v.footY) <= DEPTH_TOLERANCE + 32
             ) {
-              this.damageSubBoss(owner, 36, 380, -260, 0.36, 'heavy');
+              this.damageSubBoss(owner, 44, 380, -260, 0.36, 'heavy');
             }
             if (
               this.kwidBoss &&
@@ -3652,7 +3680,7 @@ export class Mission16Engine {
               Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.48 + 125 &&
               Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 38
             ) {
-              this.damageKwid(owner, 40, 'heavy');
+              this.damageKwid(owner, 48, 'heavy');
             }
             for (const pr of this.props) {
               if (
@@ -3680,7 +3708,7 @@ export class Mission16Engine {
         if (owner) {
           const halfW = (v.w ?? 260) * 0.46;
           for (const e of this.enemies) {
-            if (e.state === 'KO') continue;
+            if (!this.isEnemyHittable(e)) continue;
             if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 16) continue;
             if (Math.abs(e.x - v.x) > halfW + 25) continue;
             const cnt = hitCounts.get(e.id) ?? 0;
@@ -3694,7 +3722,8 @@ export class Mission16Engine {
               isLast ? 310 : 75,
               isLast ? -150 : 0,
               isLast ? 0.36 : 0.24,
-              isLast ? 'heavy' : 'punch'
+              isLast ? 'heavy' : 'punch',
+              isLast ? 'force' : 'suppress'
             );
             hitCounts.set(e.id, cnt + 1);
             hitCooldowns.set(e.id, 0.11);
@@ -3799,7 +3828,7 @@ export class Mission16Engine {
           let struck = false;
 
           for (const e of this.enemies) {
-            if (e.state === 'KO') continue;
+            if (!this.isEnemyHittable(e)) continue;
             if (Math.abs(e.footY - v.footY) > DEPTH_TOLERANCE + 24) continue;
             if (Math.abs(e.x - v.x) > hitRadiusX) continue;
             if (!multiHit && v.hitSet.has(e.id)) continue;
@@ -3896,6 +3925,10 @@ export class Mission16Engine {
     }
   }
 
+  private isEnemyHittable(e: M16Enemy): boolean {
+    return e.state !== 'KO' && e.state !== 'KNOCKDOWN' && e.wakeupInvuln <= 0;
+  }
+
   private damageEnemy(
     e: M16Enemy,
     attacker: M16Player,
@@ -3903,8 +3936,11 @@ export class Mission16Engine {
     knockbackX: number,
     knockbackY: number,
     stunSec: number,
-    sfx: 'punch' | 'kick' | 'heavy'
+    sfx: 'punch' | 'kick' | 'heavy',
+    knockdownMode: 'auto' | 'force' | 'suppress' = 'auto'
   ): void {
+    if (!this.isEnemyHittable(e)) return;
+
     const dmg = Math.max(1, Math.round(rawDamage));
     e.hp = Math.max(0, e.hp - dmg);
     e.hitFlash = 0.12;
@@ -3954,9 +3990,36 @@ export class Mission16Engine {
       this.queueSfx('ko');
     } else {
       this.aiDirector.releaseToken(e.id, true);
-      e.state = 'HURT';
-      e.stateTimer = 0;
-      e.stateDuration = stunSec;
+      e.comboHitsTaken += 1;
+      e.recentDamage += dmg;
+
+      const shouldKnockdown =
+        knockdownMode === 'force' ||
+        (knockdownMode !== 'suppress' &&
+          (sfx === 'heavy' ||
+            knockbackY <= -160 ||
+            knockbackX >= 300 ||
+            e.comboHitsTaken >= 3 ||
+            e.recentDamage >= e.maxHp * 0.45));
+
+      if (shouldKnockdown) {
+        e.state = 'KNOCKDOWN';
+        e.stateTimer = 0;
+        e.stateDuration = 0.85;
+        e.knockdownGroundedTime = 0;
+        e.cellIdx = 5;
+        e.vx =
+          attacker.facing *
+          Math.max(240, Math.min(360, Math.abs(knockbackX) || 240));
+        e.vy = Math.min(-220, knockbackY);
+        e.airY = Math.min(e.airY, -2);
+        e.comboHitsTaken = 0;
+        e.recentDamage = 0;
+      } else {
+        e.state = 'HURT';
+        e.stateTimer = 0;
+        e.stateDuration = stunSec;
+      }
     }
   }
 
@@ -4193,6 +4256,10 @@ export class Mission16Engine {
       strafeSign: Math.random() < 0.5 ? 1 : -1,
       strafeTimer: 1.2,
       telegraphTimer: 0,
+      comboHitsTaken: 0,
+      recentDamage: 0,
+      knockdownGroundedTime: 0,
+      wakeupInvuln: 0,
     });
   }
 
@@ -4221,7 +4288,8 @@ export class Mission16Engine {
         x: e.x,
         footY: e.footY,
         alive: e.state !== 'KO',
-        incapacitated: e.state === 'HURT' || e.state === 'KO',
+        incapacitated:
+          e.state === 'HURT' || e.state === 'KNOCKDOWN' || e.state === 'KO',
         busyAttacking:
           e.state === 'WARN' || e.state === 'CHARGE' || e.state === 'ATTACK',
       })),
@@ -4237,6 +4305,19 @@ export class Mission16Engine {
       const e = this.enemies[i];
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+
+      // Wakeup invulnerability blink (Streets of Rage style, synced via e.alpha)
+      if (e.wakeupInvuln > 0) {
+        e.wakeupInvuln = Math.max(0, e.wakeupInvuln - dt);
+        e.alpha =
+          e.wakeupInvuln > 0
+            ? Math.floor(performance.now() / 60) % 2 === 0
+              ? 0.35
+              : 1
+            : 1;
+      } else if (e.state !== 'KO') {
+        e.alpha = 1;
+      }
 
       // Gravity for launched enemies
       if (e.airY < 0 || e.vy < 0) {
@@ -4263,6 +4344,29 @@ export class Mission16Engine {
         continue;
       }
 
+      if (e.state === 'KNOCKDOWN') {
+        e.cellIdx = 5;
+        e.telegraphTimer = 0;
+        e.warnAlert = false;
+        e.stateTimer += dt;
+        e.vx *= Math.max(0, 1 - dt * 5.2);
+        e.x = clamp(e.x + e.vx * dt, 45, this.worldWidth - 45);
+        if (e.airY >= 0) {
+          e.knockdownGroundedTime += dt;
+          if (e.knockdownGroundedTime >= 0.85) {
+            e.state = 'WALK';
+            e.stateTimer = 0;
+            e.knockdownGroundedTime = 0;
+            e.wakeupInvuln = 0.4;
+            e.comboHitsTaken = 0;
+            e.recentDamage = 0;
+            e.cellIdx = 0;
+            e.attackCooldown = Math.max(e.attackCooldown, 0.45);
+          }
+        }
+        continue;
+      }
+
       if (e.state === 'HURT') {
         e.cellIdx = 4;
         e.telegraphTimer = 0;
@@ -4272,8 +4376,14 @@ export class Mission16Engine {
         if (e.stateTimer >= e.stateDuration && e.airY >= 0) {
           e.state = 'WALK';
           e.stateTimer = 0;
+          e.comboHitsTaken = 0;
         }
         continue;
+      }
+
+      // Decay accumulated non-knockdown damage pressure smoothly while upright
+      if (e.recentDamage > 0) {
+        e.recentDamage = Math.max(0, e.recentDamage - e.maxHp * 0.2 * dt);
       }
 
       if (livingPlayers.length === 0) {

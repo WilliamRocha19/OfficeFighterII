@@ -12,7 +12,7 @@ export const FFA_FLOOR_MIN_Y = 518; // ~72% of 720p (208px on 288p grid)
 export const FFA_FLOOR_MAX_Y = 684; // ~95% of 720p (274px on 288p grid)
 export const FFA_DEPTH_TOLERANCE = 58; // ~23px on 288p grid
 export const FFA_KO_TARGET = 15;
-export const FFA_MAX_HP_RATIO = 0.7;
+export const FFA_MAX_HP_RATIO = 0.95;
 
 export type StageId =
   | 'escritorio'
@@ -754,6 +754,7 @@ export type M16EnemyState =
   | 'CHARGE'
   | 'ATTACK'
   | 'HURT'
+  | 'KNOCKDOWN'
   | 'KO';
 
 export type M16PropKind = 'trash' | 'box' | 'cart' | 'cone' | 'bag' | 'parcel';
