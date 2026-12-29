@@ -742,7 +742,70 @@ class RetroSoundEngine {
       case 'continueTick':
         this.continueTick();
         break;
+      case 'iceBlast':
+        this.iceBlast();
+        break;
+      case 'icePool':
+        this.icePool();
+        break;
+      case 'bossTurboLaugh':
+        this.bossTurboLaugh();
+        break;
+      case 'campaignVictory':
+        this.campaignVictory();
+        break;
     }
+  }
+
+  public iceBlast(): void {
+    // Crisp crystalline freezing jet sweep + icy shimmer
+    this.playNoise(0.28, 0.22, 'bandpass', 4200, 1100, 0, 2.2);
+    this.playTone(1760, 620, 0.22, 'triangle', 0.16, 0);
+    this.playTone(2349, 1318, 0.16, 'square', 0.09, 0.03);
+    this.playTone(3136, 1568, 0.14, 'sine', 0.09, 0.07);
+  }
+
+  public icePool(): void {
+    // Freezing floor crackle + glistening crystal arpeggio
+    this.playNoise(0.22, 0.16, 'highpass', 3200, 1400, 0, 1.8);
+    const notes = [1568, 2093, 2637, 1975];
+    notes.forEach((f, idx) => {
+      this.playTone(f, f * 0.92, 0.11, 'triangle', 0.12, idx * 0.045);
+    });
+    this.playTone(240, 95, 0.18, 'sawtooth', 0.11, 0.05);
+  }
+
+  public bossTurboLaugh(): void {
+    // Menacing 4-pulse arcade boss laugh + 16°C Turbo power-up roar
+    const laughs = [340, 310, 285, 255];
+    laughs.forEach((f, i) => {
+      const t = i * 0.16;
+      this.playTone(f, f * 0.72, 0.12, 'sawtooth', 0.19, t);
+      this.playTone(f * 1.5, f * 1.1, 0.1, 'square', 0.1, t + 0.02);
+    });
+    this.playNoise(0.65, 0.24, 'bandpass', 600, 3600, 0.55, 1.6);
+    this.playTone(120, 880, 0.55, 'sawtooth', 0.17, 0.55);
+    this.playTone(523.25, 1568, 0.45, 'triangle', 0.15, 0.72);
+  }
+
+  public campaignVictory(): void {
+    // Grand Finale 90s arcade beat 'em up campaign cleared fanfare!
+    const melody: Array<[number, number, number]> = [
+      [523.25, 0.0, 0.12],
+      [659.25, 0.11, 0.12],
+      [783.99, 0.22, 0.14],
+      [1046.5, 0.36, 0.22],
+      [880.0, 0.58, 0.14],
+      [987.77, 0.72, 0.14],
+      [1046.5, 0.86, 0.42],
+      [1318.51, 0.86, 0.42],
+      [1567.98, 0.96, 0.48],
+    ];
+    for (const [freq, delay, dur] of melody) {
+      this.playTone(freq, freq * 1.005, dur, 'square', 0.14, delay);
+      this.playTone(freq * 0.5, freq * 0.5, dur + 0.04, 'triangle', 0.12, delay);
+    }
+    this.playNoise(0.18, 0.12, 'highpass', 3000, 5200, 0.86, 1.2);
   }
 }
 

@@ -482,6 +482,7 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
   const isSp1Ready = meter >= 50 && meter < 100;
 
   const goArrowUrl = assets.mission16.objetoUrls[14];
+  const isRtl = hud.direction === 'rtl';
   const showRightArrow =
     hud.phase === 'PLAYING' &&
     (hud.showGoArrow || hud.showCatchUpArrow || hud.windowReady);
@@ -790,23 +791,33 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
           </div>
         )}
 
-        {/* RIGHT-EDGE BLINKING AVANCE! / QUEBRE A JANELA! ARROW */}
+        {/* EDGE BLINKING AVANCE! / QUEBRE A JANELA! ARROW (LTR RIGHT OR RTL LEFT) */}
         {showRightArrow && (
-          <div className="absolute right-4 top-1/2 -translate-y-1/2 flex flex-col items-center gap-1 animate-arcade-blink">
+          <div
+            className={`absolute ${
+              isRtl ? 'left-4' : 'right-4'
+            } top-1/2 -translate-y-1/2 flex flex-col items-center gap-1 animate-arcade-blink`}
+          >
             {goArrowUrl && (
               <img
                 src={goArrowUrl}
                 alt="AVANCE!"
                 referrerPolicy="no-referrer"
-                className="w-[88px] h-auto object-contain pixelated drop-shadow-[4px_4px_0_#000]"
+                className={`w-[88px] h-auto object-contain pixelated drop-shadow-[4px_4px_0_#000] ${
+                  isRtl ? 'scale-x-[-1]' : ''
+                }`}
               />
             )}
             <span className="px-2.5 py-1 bg-[#081228]/95 border-2 border-yellow-300 font-arcade text-[9px] text-yellow-300 arcade-text-shadow-sm shadow-[3px_3px_0_#000] whitespace-nowrap">
               {hud.windowReady
                 ? 'QUEBRE A JANELA!'
                 : hud.showCatchUpArrow
-                  ? 'ALCANCE A EQUIPE!'
-                  : 'AVANCE!'}
+                  ? isRtl
+                    ? '◄ ALCANCE A EQUIPE!'
+                    : 'ALCANCE A EQUIPE!'
+                  : isRtl
+                    ? '◄ AVANCE!'
+                    : 'AVANCE!'}
             </span>
           </div>
         )}
@@ -923,6 +934,92 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
         </div>
       )}
 
+      {/* ================= SECTIONS 8-9 FINAL BOSS BAR PANEL (TECNICO DE CLIMATIZACAO) ================= */}
+      {hud.finalBossHud && hud.phase !== 'CONTINUE' && (
+        <div className="relative z-10 flex justify-center mb-1.5 px-4">
+          <div
+            className={`w-[480px] max-w-[92%] bg-[#050d1e]/94 border-[3px] px-2.5 py-2 shadow-[4px_4px_0_#000] flex items-center gap-2.5 ${
+              hud.finalBossHud.bossPhase === 2
+                ? 'border-cyan-300 shadow-[0_0_20px_rgba(56,189,248,0.65),4px_4px_0_#000]'
+                : 'border-sky-400'
+            }`}
+          >
+            {/* Técnico de Climatização Portrait */}
+            <div
+              className={`relative w-[50px] h-[50px] shrink-0 bg-[#07182c] border-2 overflow-hidden ${
+                hud.finalBossHud.bossPhase === 2
+                  ? 'border-cyan-200 animate-pulse'
+                  : 'border-white'
+              }`}
+            >
+              {assets.mission16.bossTecnicoPortraitUrl && (
+                <img
+                  src={assets.mission16.bossTecnicoPortraitUrl}
+                  alt={hud.finalBossHud.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain object-bottom pixelated"
+                />
+              )}
+              <span
+                className={`absolute bottom-0 inset-x-0 font-arcade text-[6px] text-center leading-tight ${
+                  hud.finalBossHud.bossPhase === 2
+                    ? 'bg-cyan-400 text-black'
+                    : 'bg-sky-700 text-white'
+                }`}
+              >
+                {hud.finalBossHud.bossPhase === 2 ? 'FASE 2' : 'FASE 1'}
+              </span>
+            </div>
+
+            {/* Final Boss Name & Glacial HP Bar */}
+            <div className="flex-1 min-w-0 flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`font-arcade text-[8.5px] arcade-text-shadow-sm truncate ${
+                    hud.finalBossHud.bossPhase === 2
+                      ? 'text-cyan-200 animate-arcade-blink'
+                      : 'text-sky-200'
+                  }`}
+                >
+                  {hud.finalBossHud.name}
+                </span>
+                <span className="font-arcade text-[8px] text-slate-100 tabular-nums shrink-0">
+                  {hud.finalBossHud.alive
+                    ? `${hud.finalBossHud.hp}/${hud.finalBossHud.maxHp}`
+                    : 'K.O.!'}
+                </span>
+              </div>
+              <div className="relative w-full h-[15px] bg-[#071324] pixel-bevel-bar overflow-hidden">
+                <div
+                  className={`h-full transition-[width] duration-100 ${
+                    hud.finalBossHud.bossPhase === 2
+                      ? 'bg-gradient-to-r from-blue-600 via-cyan-400 to-white'
+                      : 'bg-gradient-to-r from-sky-700 via-sky-400 to-cyan-200'
+                  }`}
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        (hud.finalBossHud.hp / Math.max(1, hud.finalBossHud.maxHp)) * 100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between font-arcade text-[7px] text-cyan-300/90">
+                <span>
+                  {hud.finalBossHud.bossPhase === 2
+                    ? 'MODO TURBO 16°C · PULE PARA ESCAPAR DO GELO!'
+                    : 'CHEFE FINAL · PORTAL JAPONES'}
+                </span>
+                <span>16°C</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ================= BOTTOM COMPACT FOOTER HINTS ================= */}
       <div className="relative z-10 flex items-center justify-center gap-4 text-[9px] font-arcade text-slate-100 arcade-text-shadow-sm">
         <button
@@ -1000,7 +1097,7 @@ export const Mission16Hud: React.FC<Mission16HudProps> = ({
               }}
               className="pixel-arcade-btn bg-[#240a10] border-red-400 text-red-200 hover:bg-red-500 hover:text-white px-7 py-4 font-arcade text-[14px] cursor-pointer shadow-[6px_6px_0_#000] whitespace-nowrap"
             >
-              MENU PRINCIPAL
+              {hud.isHost ? 'ENCERRAR (PLACAR)' : 'MENU PRINCIPAL'}
             </button>
           </div>
         </div>
@@ -1047,12 +1144,14 @@ export const Mission16Act1ResultScreen: React.FC<
   const [cursor, setCursor] = useState(0);
   const virtualPrevRef = useRef<Record<string, boolean>>({});
 
+  const isVictory = result.campaignVictory !== false;
+
   const mvp =
     result.players.find((p) => p.isMvp) ?? result.players[0] ?? null;
 
   const actions = isHost
     ? [
-        { label: '▶ JOGAR ATO 1–2 NOVAMENTE', fn: onPlayAgain, primary: true },
+        { label: '▶ JOGAR NOVAMENTE', fn: onPlayAgain, primary: true },
         { label: 'MENU PRINCIPAL', fn: onMainMenu, primary: false },
       ]
     : [{ label: 'MENU PRINCIPAL', fn: onMainMenu, primary: true }];
@@ -1122,20 +1221,29 @@ export const Mission16Act1ResultScreen: React.FC<
     };
   });
 
+  const backdropUrl = isVictory
+    ? assets.arenaUrls32.torii_noite
+    : result.actNumber >= 3
+      ? assets.arenaUrls32.torii_dia
+      : result.actNumber === 2
+        ? assets.arenaUrls32.kwid
+        : assets.arenaUrls32.quinto;
+
   return (
     <div className="relative w-[1280px] h-[720px] overflow-hidden flex flex-col justify-between bg-[#040914] select-none">
-      {/* Backdrop: Estacionamento (Act 2) or Quinto Andar (Act 1) */}
+      {/* Backdrop: Portal Japonês Noite (Grand Finale Victory) or Stage Reached */}
       <img
-        src={result.actNumber >= 2 ? assets.arenaUrls32.kwid : assets.arenaUrls32.quinto}
-        alt={result.actNumber >= 2 ? 'Estacionamento' : 'Quinto Andar'}
+        src={backdropUrl}
+        alt={isVictory ? 'Portal Japones Noite' : 'Missao 16C'}
         referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover pixelated opacity-30"
+        className="absolute inset-0 w-full h-full object-cover pixelated opacity-35"
       />
       <div
         className="absolute inset-0"
         style={{
-          background:
-            'linear-gradient(180deg, rgba(4,10,24,0.88) 0%, rgba(5,12,28,0.82) 55%, rgba(2,5,12,0.96) 100%)',
+          background: isVictory
+            ? 'linear-gradient(180deg, rgba(4,12,28,0.84) 0%, rgba(6,16,36,0.78) 55%, rgba(2,6,14,0.95) 100%)'
+            : 'linear-gradient(180deg, rgba(22,6,10,0.88) 0%, rgba(12,8,20,0.84) 55%, rgba(4,5,12,0.96) 100%)',
         }}
       />
 
@@ -1151,22 +1259,34 @@ export const Mission16Act1ResultScreen: React.FC<
       {/* TOP TITLE HEADER */}
       <div className="relative z-20 pt-4 px-[116px] flex flex-col items-center gap-1.5">
         <PixelText
-          text={`ATO ${result.actNumber} CONCLUIDO!`}
+          text={isVictory ? 'MISSAO 16°C CUMPRIDA!' : 'FIM DE EXPEDIENTE!'}
           nativeSize={18}
-          scale={3.4}
+          scale={3.3}
           italic={true}
           slantStep={2}
-          colors={['#FFFFFF', '#FEF08A', '#38BDF8']}
+          colors={
+            isVictory
+              ? ['#FFFFFF', '#FEF08A', '#38BDF8']
+              : ['#FFFFFF', '#FCA5A5', '#EF4444']
+          }
           outlineColor="#050914"
           shadowColor="#050914"
           shadowOffset={2}
           align="center"
         />
         <div className="flex items-center justify-center gap-2 flex-wrap">
-          <div className="px-4 py-1 bg-[#071226]/90 border-2 border-cyan-400 font-arcade text-[9.5px] text-cyan-200 arcade-text-shadow-sm tabular-nums">
-            {result.actNumber >= 2
-              ? 'ESTACIONAMENTO LIMPO · ANGOLEK & KWID DERROTADOS'
-              : 'FUGA PELA JANELA DO QUINTO ANDAR'}{' '}
+          <div
+            className={`px-4 py-1 bg-[#071226]/90 border-2 font-arcade text-[9.5px] arcade-text-shadow-sm tabular-nums ${
+              isVictory
+                ? 'border-cyan-400 text-cyan-200'
+                : 'border-red-400 text-amber-200'
+            }`}
+          >
+            {isVictory
+              ? 'AR-CONDICIONADO EM 22°C! · TECNICO DERROTADO'
+              : `PAROU NO TRECHO ${result.reachedSectionNumber ?? 1}/9 (${
+                  result.reachedSectionName ?? 'ESCRITORIO'
+                })`}{' '}
             · TEMPO {formatSeconds(result.durationSec)} · {result.totalKills} INIMIGOS ·{' '}
             {result.continuesUsed} CONTINUES
           </div>
@@ -1309,13 +1429,33 @@ export const Mission16Act1ResultScreen: React.FC<
             </div>
           </div>
 
-          {/* ATO 3 TEASER BANNER */}
-          <div className="px-5 py-3 bg-[#101c3a] border-[3px] border-amber-400 shadow-[5px_5px_0_#000] flex items-center justify-center gap-3 text-center">
-            <Snowflake size={18} className="text-cyan-300 shrink-0" />
-            <span className="font-arcade text-[11px] text-yellow-300 arcade-text-shadow-sm tracking-wide">
-              ATO 3 (PARQUE &amp; PORTAL JAPONES — CHEFE FINAL) EM BREVE!
+          {/* GRAND FINALE CAMPAIGN RIBBON */}
+          <div
+            className={`px-5 py-3 border-[3px] shadow-[5px_5px_0_#000] flex items-center justify-center gap-3 text-center ${
+              isVictory
+                ? 'bg-[#0b2336] border-amber-400'
+                : 'bg-[#220a10] border-red-400'
+            }`}
+          >
+            {isVictory ? (
+              <Trophy size={18} className="text-yellow-300 shrink-0" />
+            ) : (
+              <Snowflake size={18} className="text-cyan-300 shrink-0" />
+            )}
+            <span
+              className={`font-arcade text-[11px] arcade-text-shadow-sm tracking-wide ${
+                isVictory ? 'text-yellow-300' : 'text-red-200'
+              }`}
+            >
+              {isVictory
+                ? '★ CAMPANHA COMPLETA (9/9 TRECHOS) — ESCRITORIO EM 22°C! ★'
+                : 'TENTE NOVAMENTE PARA DERROTAR O TECNICO DE CLIMATIZACAO!'}
             </span>
-            <Snowflake size={18} className="text-cyan-300 shrink-0" />
+            {isVictory ? (
+              <Trophy size={18} className="text-yellow-300 shrink-0" />
+            ) : (
+              <Snowflake size={18} className="text-cyan-300 shrink-0" />
+            )}
           </div>
         </div>
       </div>

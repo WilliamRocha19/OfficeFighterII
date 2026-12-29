@@ -117,7 +117,11 @@ export type SfxEventName =
   | 'pickupItem'
   | 'propBreak'
   | 'throwItem'
-  | 'continueTick';
+  | 'continueTick'
+  | 'iceBlast'
+  | 'icePool'
+  | 'bossTurboLaugh'
+  | 'campaignVictory';
 
 export interface NetP2InputPacket {
   type: 'p2_input';
@@ -358,7 +362,8 @@ export interface NetFfaVfxItem {
     | 'CODE_SOLO'
     | 'CAFFEINE_CAP'
     | 'CAFFEINE_AURA'
-    | 'CAFFEINE_TRAIL';
+    | 'CAFFEINE_TRAIL'
+    | 'ICE_BLAST';
   owner: number; // slotId 1..8
   x: number;
   y: number;
@@ -757,7 +762,16 @@ export type M16EnemyState =
   | 'KNOCKDOWN'
   | 'KO';
 
-export type M16PropKind = 'trash' | 'box' | 'cart' | 'cone' | 'bag' | 'parcel';
+export type M16PropKind =
+  | 'trash'
+  | 'box'
+  | 'cart'
+  | 'cone'
+  | 'bag'
+  | 'parcel'
+  | 'bench'
+  | 'snack'
+  | 'crate';
 export type M16ItemKind = 'coffee' | 'marmita';
 export type M16ProjectileKind = 'mouse' | 'keyboard' | 'toner' | 'monitor';
 
@@ -772,16 +786,38 @@ export type M16SubBossAction =
   | 'HURT'
   | 'KO';
 
+export type M16FinalBossAction =
+  | 'IDLE'
+  | 'WALK'
+  | 'WRENCH'
+  | 'ICE_AIM'
+  | 'ICE_FIRE'
+  | 'POOL_AIM'
+  | 'POOL_CAST'
+  | 'SUMMON'
+  | 'GUARD'
+  | 'HURT'
+  | 'TAUNT'
+  | 'KO';
+
 export interface Mission16Assets {
   zumbis: SpriteCell[][]; // [row 0..2][col 0..5] (Estagiário, Analista, Supervisor)
   especiais: SpriteCell[][]; // [row 0..1][col 0..5] (Dasher, Arremessador TI)
   objetos: SpriteCell[]; // 18 trimmed sprites from beatemup_etapa1_objetos.png (6x3)
   objetoUrls: string[]; // data URLs for HUD/UI sprites (heart, arrow, coffee, marmita, etc.)
   propsRua: SpriteCell[]; // 6 trimmed sprites from props_rua_sheet.png (3x2)
+  propsParque: SpriteCell[]; // 6 trimmed sprites from props_parque_sheet.png (3x2)
+  bossTecnico: SpriteCell[]; // 12 sprites from boss_tecnico_clima_sheet.png (sliceByColumnGaps 3x4)
+  bossTecnicoPortraitUrl: string; // slot [11] HUD portrait
+  bossGeloVfx: SpriteCell[]; // 2 trimmed sprites from boss_gelo_vfx.png (2x1): [0] ice blast, [1] frozen pool
   bgCorredor: HTMLImageElement; // bg_mod_corredor_escritorio.png (512x288)
   bgElevador: HTMLImageElement; // bg_elevador_hold.png (512x288)
   bgRua1: HTMLImageElement; // bg_mod_rua_itajai_1.png (512x288)
   bgRua2: HTMLImageElement; // bg_mod_rua_itajai_2.png (512x288)
+  bgParqueSky: HTMLImageElement; // bg_parque_sky.png (512x288)
+  bgParqueMid1: HTMLImageElement; // bg_parque_mid_1.png (512x288)
+  bgParqueMid2: HTMLImageElement; // bg_parque_mid_2.png (512x288)
+  bgParqueChao: HTMLImageElement; // bg_parque_chao.png (512x288)
   bgCorredorUrl: string;
   bgElevadorUrl: string;
   bgRua1Url: string;
@@ -828,6 +864,7 @@ export interface NetM16PlayerState {
   revivesGiven: number;
   itemsPicked: number;
   escapedWindow?: boolean;
+  chilled?: boolean;
 }
 
 export interface NetM16EnemyState {
@@ -873,6 +910,29 @@ export interface NetM16KwidState {
   destroyed: boolean;
 }
 
+export interface NetM16FinalBossState {
+  x: number;
+  footY: number;
+  airY: number;
+  facing: 1 | -1;
+  action: M16FinalBossAction;
+  cellIdx: number;
+  hp: number;
+  maxHp: number;
+  bossPhase: 1 | 2;
+  hitFlash: number;
+  warnAlert: boolean;
+  alpha: number;
+}
+
+export interface NetM16IcePoolState {
+  id: number;
+  x: number;
+  footY: number;
+  age: number;
+  duration: number;
+}
+
 export interface NetM16PropState {
   id: number;
   kind: M16PropKind;
@@ -903,9 +963,10 @@ export interface NetM16ProjectileState {
 export interface NetM16StatePacket {
   type: 'm16_state';
   seq: number;
-  sectionIndex: number; // 0..5
+  sectionIndex: number; // 0..8
   sectionName: string;
   sectionSub: string;
+  direction?: 'ltr' | 'rtl';
   phase:
     | 'INTRO'
     | 'PLAYING'
@@ -935,6 +996,8 @@ export interface NetM16StatePacket {
   enemies: NetM16EnemyState[];
   subBoss?: NetM16SubBossState | null;
   kwid?: NetM16KwidState | null;
+  finalBoss?: NetM16FinalBossState | null;
+  icePools?: NetM16IcePoolState[];
   props: NetM16PropState[];
   items: NetM16ItemState[];
   projectiles: NetM16ProjectileState[];
@@ -968,6 +1031,9 @@ export interface Mission16Result {
   totalKills: number;
   furyRouteBonus?: boolean;
   furyBonusPoints?: number;
+  campaignVictory?: boolean;
+  reachedSectionNumber?: number;
+  reachedSectionName?: string;
   players: Mission16PlayerSummary[];
 }
 
@@ -998,6 +1064,14 @@ export interface Mission16BossHudState {
   kwidDestroyed: boolean;
 }
 
+export interface Mission16FinalBossHudState {
+  name: string;
+  hp: number;
+  maxHp: number;
+  bossPhase: 1 | 2;
+  alive: boolean;
+}
+
 export interface Mission16HudState {
   roomCode: string;
   playerCount: number;
@@ -1008,6 +1082,7 @@ export interface Mission16HudState {
   sectionTotal: number;
   sectionName: string;
   sectionSub: string;
+  direction?: 'ltr' | 'rtl';
   waveLabel: string | null;
   phase:
     | 'INTRO'
@@ -1026,6 +1101,7 @@ export interface Mission16HudState {
   showCatchUpArrow: boolean;
   windowReady: boolean;
   bossHud?: Mission16BossHudState | null;
+  finalBossHud?: Mission16FinalBossHudState | null;
   players: Mission16HudPlayer[];
   paused: boolean;
   showCommandList: boolean;

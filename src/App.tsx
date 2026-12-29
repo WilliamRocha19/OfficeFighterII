@@ -1959,7 +1959,18 @@ export default function App() {
                         eng.requestContinue();
                       }
                     }}
-                    onExitToMenu={exitM16ToTitle}
+                    onExitToMenu={() => {
+                      const eng = engineRef.current;
+                      if (
+                        m16HudState.phase === 'CONTINUE' &&
+                        m16HudState.isHost &&
+                        eng instanceof Mission16Engine
+                      ) {
+                        eng.giveUpToSummary();
+                      } else {
+                        exitM16ToTitle();
+                      }
+                    }}
                     virtualInputRef={uiVirtualInputRef}
                   />
                 ) : (

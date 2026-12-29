@@ -921,12 +921,12 @@ export async function loadAndProcessAssets(
     },
   ];
 
-  // Dynamic total step count (1 image per frame, including native P2 assets + 8 Mission 16C PNGs)
+  // Dynamic total step count (1 image per frame, including native P2 assets + 15 Mission 16C PNGs)
   const nativeP2ExtraSteps = sheetSpecs.reduce(
     (acc, s) => acc + (s.sheetP2Url ? 1 : 0) + (s.portraitP2Url ? 1 : 0),
     0
   );
-  const totalSteps = sheetSpecs.length * 2 + nativeP2ExtraSteps + 23;
+  const totalSteps = sheetSpecs.length * 2 + nativeP2ExtraSteps + 30;
   let completedSteps = 0;
 
   const reportStep = async (label: string) => {
@@ -1162,6 +1162,53 @@ export async function loadAndProcessAssets(
   );
   await finishStep('Missão 16°C: Props da Rua prontos');
 
+  // 4D) Missão 16°C (Etapa 3 Grand Finale — 7 PNGs 1x, ZERO chroma-key & ZERO green-spill!)
+  await reportStep('Missão 16°C: Parque Beira-Rio (Céu)...');
+  const m16BgParqueSky = await loadImage(ASSET_URLS.m16BgParqueSky);
+  await finishStep('Missão 16°C: Céu do Parque pronto');
+
+  await reportStep('Missão 16°C: Parque Beira-Rio (Pista de Skate)...');
+  const m16BgParqueMid1 = await loadImage(ASSET_URLS.m16BgParqueMid1);
+  await finishStep('Missão 16°C: Pista de Skate pronta');
+
+  await reportStep('Missão 16°C: Parque Beira-Rio (Praça)...');
+  const m16BgParqueMid2 = await loadImage(ASSET_URLS.m16BgParqueMid2);
+  await finishStep('Missão 16°C: Praça do Parque pronta');
+
+  await reportStep('Missão 16°C: Parque Beira-Rio (Calçadão)...');
+  const m16BgParqueChao = await loadImage(ASSET_URLS.m16BgParqueChao);
+  await finishStep('Missão 16°C: Calçadão pronto');
+
+  await reportStep('Missão 16°C: Props do Parque...');
+  const m16PropsParqueImg = await loadImage(ASSET_URLS.m16PropsParque);
+  const m16PropsParque = sliceAndTrimGrid(
+    prepareSourceCanvas(m16PropsParqueImg, true),
+    3,
+    2,
+    0
+  );
+  await finishStep('Missão 16°C: Props do Parque prontos');
+
+  await reportStep('Missão 16°C: Chefe Técnico de Climatização...');
+  const m16BossTecnicoImg = await loadImage(ASSET_URLS.m16BossTecnico);
+  const m16BossTecnicoRows = sliceByColumnGaps(
+    prepareSourceCanvas(m16BossTecnicoImg, true),
+    3,
+    4
+  );
+  const m16BossTecnico = m16BossTecnicoRows.flat();
+  await finishStep('Missão 16°C: Técnico de Climatização pronto');
+
+  await reportStep('Missão 16°C: VFX de Gelo...');
+  const m16BossGeloImg = await loadImage(ASSET_URLS.m16BossGeloVfx);
+  const m16BossGeloVfx = sliceAndTrimGrid(
+    prepareSourceCanvas(m16BossGeloImg, true),
+    2,
+    1,
+    0
+  );
+  await finishStep('Missão 16°C: VFX de Gelo prontos');
+
   // 5) Finalize fighter data URLs & Kwid previews (native resolution & faithful palette)
   await reportStep('Finalizando sprites...');
 
@@ -1246,10 +1293,19 @@ export async function loadAndProcessAssets(
     objetos: m16Objetos,
     objetoUrls: m16Objetos.map((c) => c.canvas.toDataURL('image/png')),
     propsRua: m16PropsRua,
+    propsParque: m16PropsParque,
+    bossTecnico: m16BossTecnico,
+    bossTecnicoPortraitUrl:
+      m16BossTecnico[11]?.canvas.toDataURL('image/png') ?? '',
+    bossGeloVfx: m16BossGeloVfx,
     bgCorredor: m16BgCorredor,
     bgElevador: m16BgElevador,
     bgRua1: m16BgRua1,
     bgRua2: m16BgRua2,
+    bgParqueSky: m16BgParqueSky,
+    bgParqueMid1: m16BgParqueMid1,
+    bgParqueMid2: m16BgParqueMid2,
+    bgParqueChao: m16BgParqueChao,
     bgCorredorUrl: ASSET_URLS.m16BgCorredor,
     bgElevadorUrl: ASSET_URLS.m16BgElevador,
     bgRua1Url: ASSET_URLS.m16BgRua1,

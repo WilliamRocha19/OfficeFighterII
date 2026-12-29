@@ -6,7 +6,10 @@ export type M16StageBgKind =
   | 'elevador'
   | 'quinto'
   | 'rua_itajai'
-  | 'estacionamento';
+  | 'estacionamento'
+  | 'parque_beira_rio'
+  | 'torii_dia'
+  | 'torii_noite';
 
 export interface M16EnemySpawnSpec {
   kind: M16EnemyKind;
@@ -56,8 +59,12 @@ export interface Mission16StageDef {
   windowEscape?: boolean;
   /** True when players drop from the sky on entry (e.g. landing on Rua de Itajaí after the 5th-floor jump) */
   landingDrop?: boolean;
+  /** Optional traversal direction (default 'ltr'; 'rtl' for Trecho 7 Beira-Rio right-to-left) */
+  direction?: 'ltr' | 'rtl';
   /** True for Section 6 Parking Lot Dual Sub-Boss (Angolek P2 + White Kwid) */
   subBossParking?: boolean;
+  /** Final Boss phase for Sections 8 (Phase 1 Dia) & 9 (Phase 2 Noite Turbo) */
+  finalBossPhase?: 1 | 2;
   props: M16PropPlacement[];
   waves: M16WaveSpec[];
 }
@@ -441,6 +448,129 @@ export const MISSION_16C_STAGES: Mission16StageDef[] = [
     props: [
       { kind: 'cone', xRatio: 0.11, laneRatio: 0.24, drop: 'coffee' },
       { kind: 'parcel', xRatio: 0.9, laneRatio: 0.82, drop: 'marmita' },
+    ],
+    waves: [],
+  },
+
+  // =========================================================================
+  // TRECHO 7 — PARQUE DE ITAJAÍ (BEIRA-RIO — 3 CAMADAS PARALLAX, DIREITA → ESQUERDA!)
+  // =========================================================================
+  {
+    id: 'act3_parque',
+    act: 3,
+    sectionNumber: 7,
+    name: 'PARQUE BEIRA-RIO',
+    subtitle: 'ATO 3 · TRECHO 7 — RUMO AO PORTAL JAPONES',
+    bgKind: 'parque_beira_rio',
+    worldWidth: 3840,
+    tileCount: 3,
+    floorMinY: 0.72,
+    floorMaxY: 0.95,
+    direction: 'rtl',
+    props: [
+      { kind: 'bench', xRatio: 0.86, laneRatio: 0.22, drop: 'coffee' },
+      { kind: 'crate', xRatio: 0.72, laneRatio: 0.8, drop: 'coffee' },
+      { kind: 'snack', xRatio: 0.54, laneRatio: 0.24, drop: 'marmita' },
+      { kind: 'bench', xRatio: 0.39, laneRatio: 0.78, drop: 'coffee' },
+      { kind: 'crate', xRatio: 0.24, laneRatio: 0.24, drop: 'coffee' },
+      { kind: 'snack', xRatio: 0.11, laneRatio: 0.76, drop: 'marmita' },
+    ],
+    waves: [
+      {
+        id: 'parque_w1',
+        label: 'HORDA 1/3',
+        triggerRatio: 0.86,
+        lockLeftRatio: 0.64,
+        lockRightRatio: 1.0,
+        spawns: [
+          { kind: 'supervisor', side: 'left', delay: 0.12, laneRatio: 0.36 },
+          { kind: 'analista', side: 'left', delay: 0.45, laneRatio: 0.76 },
+          { kind: 'dasher', side: 'left', delay: 0.85, laneRatio: 0.52 },
+          { kind: 'ti', side: 'right', delay: 1.25, laneRatio: 0.3, heavyThrowBias: true },
+        ],
+        extraCoopSpawns: [
+          { kind: 'supervisor', side: 'right', delay: 1.05, laneRatio: 0.72 },
+          { kind: 'dasher', side: 'left', delay: 1.65, laneRatio: 0.44 },
+        ],
+      },
+      {
+        id: 'parque_w2',
+        label: 'HORDA 2/3',
+        triggerRatio: 0.53,
+        lockLeftRatio: 0.31,
+        lockRightRatio: 0.67,
+        spawns: [
+          { kind: 'supervisor', side: 'left', delay: 0.12, laneRatio: 0.32 },
+          { kind: 'dasher', side: 'right', delay: 0.45, laneRatio: 0.68 },
+          { kind: 'ti', side: 'left', delay: 0.82, laneRatio: 0.26, heavyThrowBias: true },
+          { kind: 'analista', side: 'left', delay: 1.2, laneRatio: 0.8 },
+          { kind: 'dasher', side: 'left', delay: 1.6, laneRatio: 0.48 },
+        ],
+        extraCoopSpawns: [
+          { kind: 'supervisor', side: 'right', delay: 1.4, laneRatio: 0.34 },
+          { kind: 'ti', side: 'right', delay: 1.9, laneRatio: 0.76, heavyThrowBias: true },
+        ],
+      },
+      {
+        id: 'parque_w3',
+        label: 'HORDA 3/3',
+        triggerRatio: 0.23,
+        lockLeftRatio: 0.0,
+        lockRightRatio: 0.34,
+        spawns: [
+          { kind: 'supervisor', side: 'left', delay: 0.12, laneRatio: 0.3 },
+          { kind: 'supervisor', side: 'right', delay: 0.48, laneRatio: 0.74 },
+          { kind: 'dasher', side: 'left', delay: 0.82, laneRatio: 0.52 },
+          { kind: 'ti', side: 'left', delay: 1.18, laneRatio: 0.24, heavyThrowBias: true },
+          { kind: 'ti', side: 'right', delay: 1.55, laneRatio: 0.82, heavyThrowBias: true },
+          { kind: 'dasher', side: 'left', delay: 1.9, laneRatio: 0.62 },
+        ],
+        extraCoopSpawns: [
+          { kind: 'supervisor', side: 'left', delay: 1.7, laneRatio: 0.4 },
+          { kind: 'ti', side: 'left', delay: 2.15, laneRatio: 0.7, heavyThrowBias: true },
+        ],
+      },
+    ],
+  },
+
+  // =========================================================================
+  // TRECHO 8 — PORTAL JAPONÊS (DIA): CHEFE FINAL FASE 1 — TÉCNICO DE CLIMATIZAÇÃO!
+  // =========================================================================
+  {
+    id: 'act3_portal_dia',
+    act: 3,
+    sectionNumber: 8,
+    name: 'PORTAL JAPONES (DIA)',
+    subtitle: 'CHEFE FINAL · FASE 1 — TECNICO DE CLIMATIZACAO',
+    bgKind: 'torii_dia',
+    worldWidth: 1280,
+    floorMinY: 0.76,
+    floorMaxY: 0.95,
+    finalBossPhase: 1,
+    props: [
+      { kind: 'crate', xRatio: 0.12, laneRatio: 0.25, drop: 'coffee' },
+      { kind: 'bench', xRatio: 0.88, laneRatio: 0.82, drop: 'marmita' },
+    ],
+    waves: [],
+  },
+
+  // =========================================================================
+  // TRECHO 9 — PORTAL JAPONÊS (NOITE): CLÍMAX FASE 2 — TÉCNICO 16°C TURBO + POÇAS CONGELADAS!
+  // =========================================================================
+  {
+    id: 'act3_portal_noite',
+    act: 3,
+    sectionNumber: 9,
+    name: 'PORTAL JAPONES (NOITE)',
+    subtitle: 'CLIMAX FINAL · TECNICO 16°C TURBO!',
+    bgKind: 'torii_noite',
+    worldWidth: 1280,
+    floorMinY: 0.76,
+    floorMaxY: 0.95,
+    finalBossPhase: 2,
+    props: [
+      { kind: 'crate', xRatio: 0.12, laneRatio: 0.24, drop: 'marmita' },
+      { kind: 'snack', xRatio: 0.88, laneRatio: 0.82, drop: 'coffee' },
     ],
     waves: [],
   },

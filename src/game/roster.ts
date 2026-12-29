@@ -61,6 +61,13 @@ export const ASSET_URLS = {
   m16BgRua1: '/assets/aistudio/bg_mod_rua_itajai_1.png',
   m16BgRua2: '/assets/aistudio/bg_mod_rua_itajai_2.png',
   m16PropsRua: '/assets/aistudio/props_rua_sheet.png',
+  m16BgParqueSky: '/assets/aistudio/bg_parque_sky.png',
+  m16BgParqueMid1: '/assets/aistudio/bg_parque_mid_1.png',
+  m16BgParqueMid2: '/assets/aistudio/bg_parque_mid_2.png',
+  m16BgParqueChao: '/assets/aistudio/bg_parque_chao.png',
+  m16PropsParque: '/assets/aistudio/props_parque_sheet.png',
+  m16BossTecnico: '/assets/aistudio/boss_tecnico_clima_sheet.png',
+  m16BossGeloVfx: '/assets/aistudio/boss_gelo_vfx.png',
 } as const;
 
 export const PLAYABLE_STAGE_IDS: StageId[] = [

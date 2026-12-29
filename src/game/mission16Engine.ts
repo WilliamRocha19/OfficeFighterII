@@ -25,12 +25,14 @@ import {
   KWID_TARGET_WIDTH,
   M16EnemyKind,
   M16EnemyState,
+  M16FinalBossAction,
   M16ItemKind,
   M16NetPacket,
   M16PropKind,
   M16ProjectileKind,
   M16SubBossAction,
   Mission16BossHudState,
+  Mission16FinalBossHudState,
   Mission16HudPlayer,
   Mission16HudState,
   Mission16PlayerSummary,
@@ -38,6 +40,8 @@ import {
   MoveSpec,
   NetFfaVfxItem,
   NetM16EnemyState,
+  NetM16FinalBossState,
+  NetM16IcePoolState,
   NetM16InputPacket,
   NetM16ItemState,
   NetM16KwidState,
@@ -54,6 +58,7 @@ import {
 
 const SUB_BOSS_ID = -101;
 const KWID_BOSS_ID = -102;
+const FINAL_BOSS_ID = -103;
 
 const GRAVITY = 2250;
 const DEPTH_TOLERANCE = 58;
@@ -205,6 +210,7 @@ interface M16Player {
   itemsPicked: number;
   timesDowned: number;
   escapedWindow: boolean;
+  chilled: boolean;
 
   // Guest input & anti-AFK
   input: PlayerInputState;
@@ -290,6 +296,55 @@ interface M16KwidBoss {
   shakeTimer: number;
   hitFlash: number;
   destroyed: boolean;
+}
+
+interface M16FinalBoss {
+  x: number;
+  footY: number;
+  airY: number;
+  targetX: number;
+  targetFootY: number;
+  targetAirY: number;
+  vx: number;
+  vz: number;
+  vy: number;
+  facing: 1 | -1;
+  action: M16FinalBossAction;
+  actionTimer: number;
+  actionDuration: number;
+  walkTime: number;
+  cellIdx: number;
+  hp: number;
+  maxHp: number;
+  bossPhase: 1 | 2;
+  hitFlash: number;
+  warnAlert: boolean;
+  alpha: number;
+  attackCooldown: number;
+  attackHasHit: boolean;
+  shotsRemaining: number;
+  nextShotTimer: number;
+  comboHitsTaken: number;
+  summonTriggered: boolean;
+  poolCooldown: number;
+  strafeSign: 1 | -1;
+  strafeTimer: number;
+}
+
+interface M16IcePool {
+  id: number;
+  x: number;
+  footY: number;
+  age: number;
+  duration: number;
+}
+
+interface M16Snowflake {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
 }
 
 interface M16Prop {
@@ -506,6 +561,12 @@ export class Mission16Engine {
   private enemies: M16Enemy[] = [];
   private subBoss: M16SubBoss | null = null;
   private kwidBoss: M16KwidBoss | null = null;
+  private finalBoss: M16FinalBoss | null = null;
+  private icePools: M16IcePool[] = [];
+  private snowflakes: M16Snowflake[] = [];
+  private finalBossTransitionTimer = 0;
+  private finalBossSlowMoTimer = 0;
+  private finalBossVictoryDelay = 0;
   private furyRouteBonus = false;
   private kwidAutoExplodeTimer = 0;
   private bossClearDelay = 0;
@@ -637,6 +698,15 @@ export class Mission16Engine {
     }
   }
 
+  public giveUpToSummary(): void {
+    if (this.role === 'host' && this.phase === 'CONTINUE') {
+      this.gameOverTriggered = true;
+      this.finishAct(false);
+    } else {
+      this.onGameOverExit?.();
+    }
+  }
+
   private queueSfx(name: SfxEventName): void {
     sound.playByName(name);
     if (this.role === 'host') {
@@ -693,6 +763,7 @@ export class Mission16Engine {
         spawnX,
         spawnY
       );
+      created.facing = this.stage.direction === 'rtl' ? -1 : 1;
       created.invuln = INVULN_DROP_IN;
       this.queueSfx('reviveChime');
       this.showToast(`${created.config.shortName} ENTROU!`);
@@ -816,6 +887,7 @@ export class Mission16Engine {
       local.revivesGiven = np.revivesGiven;
       local.itemsPicked = np.itemsPicked;
       local.escapedWindow = Boolean(np.escapedWindow);
+      local.chilled = Boolean(np.chilled);
     }
 
     // Reconcile enemies smoothly
@@ -978,6 +1050,68 @@ export class Mission16Engine {
       this.kwidBoss = null;
     }
 
+    // Reconcile Sections 8–9 Final Boss (Técnico de Climatização) & Frozen Pools
+    if (pkt.finalBoss) {
+      const nf = pkt.finalBoss;
+      if (!this.finalBoss) {
+        this.finalBoss = {
+          x: nf.x,
+          footY: nf.footY,
+          airY: nf.airY,
+          targetX: nf.x,
+          targetFootY: nf.footY,
+          targetAirY: nf.airY,
+          vx: 0,
+          vz: 0,
+          vy: 0,
+          facing: nf.facing,
+          action: nf.action,
+          actionTimer: 0,
+          actionDuration: 0,
+          walkTime: 0,
+          cellIdx: nf.cellIdx,
+          hp: nf.hp,
+          maxHp: nf.maxHp,
+          bossPhase: nf.bossPhase,
+          hitFlash: nf.hitFlash,
+          warnAlert: nf.warnAlert,
+          alpha: nf.alpha,
+          attackCooldown: 0,
+          attackHasHit: false,
+          shotsRemaining: 0,
+          nextShotTimer: 0,
+          comboHitsTaken: 0,
+          summonTriggered: false,
+          poolCooldown: 0,
+          strafeSign: 1,
+          strafeTimer: 0,
+        };
+      } else {
+        this.finalBoss.targetX = nf.x;
+        this.finalBoss.targetFootY = nf.footY;
+        this.finalBoss.targetAirY = nf.airY;
+        this.finalBoss.facing = nf.facing;
+        this.finalBoss.action = nf.action;
+        this.finalBoss.cellIdx = nf.cellIdx;
+        this.finalBoss.hp = nf.hp;
+        this.finalBoss.maxHp = nf.maxHp;
+        this.finalBoss.bossPhase = nf.bossPhase;
+        this.finalBoss.hitFlash = nf.hitFlash;
+        this.finalBoss.warnAlert = nf.warnAlert;
+        this.finalBoss.alpha = nf.alpha;
+      }
+    } else {
+      this.finalBoss = null;
+    }
+
+    this.icePools = (pkt.icePools ?? []).map((pl) => ({
+      id: pl.id,
+      x: pl.x,
+      footY: pl.footY,
+      age: pl.age,
+      duration: pl.duration,
+    }));
+
     this.guestVfx = pkt.vfx;
     this.emitHud(pkt.waveLabel);
   }
@@ -1127,6 +1261,7 @@ export class Mission16Engine {
       itemsPicked: 0,
       timesDowned: 0,
       escapedWindow: false,
+      chilled: false,
       input: createBlankInput(),
       lastJumpSeq: 0,
       pendingJump: false,
@@ -1135,6 +1270,19 @@ export class Mission16Engine {
     this.players.push(player);
     this.players.sort((a, b) => a.slotId - b.slotId);
     return player;
+  }
+
+  private initSnowflakes(): void {
+    this.snowflakes = [];
+    for (let i = 0; i < 44; i++) {
+      this.snowflakes.push({
+        x: Math.random() * CANVAS_WIDTH,
+        y: Math.random() * CANVAS_HEIGHT,
+        vx: -26 - Math.random() * 44,
+        vy: 58 + Math.random() * 78,
+        size: i % 3 === 0 ? 6 : 4,
+      });
+    }
   }
 
   private setupStageGeometry(idx: number): void {
@@ -1156,9 +1304,16 @@ export class Mission16Engine {
       this.worldWidth = Math.max(CANVAS_WIDTH, this.stage.worldWidth);
     }
 
+    const isRtl = this.stage.direction === 'rtl';
     this.cameraMinX = 0;
     this.cameraMaxX = Math.max(0, this.worldWidth - CANVAS_WIDTH);
-    this.cameraX = 0;
+    this.cameraX = isRtl ? this.cameraMaxX : 0;
+
+    if (this.stage.finalBossPhase === 2) {
+      this.initSnowflakes();
+    } else {
+      this.snowflakes = [];
+    }
   }
 
   private loadSection(idx: number, fullHealPlayers: boolean): void {
@@ -1166,6 +1321,11 @@ export class Mission16Engine {
     this.enemies = [];
     this.subBoss = null;
     this.kwidBoss = null;
+    this.finalBoss = null;
+    this.icePools = [];
+    this.finalBossTransitionTimer = 0;
+    this.finalBossSlowMoTimer = 0;
+    this.finalBossVictoryDelay = 0;
     this.kwidAutoExplodeTimer = 0;
     this.bossClearDelay = 0;
     this.aiDirector.reset();
@@ -1185,7 +1345,7 @@ export class Mission16Engine {
     this.windowReady = false;
     this.windowEscapeTimer = 0;
 
-    // Place destructible office / street props
+    // Place destructible office / street / park props
     this.props = this.stage.props.map((pr) => ({
       id: this.nextEntityId++,
       kind: pr.kind,
@@ -1250,11 +1410,57 @@ export class Mission16Engine {
       };
     }
 
-    // Position players cleanly on the left side (or falling from the sky on Section 5 Rua de Itajaí!)
+    // Sections 8 & 9: Final Boss — Técnico de Climatização (Phase 1 Dia / Phase 2 Noite Turbo)
+    if (this.stage.finalBossPhase) {
+      const bossPhase = this.stage.finalBossPhase;
+      const playerCount = Math.max(1, this.players.length);
+      const hpScale = 1 + (playerCount - 1) * 0.45;
+      const bossMaxHp = Math.round((bossPhase === 2 ? 620 : 520) * hpScale);
+      const bossFootY = Math.round(
+        clamp(622, this.floorMinY + 36, this.floorMaxY - 22)
+      );
+      this.finalBoss = {
+        x: 980,
+        footY: bossFootY,
+        airY: 0,
+        targetX: 980,
+        targetFootY: bossFootY,
+        targetAirY: 0,
+        vx: 0,
+        vz: 0,
+        vy: 0,
+        facing: -1,
+        action: 'IDLE',
+        actionTimer: 0,
+        actionDuration: 0,
+        walkTime: 0,
+        cellIdx: 0,
+        hp: bossMaxHp,
+        maxHp: bossMaxHp,
+        bossPhase,
+        hitFlash: 0,
+        warnAlert: false,
+        alpha: 1,
+        attackCooldown: bossPhase === 2 ? 0.85 : 1.05,
+        attackHasHit: false,
+        shotsRemaining: 0,
+        nextShotTimer: 0,
+        comboHitsTaken: 0,
+        summonTriggered: false,
+        poolCooldown: 2.2,
+        strafeSign: 1,
+        strafeTimer: 1.2,
+      };
+    }
+
+    // Position players cleanly (RTL spawns on right facing left; LTR spawns on left facing right)
     const midY = (this.floorMinY + this.floorMaxY) * 0.52;
     const isSkyDrop = Boolean(this.stage.landingDrop);
+    const isRtl = this.stage.direction === 'rtl';
     this.players.forEach((p, i) => {
-      p.x = 150 + (i % 3) * 68;
+      p.x = isRtl
+        ? this.worldWidth - 150 - (i % 3) * 68
+        : 150 + (i % 3) * 68;
       p.footY = clamp(
         midY + (i < 3 ? -32 : 34) + (i % 3) * 10,
         this.floorMinY + 14,
@@ -1265,12 +1471,13 @@ export class Mission16Engine {
       p.vz = 0;
       p.vy = isSkyDrop ? 160 : 0;
       p.grounded = !isSkyDrop;
-      p.facing = 1;
+      p.facing = isRtl ? -1 : 1;
       p.action = isSkyDrop ? 'JUMP' : 'IDLE';
       p.actionTimer = 0;
       p.actionDuration = 0;
       p.superArmor = false;
       p.downed = false;
+      p.chilled = false;
       p.reviveProgress = 0;
       p.invuln = isSkyDrop ? 1.8 : 1.4;
       p.escapedWindow = false;
@@ -1316,7 +1523,7 @@ export class Mission16Engine {
   }
 
   private update(dt: number): void {
-    // Update cosmetic shards even for guest
+    // Update cosmetic shards & Trecho 9 pixel snowflakes even for guest
     for (let i = this.glassShards.length - 1; i >= 0; i--) {
       const sh = this.glassShards[i];
       sh.x += sh.vx * dt;
@@ -1325,6 +1532,17 @@ export class Mission16Engine {
       sh.rot += sh.vrot * dt;
       sh.life -= dt;
       if (sh.life <= 0) this.glassShards.splice(i, 1);
+    }
+    for (const fl of this.snowflakes) {
+      fl.x += fl.vx * dt;
+      fl.y += fl.vy * dt;
+      if (fl.y > CANVAS_HEIGHT + 8) {
+        fl.y = -8;
+        fl.x = Math.random() * CANVAS_WIDTH;
+      }
+      if (fl.x < -8) {
+        fl.x = CANVAS_WIDTH + 8;
+      }
     }
 
     if (this.role === 'guest') {
@@ -1424,7 +1642,7 @@ export class Mission16Engine {
       }
       if (this.continueTimer <= 0 && !this.gameOverTriggered) {
         this.gameOverTriggered = true;
-        this.onGameOverExit?.();
+        this.finishAct(false);
       }
     } else if (this.phase === 'SECTION_CLEAR') {
       this.phaseTimer -= dt;
@@ -1432,7 +1650,7 @@ export class Mission16Engine {
         if (this.sectionIndex + 1 < MISSION_16C_STAGES.length) {
           this.loadSection(this.sectionIndex + 1, false);
         } else {
-          this.finishAct();
+          this.finishAct(true);
         }
       }
     } else if (this.phase === 'WINDOW_ESCAPE') {
@@ -1448,26 +1666,34 @@ export class Mission16Engine {
         if (this.sectionIndex + 1 < MISSION_16C_STAGES.length) {
           this.loadSection(this.sectionIndex + 1, false);
         } else {
-          this.finishAct();
+          this.finishAct(true);
         }
       }
     } else if (this.phase === 'PLAYING') {
-      this.updatePlayers(dt);
+      let simDt = dt;
+      if (this.finalBossSlowMoTimer > 0) {
+        this.finalBossSlowMoTimer = Math.max(0, this.finalBossSlowMoTimer - dt);
+        simDt = dt * 0.28;
+      }
+      this.updatePlayers(simDt);
       const anyLiving = this.getLivingPlayers().length > 0;
       if (anyLiving) {
-        this.updateWavesAndProgression(dt);
+        this.updateWavesAndProgression(simDt);
       }
-      this.updateEnemies(dt);
+      this.updateEnemies(simDt);
       if (this.stage.subBossParking) {
-        this.updateSubBossAndKwid(dt);
+        this.updateSubBossAndKwid(simDt);
+      }
+      if (this.stage.finalBossPhase) {
+        this.updateFinalBossAndIcePools(simDt, dt);
       }
       if (anyLiving) {
-        this.updateProjectiles(dt);
+        this.updateProjectiles(simDt);
       } else {
         this.projectiles.length = 0;
       }
-      this.updateVfx(dt);
-      this.updateItemsAndRevives(dt);
+      this.updateVfx(simDt);
+      this.updateItemsAndRevives(simDt);
       this.checkTeamWipe(dt);
     }
 
@@ -1525,6 +1751,19 @@ export class Mission16Engine {
         this.kwidBoss.hitFlash = Math.max(0, this.kwidBoss.hitFlash - dt);
       }
     }
+    if (this.finalBoss) {
+      this.finalBoss.x += (this.finalBoss.targetX - this.finalBoss.x) * lerp;
+      this.finalBoss.footY +=
+        (this.finalBoss.targetFootY - this.finalBoss.footY) * lerp;
+      this.finalBoss.airY +=
+        (this.finalBoss.targetAirY - this.finalBoss.airY) * lerp;
+      if (this.finalBoss.hitFlash > 0) {
+        this.finalBoss.hitFlash = Math.max(0, this.finalBoss.hitFlash - dt);
+      }
+    }
+    for (const pl of this.icePools) {
+      pl.age += dt;
+    }
     for (const it of this.items) {
       it.bobPhase += dt * 5;
     }
@@ -1534,8 +1773,9 @@ export class Mission16Engine {
     const me =
       this.players.find((p) => p.slotId === this.localSlotId) ?? this.players[0];
     if (!me) return;
+    const isRtl = this.stage.direction === 'rtl';
     const desired = clamp(
-      me.x - CANVAS_WIDTH * 0.44,
+      me.x - CANVAS_WIDTH * (isRtl ? 0.56 : 0.44),
       this.cameraMinX,
       Math.max(this.cameraMinX, this.cameraMaxX)
     );
@@ -1788,20 +2028,38 @@ export class Mission16Engine {
         } else if (inp.justPressed.punch && !guardHeld) {
           this.startNormalAttack(p, 'PUNCH', false);
         } else {
+          // Check Trecho 9 Frozen Ground Pool chill (-45% walk speed while grounded on pool; jump escapes!)
+          p.chilled = false;
+          if (p.grounded && this.icePools.length > 0) {
+            for (const pool of this.icePools) {
+              if (
+                Math.abs(p.x - pool.x) < 88 &&
+                Math.abs(p.footY - pool.footY) < 32
+              ) {
+                p.chilled = true;
+                break;
+              }
+            }
+          }
+          const chillMult = p.chilled ? 0.55 : 1.0;
           const moveX = (inp.held.right ? 1 : 0) - (inp.held.left ? 1 : 0);
           const moveZ = (inp.held.down ? 1 : 0) - (inp.held.up ? 1 : 0);
-          p.vx = moveX * p.config.walkSpeed * 1.08;
-          p.vz = moveZ * p.config.walkSpeed * 0.58;
+          p.vx = moveX * p.config.walkSpeed * 1.08 * chillMult;
+          p.vz = moveZ * p.config.walkSpeed * 0.58 * chillMult;
           if (moveX !== 0) p.facing = moveX > 0 ? 1 : -1;
           if (p.grounded) {
             if (moveX !== 0 || moveZ !== 0) {
               p.action = 'WALK_FWD';
-              p.walkTime += dt;
+              p.walkTime += dt * chillMult;
             } else {
               p.action = 'IDLE';
             }
           }
         }
+      }
+
+      if (!p.grounded) {
+        p.chilled = false;
       }
 
       // Integrate physics
@@ -1830,15 +2088,26 @@ export class Mission16Engine {
       );
       p.x = clamp(p.x, minXBound, maxXBound);
 
-      // Soft 1000px Co-op Group Tether
+      // Soft 1000px Co-op Group Tether (mirrored for RTL Trecho 7 Parque Beira-Rio!)
       if (useTether) {
-        const tetherCap = minActiveX + TETHER_MAX_GAP;
-        if (p.x > tetherCap) {
-          p.x = tetherCap;
-          this.tetherBlockedSlots.add(p.slotId);
-        }
-        if (maxActiveX - p.x > 520 && p.x < maxActiveX - 420) {
-          this.tetherLaggingSlots.add(p.slotId);
+        if (this.stage.direction === 'rtl') {
+          const tetherFloor = maxActiveX - TETHER_MAX_GAP;
+          if (p.x < tetherFloor) {
+            p.x = tetherFloor;
+            this.tetherBlockedSlots.add(p.slotId);
+          }
+          if (p.x - minActiveX > 520 && p.x > minActiveX + 420) {
+            this.tetherLaggingSlots.add(p.slotId);
+          }
+        } else {
+          const tetherCap = minActiveX + TETHER_MAX_GAP;
+          if (p.x > tetherCap) {
+            p.x = tetherCap;
+            this.tetherBlockedSlots.add(p.slotId);
+          }
+          if (maxActiveX - p.x > 520 && p.x < maxActiveX - 420) {
+            this.tetherLaggingSlots.add(p.slotId);
+          }
         }
       }
 
@@ -1963,6 +2232,35 @@ export class Mission16Engine {
           act === 'HEAVY' ? 'heavy' : act === 'KICK' ? 'kick' : 'punch'
         );
         p.meter = Math.min(100, p.meter + spec.meterGainHit * 0.75);
+        p.canCancelWindow = COMBO_CANCEL_WINDOW;
+        p.moveHasHit = true;
+      }
+    }
+
+    // Hit Final Boss (Técnico de Climatização)
+    if (
+      this.finalBoss &&
+      this.finalBoss.action !== 'KO' &&
+      this.finalBoss.action !== 'TAUNT' &&
+      !p.alreadyHitEnemyIds.has(FINAL_BOSS_ID)
+    ) {
+      const fb = this.finalBoss;
+      const dx = (fb.x - p.x) * p.facing;
+      if (
+        Math.abs(fb.footY - p.footY) <= DEPTH_TOLERANCE + 14 &&
+        dx >= -44 &&
+        dx <= reachX + 20
+      ) {
+        p.alreadyHitEnemyIds.add(FINAL_BOSS_ID);
+        this.damageFinalBoss(
+          p,
+          spec.damage * 1.35,
+          spec.knockbackX * 0.45,
+          spec.isHeavy ? -160 : 0,
+          spec.hitstun * 0.7,
+          act === 'HEAVY' ? 'heavy' : act === 'KICK' ? 'kick' : 'punch'
+        );
+        p.meter = Math.min(100, p.meter + spec.meterGainHit * 0.9);
         p.canCancelWindow = COMBO_CANCEL_WINDOW;
         p.moveHasHit = true;
       }
@@ -2219,6 +2517,17 @@ export class Mission16Engine {
         this.damageKwid(p, 14, 'punch');
         p.specialHitCooldowns.set(KWID_BOSS_ID, 0.14);
       }
+      if (
+        this.finalBoss &&
+        this.finalBoss.action !== 'KO' &&
+        this.finalBoss.action !== 'TAUNT' &&
+        Math.abs(this.finalBoss.footY - p.footY) <= DEPTH_TOLERANCE + 20 &&
+        Math.abs(this.finalBoss.x - (p.x + p.specialDir * 58)) <= 130 &&
+        (p.specialHitCooldowns.get(FINAL_BOSS_ID) ?? 0) <= 0
+      ) {
+        this.damageFinalBoss(p, 13, 160, -70, 0.18, 'punch');
+        p.specialHitCooldowns.set(FINAL_BOSS_ID, 0.14);
+      }
       for (const pr of this.props) {
         if (
           !pr.broken &&
@@ -2285,6 +2594,38 @@ export class Mission16Engine {
                 x: this.subBoss.x,
                 y: this.subBoss.footY - 102,
                 footY: this.subBoss.footY + 4,
+                vx: 0,
+                vy: 0,
+                facing: p.specialDir,
+                scale: 1.0,
+                duration: 0.46,
+                damage: 0,
+                hitsRemaining: 0,
+              });
+            }
+          }
+        }
+        if (
+          this.finalBoss &&
+          this.finalBoss.action !== 'KO' &&
+          this.finalBoss.action !== 'TAUNT' &&
+          !p.alreadyHitEnemyIds.has(FINAL_BOSS_ID) &&
+          Math.abs(this.finalBoss.footY - p.footY) <= DEPTH_TOLERANCE + 22
+        ) {
+          const dx = (this.finalBoss.x - p.x) * p.specialDir;
+          if (dx >= -44 && dx <= 170) {
+            p.alreadyHitEnemyIds.add(FINAL_BOSS_ID);
+            this.damageFinalBoss(p, 32, 280, -170, 0.28, 'heavy');
+            if (!p.specialFlag) {
+              p.specialFlag = true;
+              this.queueSfx('stamp');
+              this.screenShake = Math.max(this.screenShake, 10);
+              this.spawnVfx({
+                t: 'STAMP_MARK',
+                ownerSlot: p.slotId,
+                x: this.finalBoss.x,
+                y: this.finalBoss.footY - 108,
+                footY: this.finalBoss.footY + 4,
                 vx: 0,
                 vy: 0,
                 facing: p.specialDir,
@@ -2766,6 +3107,27 @@ export class Mission16Engine {
             }
           }
 
+          if (
+            this.finalBoss &&
+            this.finalBoss.action !== 'KO' &&
+            this.finalBoss.action !== 'TAUNT' &&
+            !p.alreadyHitEnemyIds.has(FINAL_BOSS_ID) &&
+            Math.abs(this.finalBoss.footY - p.footY) <= DEPTH_TOLERANCE + 30
+          ) {
+            const fbDx = (this.finalBoss.x - p.x) * p.specialDir;
+            if (fbDx >= -58 && fbDx <= 220) {
+              p.alreadyHitEnemyIds.add(FINAL_BOSS_ID);
+              this.damageFinalBoss(
+                p,
+                isFinal ? 30 : 17,
+                isFinal ? 340 : 110,
+                isFinal ? -200 : -45,
+                isFinal ? 0.3 : 0.2,
+                isFinal ? 'heavy' : 'punch'
+              );
+            }
+          }
+
           for (const pr of this.props) {
             if (pr.broken) continue;
             if (Math.abs(pr.footY - p.footY) > DEPTH_TOLERANCE + 24) continue;
@@ -2861,6 +3223,33 @@ export class Mission16Engine {
         this.damageKwid(p, 20, 'kick');
         p.specialHitCooldowns.set(KWID_BOSS_ID, 0.13);
       }
+      if (
+        this.finalBoss &&
+        this.finalBoss.action !== 'KO' &&
+        this.finalBoss.action !== 'TAUNT' &&
+        Math.abs(this.finalBoss.footY - p.footY) <= DEPTH_TOLERANCE + 28 &&
+        Math.abs(this.finalBoss.x - p.x) <= 140 &&
+        (p.specialHitCooldowns.get(FINAL_BOSS_ID) ?? 0) <= 0
+      ) {
+        this.damageFinalBoss(p, 19, 190, -120, 0.2, 'kick');
+        p.specialHitCooldowns.set(FINAL_BOSS_ID, 0.13);
+        this.spawnVfx({
+          t: 'FEATHER_BURST',
+          ownerSlot: p.slotId,
+          x: this.finalBoss.x,
+          y: this.finalBoss.footY - 95,
+          footY: this.finalBoss.footY + 2,
+          vx: 0,
+          vy: 0,
+          facing: p.specialDir,
+          scale: 1.0,
+          rot: Math.random() * Math.PI * 2,
+          vRot: 5.5,
+          duration: 0.38,
+          damage: 0,
+          hitsRemaining: 0,
+        });
+      }
       for (const pr of this.props) {
         if (
           !pr.broken &&
@@ -2929,6 +3318,18 @@ export class Mission16Engine {
         airY: 0,
       });
     }
+    if (
+      this.finalBoss &&
+      this.finalBoss.action !== 'KO' &&
+      this.finalBoss.action !== 'TAUNT'
+    ) {
+      candidates.push({
+        id: FINAL_BOSS_ID,
+        x: this.finalBoss.x,
+        footY: this.finalBoss.footY,
+        airY: this.finalBoss.airY,
+      });
+    }
     if (candidates.length === 0) return null;
     candidates.sort(
       (a, b) =>
@@ -2960,6 +3361,21 @@ export class Mission16Engine {
           x: this.kwidBoss.x,
           footY: this.kwidBoss.footY,
           airY: 0,
+        };
+      }
+      return null;
+    }
+    if (targetId === FINAL_BOSS_ID) {
+      if (
+        this.finalBoss &&
+        this.finalBoss.action !== 'KO' &&
+        this.finalBoss.action !== 'TAUNT'
+      ) {
+        return {
+          id: FINAL_BOSS_ID,
+          x: this.finalBoss.x,
+          footY: this.finalBoss.footY,
+          airY: this.finalBoss.airY,
         };
       }
       return null;
@@ -3138,6 +3554,16 @@ export class Mission16Engine {
                 this.damageKwid(owner, v.damage * 0.85, 'punch');
                 struck = true;
               }
+              if (
+                this.finalBoss &&
+                this.finalBoss.action !== 'KO' &&
+                this.finalBoss.action !== 'TAUNT' &&
+                Math.abs(this.finalBoss.footY - v.footY) <= DEPTH_TOLERANCE + 26 &&
+                Math.abs(this.finalBoss.x - v.x) <= 88
+              ) {
+                this.damageFinalBoss(owner, v.damage * 0.85, 65, -50, 0.18, 'punch');
+                struck = true;
+              }
               if (struck) {
                 v.hitsRemaining -= 1;
                 v.hitCooldown = 0.22;
@@ -3234,6 +3660,20 @@ export class Mission16Engine {
             ) {
               v.hitSet.add(KWID_BOSS_ID);
               this.damageKwid(owner, v.damage, 'heavy');
+              v.hitsRemaining -= 1;
+              struck = true;
+            }
+            if (
+              v.hitsRemaining > 0 &&
+              this.finalBoss &&
+              this.finalBoss.action !== 'KO' &&
+              this.finalBoss.action !== 'TAUNT' &&
+              !v.hitSet.has(FINAL_BOSS_ID) &&
+              Math.abs(this.finalBoss.footY - v.footY) <= DEPTH_TOLERANCE + 26 &&
+              Math.abs(this.finalBoss.x - v.x) <= 98
+            ) {
+              v.hitSet.add(FINAL_BOSS_ID);
+              this.damageFinalBoss(owner, v.damage, 260, -180, 0.28, 'heavy');
               v.hitsRemaining -= 1;
               struck = true;
             }
@@ -3334,6 +3774,23 @@ export class Mission16Engine {
               Math.abs(this.kwidBoss.x - v.x) <= KWID_TARGET_WIDTH * 0.48 + 100
             ) {
               this.damageKwid(owner, isFinal ? 36 : 18, isFinal ? 'heavy' : 'punch');
+              struck = true;
+            }
+            if (
+              this.finalBoss &&
+              this.finalBoss.action !== 'KO' &&
+              this.finalBoss.action !== 'TAUNT' &&
+              Math.abs(this.finalBoss.footY - v.footY) <= DEPTH_TOLERANCE + 28 &&
+              Math.abs(this.finalBoss.x - v.x) <= 150
+            ) {
+              this.damageFinalBoss(
+                owner,
+                isFinal ? 32 : 16,
+                isFinal ? 340 : 20,
+                isFinal ? -200 : -60,
+                isFinal ? 0.3 : 0.2,
+                isFinal ? 'heavy' : 'punch'
+              );
               struck = true;
             }
             for (const pr of this.props) {
@@ -3449,6 +3906,20 @@ export class Mission16Engine {
             this.damageKwid(owner, v.damage, 'kick');
             v.hitsRemaining -= 1;
           }
+          if (
+            v.hitsRemaining > 0 &&
+            this.finalBoss &&
+            this.finalBoss.action !== 'KO' &&
+            this.finalBoss.action !== 'TAUNT' &&
+            !v.hitSet.has(FINAL_BOSS_ID) &&
+            Math.abs(this.finalBoss.footY - v.footY) <= DEPTH_TOLERANCE + 32 &&
+            Math.abs(this.finalBoss.x - v.x) <= 78 &&
+            Math.abs(v.y - (this.finalBoss.footY + this.finalBoss.airY - 108)) <= 128
+          ) {
+            v.hitSet.add(FINAL_BOSS_ID);
+            this.damageFinalBoss(owner, v.damage, 120, -40, 0.2, 'kick');
+            v.hitsRemaining -= 1;
+          }
           for (const pr of this.props) {
             if (
               !pr.broken &&
@@ -3531,6 +4002,20 @@ export class Mission16Engine {
             ) {
               v.hitSet.add(KWID_BOSS_ID);
               this.damageKwid(owner, v.damage, 'heavy');
+              v.hitsRemaining -= 1;
+              struck = true;
+            }
+            if (
+              v.hitsRemaining > 0 &&
+              this.finalBoss &&
+              this.finalBoss.action !== 'KO' &&
+              this.finalBoss.action !== 'TAUNT' &&
+              !v.hitSet.has(FINAL_BOSS_ID) &&
+              Math.abs(this.finalBoss.footY - v.footY) <= DEPTH_TOLERANCE + 28 &&
+              Math.abs(this.finalBoss.x - v.x) <= 130
+            ) {
+              v.hitSet.add(FINAL_BOSS_ID);
+              this.damageFinalBoss(owner, v.damage, 280, -180, 0.3, 'heavy');
               v.hitsRemaining -= 1;
               struck = true;
             }
@@ -3638,6 +4123,15 @@ export class Mission16Engine {
               ) {
                 this.damageKwid(owner, 14, 'punch');
               }
+              if (
+                this.finalBoss &&
+                this.finalBoss.action !== 'KO' &&
+                this.finalBoss.action !== 'TAUNT' &&
+                Math.abs(this.finalBoss.footY - v.footY) <= DEPTH_TOLERANCE + 28 &&
+                Math.abs(this.finalBoss.x - v.x) <= 140
+              ) {
+                this.damageFinalBoss(owner, 13, 18, 0, 0.16, 'punch');
+              }
               v.houseHitsLanded = hHits + 1;
               v.houseHitTimer = 0.13;
               this.screenShake = Math.max(this.screenShake, 5);
@@ -3681,6 +4175,15 @@ export class Mission16Engine {
               Math.abs(this.kwidBoss.footY - v.footY) <= DEPTH_TOLERANCE + 38
             ) {
               this.damageKwid(owner, 48, 'heavy');
+            }
+            if (
+              this.finalBoss &&
+              this.finalBoss.action !== 'KO' &&
+              this.finalBoss.action !== 'TAUNT' &&
+              Math.abs(this.finalBoss.x - v.x) <= 170 &&
+              Math.abs(this.finalBoss.footY - v.footY) <= DEPTH_TOLERANCE + 34
+            ) {
+              this.damageFinalBoss(owner, 44, 340, -220, 0.32, 'heavy');
             }
             for (const pr of this.props) {
               if (
@@ -3763,6 +4266,28 @@ export class Mission16Engine {
               hitCooldowns.set(KWID_BOSS_ID, 0.11);
             }
           }
+          if (
+            this.finalBoss &&
+            this.finalBoss.action !== 'KO' &&
+            this.finalBoss.action !== 'TAUNT' &&
+            Math.abs(this.finalBoss.footY - v.footY) <= DEPTH_TOLERANCE + 22 &&
+            Math.abs(this.finalBoss.x - v.x) <= halfW + 38
+          ) {
+            const cnt = hitCounts.get(FINAL_BOSS_ID) ?? 0;
+            if (cnt < 4 && (hitCooldowns.get(FINAL_BOSS_ID) ?? 0) <= 0) {
+              const isLast = cnt >= 3;
+              this.damageFinalBoss(
+                owner,
+                v.damage,
+                isLast ? 200 : 50,
+                isLast ? -100 : 0,
+                isLast ? 0.24 : 0.16,
+                isLast ? 'heavy' : 'punch'
+              );
+              hitCounts.set(FINAL_BOSS_ID, cnt + 1);
+              hitCooldowns.set(FINAL_BOSS_ID, 0.11);
+            }
+          }
           for (const pr of this.props) {
             if (
               !pr.broken &&
@@ -3791,12 +4316,13 @@ export class Mission16Engine {
         this.queueSfx('rat');
       }
 
-      // Hostile Sub-Boss Angolek P2 sonic wave ("Tô Fraco!", ownerSlot === 0) damages living players!
-      if (v.ownerSlot === 0 && v.t === 'SONIC_WAVE') {
+      // Hostile Sub-Boss Angolek P2 sonic wave ("Tô Fraco!") & Final Boss ICE_BLAST (ownerSlot === 0) damage living players!
+      if (v.ownerSlot === 0 && (v.t === 'SONIC_WAVE' || v.t === 'ICE_BLAST')) {
+        const hitW = v.t === 'ICE_BLAST' ? 88 : 76;
         for (const p of this.getLivingPlayers()) {
           if (v.hitSet.has(p.slotId)) continue;
           if (Math.abs(p.footY - v.footY) > DEPTH_TOLERANCE) continue;
-          if (Math.abs(p.x - v.x) > 76) continue;
+          if (Math.abs(p.x - v.x) > hitW) continue;
           if (p.airY < -95) continue;
           v.hitSet.add(p.slotId);
           this.damagePlayer(p, v.damage, v.facing, 280);
@@ -3805,8 +4331,8 @@ export class Mission16Engine {
         }
         if (
           v.hitsRemaining <= 0 ||
-          v.x < this.cameraX - 240 ||
-          v.x > this.cameraX + CANVAS_WIDTH + 240
+          v.x < this.cameraX - 260 ||
+          v.x > this.cameraX + CANVAS_WIDTH + 260
         ) {
           this.vfx.splice(i, 1);
         }
@@ -3889,6 +4415,28 @@ export class Mission16Engine {
             this.damageKwid(
               owner,
               v.damage,
+              v.t === 'EVICTION_WAVE' || v.t === 'FIRE_PILLAR' ? 'heavy' : 'punch'
+            );
+            v.hitsRemaining -= 1;
+            struck = true;
+          }
+
+          if (
+            v.hitsRemaining > 0 &&
+            this.finalBoss &&
+            this.finalBoss.action !== 'KO' &&
+            this.finalBoss.action !== 'TAUNT' &&
+            Math.abs(this.finalBoss.footY - v.footY) <= DEPTH_TOLERANCE + 28 &&
+            Math.abs(this.finalBoss.x - v.x) <= hitRadiusX + 24 &&
+            (multiHit || !v.hitSet.has(FINAL_BOSS_ID))
+          ) {
+            v.hitSet.add(FINAL_BOSS_ID);
+            this.damageFinalBoss(
+              owner,
+              v.damage,
+              v.t === 'EVICTION_WAVE' ? 320 : v.t === 'SONIC_WAVE' ? 200 : 120,
+              v.t === 'FIRE_PILLAR' ? -180 : v.t === 'EVICTION_WAVE' ? -120 : -40,
+              0.22,
               v.t === 'EVICTION_WAVE' || v.t === 'FIRE_PILLAR' ? 'heavy' : 'punch'
             );
             v.hitsRemaining -= 1;
@@ -4056,8 +4604,8 @@ export class Mission16Engine {
   }
 
   private updateWavesAndProgression(dt: number): void {
-    // Section 6 Parking Lot Dual Sub-Boss drives victory via updateSubBossAndKwid
-    if (this.stage.subBossParking) {
+    // Section 6 Sub-Boss & Sections 8–9 Final Boss drive progression via their dedicated boss controllers
+    if (this.stage.subBossParking || this.stage.finalBossPhase) {
       this.cameraMinX = 0;
       this.cameraMaxX = Math.max(0, this.worldWidth - CANVAS_WIDTH);
       this.goArrowActive = false;
@@ -4073,23 +4621,53 @@ export class Mission16Engine {
 
     const activeWaves = this.stage.waves;
     const livingPlayers = this.getLivingPlayers();
+    const isRtl = this.stage.direction === 'rtl';
     const maxPlayerX = livingPlayers.reduce((m, p) => Math.max(m, p.x), 0);
+    const minPlayerX = livingPlayers.reduce(
+      (m, p) => Math.min(m, p.x),
+      this.worldWidth
+    );
 
     if (this.waveIndex < activeWaves.length) {
       const wave = activeWaves[this.waveIndex];
       const triggerX = wave.triggerRatio * this.worldWidth;
 
       if (!this.waveStarted) {
-        if (this.stage.holdTheLine || maxPlayerX >= triggerX) {
+        const triggered =
+          this.stage.holdTheLine ||
+          (isRtl ? minPlayerX <= triggerX : maxPlayerX >= triggerX);
+        if (triggered) {
           this.startWave(wave);
         } else {
           // Allow walking freely up to next wave lock zone
           this.goArrowActive = this.waveIndex > 0;
-          this.cameraMinX = Math.max(0, wave.lockLeftRatio * this.worldWidth - 360);
-          this.cameraMaxX = Math.max(
-            0,
-            Math.min(this.worldWidth - CANVAS_WIDTH, wave.lockRightRatio * this.worldWidth - CANVAS_WIDTH)
-          );
+          if (isRtl) {
+            this.cameraMinX = Math.max(
+              0,
+              Math.round(wave.lockLeftRatio * this.worldWidth)
+            );
+            this.cameraMaxX = Math.max(
+              this.cameraMinX,
+              Math.min(
+                this.worldWidth - CANVAS_WIDTH,
+                Math.round(wave.lockRightRatio * this.worldWidth) -
+                  CANVAS_WIDTH +
+                  360
+              )
+            );
+          } else {
+            this.cameraMinX = Math.max(
+              0,
+              wave.lockLeftRatio * this.worldWidth - 360
+            );
+            this.cameraMaxX = Math.max(
+              0,
+              Math.min(
+                this.worldWidth - CANVAS_WIDTH,
+                wave.lockRightRatio * this.worldWidth - CANVAS_WIDTH
+              )
+            );
+          }
         }
       } else {
         this.waveElapsed += dt;
@@ -4115,6 +4693,13 @@ export class Mission16Engine {
               this.cameraMinX = 0;
               this.cameraMaxX = Math.max(0, this.worldWidth - CANVAS_WIDTH);
               this.goArrowActive = false;
+            } else if (isRtl) {
+              this.goArrowActive = true;
+              this.cameraMinX = Math.max(
+                0,
+                Math.round(nextW.lockLeftRatio * this.worldWidth)
+              );
+              this.showToast('◄ AREA LIMPA! AVANCE!');
             } else {
               this.goArrowActive = true;
               this.cameraMaxX = Math.max(
@@ -4134,6 +4719,8 @@ export class Mission16Engine {
             if (this.stage.windowEscape) {
               this.windowReady = true;
               this.showToast('CORRA E QUEBRE A JANELA →');
+            } else if (isRtl) {
+              this.showToast('◄ TRECHO CONCLUIDO! AVANCE!');
             } else {
               this.showToast('TRECHO CONCLUIDO! AVANCE →');
             }
@@ -4141,13 +4728,16 @@ export class Mission16Engine {
         }
       }
     } else {
-      // All waves finished: walk to right exit (Sections 1-3) or shatter window (Section 4)
+      // All waves finished: walk to exit (left exit for RTL Trecho 7, right exit for LTR) or shatter window (Section 4)
       this.goArrowActive = true;
-      if (!this.stage.windowEscape && maxPlayerX >= this.worldWidth - 130) {
+      const reachedExit =
+        !this.stage.windowEscape &&
+        (isRtl ? minPlayerX <= 130 : maxPlayerX >= this.worldWidth - 130);
+      if (reachedExit) {
         this.phase = 'SECTION_CLEAR';
         this.phaseTimer = 1.15;
         this.bannerText = 'TRECHO LIMPO!';
-        this.bannerSub = 'PROXIMO SETOR...';
+        this.bannerSub = isRtl ? 'RUMO AO PORTAL JAPONES...' : 'PROXIMO SETOR...';
         this.goArrowActive = false;
         this.queueSfx('victory');
       }
@@ -5175,12 +5765,16 @@ export class Mission16Engine {
       }
     }
 
-    // Post-victory dramatic pause before Act 2 MVP scoreboard
+    // Post-victory dramatic pause before advancing from Act 2 (Section 6) -> Act 3 (Section 7 Parque Beira-Rio!)
     if (this.bossClearDelay > 0) {
       this.bossClearDelay -= dt;
       if (this.bossClearDelay <= 0) {
         this.bossClearDelay = 0;
-        this.finishAct();
+        if (this.sectionIndex + 1 < MISSION_16C_STAGES.length) {
+          this.loadSection(this.sectionIndex + 1, false);
+        } else {
+          this.finishAct(true);
+        }
         return;
       }
     }
@@ -5506,10 +6100,634 @@ export class Mission16Engine {
     }
   }
 
-  private finishAct(): void {
+  // =========================================================================
+  // SECTIONS 8 & 9: FINAL BOSS — TÉCNICO DE CLIMATIZAÇÃO (FASE 1 DIA / FASE 2 NOITE TURBO)
+  // =========================================================================
+
+  private spawnBossIceBlast(fb: M16FinalBoss): void {
+    const isPhase2 = fb.bossPhase === 2;
+    this.queueSfx('iceBlast');
+    this.spawnVfx({
+      t: 'ICE_BLAST',
+      ownerSlot: 0, // Hostile boss projectile!
+      x: fb.x + fb.facing * 92,
+      y: fb.footY + fb.airY - 118,
+      footY: fb.footY,
+      vx: fb.facing * (isPhase2 ? 840 : 740),
+      vy: 0,
+      facing: fb.facing,
+      scale: 1.0,
+      w: 185,
+      duration: 2.0,
+      damage: isPhase2 ? 17 : 14,
+      hitsRemaining: 2,
+    });
+  }
+
+  private spawnBossIcePools(fb: M16FinalBoss): void {
+    const living = this.getLivingPlayers();
+    const count = living.length >= 2 ? 3 : 2;
+    const minX = 165;
+    const maxX = CANVAS_WIDTH - 165;
+    const bandH = Math.max(40, this.floorMaxY - this.floorMinY);
+
+    for (let i = 0; i < count; i++) {
+      let px: number;
+      let py: number;
+      if (i < living.length) {
+        const target = living[i];
+        px = clamp(
+          target.x + (Math.random() * 140 - 70),
+          minX,
+          maxX
+        );
+        py = clamp(
+          target.footY + (Math.random() * 36 - 18),
+          this.floorMinY + 18,
+          this.floorMaxY - 16
+        );
+      } else {
+        px = clamp(
+          240 + Math.random() * (CANVAS_WIDTH - 480),
+          minX,
+          maxX
+        );
+        py = Math.round(
+          this.floorMinY + 0.22 * bandH + Math.random() * (bandH * 0.56)
+        );
+      }
+
+      // Avoid stacking directly on top of an existing pool
+      if (
+        this.icePools.some(
+          (pl) => Math.abs(pl.x - px) < 135 && Math.abs(pl.footY - py) < 42
+        )
+      ) {
+        px = clamp(px + (px > CANVAS_WIDTH * 0.5 ? -185 : 185), minX, maxX);
+      }
+
+      this.icePools.push({
+        id: this.nextEntityId++,
+        x: Math.round(px),
+        footY: Math.round(clamp(py, this.floorMinY + 16, this.floorMaxY - 14)),
+        age: 0,
+        duration: 6.5,
+      });
+    }
+
+    // Cap concurrent pools so the arena stays readable and fair
+    while (this.icePools.length > 4) {
+      this.icePools.shift();
+    }
+
+    this.queueSfx('icePool');
+    this.screenShake = Math.max(this.screenShake, 8);
+    this.showToast('CUIDADO! POCAS CONGELADAS! PULE ↑↑ PARA ESCAPAR!');
+    // Brief frost flash from remote
+    if (fb.bossPhase === 2) {
+      this.screenFlashColor = '#38bdf8';
+      this.screenFlashAlpha = Math.max(this.screenFlashAlpha, 0.22);
+    }
+  }
+
+  private damageFinalBoss(
+    attacker: M16Player,
+    rawDamage: number,
+    knockbackX: number,
+    knockbackY: number,
+    stunSec: number,
+    sfx: 'punch' | 'kick' | 'heavy'
+  ): void {
+    const fb = this.finalBoss;
+    if (!fb || fb.action === 'KO' || fb.action === 'TAUNT') return;
+
+    // Guard / Evade [7]: mitigates 65% damage and never staggers
+    if (fb.action === 'GUARD') {
+      const chip = Math.max(1, Math.round(rawDamage * 0.35));
+      fb.hp = Math.max(1, fb.hp - chip);
+      fb.x = clamp(fb.x + attacker.facing * 26, 85, this.worldWidth - 85);
+      attacker.damageDealt += chip;
+      this.queueSfx('block');
+      this.spawnVfx({
+        t: 'HIT_SPARK',
+        ownerSlot: attacker.slotId,
+        x: fb.x - fb.facing * 32,
+        y: fb.footY + fb.airY - 110,
+        footY: fb.footY + 4,
+        vx: 0,
+        vy: 0,
+        facing: attacker.facing,
+        scale: 0.9,
+        isGuard: true,
+        rot: Math.random() * Math.PI * 2,
+        duration: 0.16,
+        damage: 0,
+        hitsRemaining: 0,
+      });
+      return;
+    }
+
+    const dmg = Math.max(1, Math.round(rawDamage));
+    fb.hp = Math.max(0, fb.hp - dmg);
+    fb.hitFlash = 0.13;
+    fb.comboHitsTaken += 1;
+
+    attacker.damageDealt += dmg;
+    attacker.combo += 1;
+    attacker.comboTimer = 2.4;
+
+    this.spawnVfx({
+      t: 'HIT_SPARK',
+      ownerSlot: attacker.slotId,
+      x: fb.x,
+      y: fb.footY + fb.airY - 112,
+      footY: fb.footY + 4,
+      vx: 0,
+      vy: 0,
+      facing: attacker.facing,
+      scale: sfx === 'heavy' ? 1.3 : 0.98,
+      rot: Math.random() * Math.PI * 2,
+      duration: 0.16,
+      damage: 0,
+      hitsRemaining: 0,
+    });
+
+    if (sfx === 'heavy') {
+      this.screenShake = Math.max(this.screenShake, 7);
+    }
+    this.queueSfx(sfx);
+
+    if (fb.hp <= 0) {
+      attacker.kills += 1;
+      attacker.meter = Math.min(100, attacker.meter + 20);
+      fb.warnAlert = false;
+
+      // Clear any remaining summoned reinforcements & hostile boss ice blasts
+      for (const e of this.enemies) {
+        if (e.state !== 'KO') {
+          this.aiDirector.removeEnemy(e.id);
+          e.hp = 0;
+          e.state = 'KO';
+          e.stateTimer = 0;
+          e.deadTimer = 0.85;
+          e.vy = -180;
+        }
+      }
+      for (let i = this.vfx.length - 1; i >= 0; i--) {
+        if (this.vfx[i].ownerSlot === 0 && this.vfx[i].t === 'ICE_BLAST') {
+          this.vfx.splice(i, 1);
+        }
+      }
+
+      if (fb.bossPhase === 1) {
+        // PHASE 1 DEFEATED -> LAUGHING TAUNT [10] -> TRANSITION TO TRECHO 9 (PORTAL JAPONES NOITE)!
+        fb.action = 'TAUNT';
+        fb.actionTimer = 0;
+        fb.cellIdx = 10;
+        fb.vx = 0;
+        fb.vz = 0;
+        fb.vy = 0;
+        fb.airY = 0;
+        this.queueSfx('bossTurboLaugh');
+        this.screenShake = 16;
+        this.screenFlashColor = '#0c4a6e';
+        this.screenFlashAlpha = 0.72;
+        this.bannerText = 'MODO 16°C TURBO MAXIMO!!';
+        this.bannerSub = 'O TECNICO LIGOU O AR NO MAXIMO...';
+        this.bannerTimer = 2.4;
+        this.finalBossTransitionTimer = 2.0;
+      } else {
+        // PHASE 2 DEFEATED -> DRAMATIC SLOW-MO K.O. [9] + GOLDEN FLASH + CAMPAIGN VICTORY!
+        fb.action = 'KO';
+        fb.actionTimer = 0;
+        fb.cellIdx = 9;
+        fb.vx = attacker.facing * Math.max(220, knockbackX);
+        fb.vz = 0;
+        fb.vy = -260;
+        fb.airY = Math.min(fb.airY, -4);
+        this.icePools = [];
+        for (const p of this.players) {
+          p.chilled = false;
+        }
+        this.finalBossSlowMoTimer = 0.85;
+        this.screenShake = 18;
+        this.screenFlashColor = '#fde047';
+        this.screenFlashAlpha = 0.65;
+        this.queueSfx('ko');
+        this.queueSfx('campaignVictory');
+        this.bannerText = 'AR-CONDICIONADO EM 22°C!';
+        this.bannerSub = 'MISSAO CUMPRIDA! A EQUIPE VENCEU!';
+        this.bannerTimer = 3.2;
+        this.finalBossVictoryDelay = 2.55;
+      }
+      return;
+    }
+
+    // Super armor during casting/summoning states
+    if (
+      fb.action === 'SUMMON' ||
+      fb.action === 'ICE_FIRE' ||
+      fb.action === 'POOL_CAST'
+    ) {
+      return;
+    }
+
+    // Anti-infinite combo escape: Guard / Evade [7] after 4 rapid hits!
+    if (fb.comboHitsTaken >= 4) {
+      fb.comboHitsTaken = 0;
+      fb.warnAlert = false;
+      fb.action = 'GUARD';
+      fb.actionTimer = 0;
+      fb.actionDuration = 0.44;
+      fb.cellIdx = 7;
+      fb.vx = -attacker.facing * 230;
+      fb.vz = 0;
+      this.queueSfx('block');
+      return;
+    }
+
+    // Brief hurt flinch [8]
+    fb.warnAlert = false;
+    fb.action = 'HURT';
+    fb.actionTimer = 0;
+    fb.actionDuration =
+      fb.bossPhase === 2 ? Math.min(0.15, stunSec) : Math.min(0.22, stunSec);
+    fb.cellIdx = 8;
+    fb.vx = attacker.facing * knockbackX * (fb.bossPhase === 2 ? 0.5 : 0.72);
+    fb.vz = 0;
+    if (knockbackY < 0 && fb.bossPhase === 1) {
+      fb.vy = knockbackY * 0.65;
+      fb.airY = Math.min(fb.airY, -2);
+    }
+  }
+
+  private updateFinalBossAndIcePools(simDt: number, realDt: number): void {
+    // 1. Update Frozen Ground Pools (Trecho 9)
+    for (let i = this.icePools.length - 1; i >= 0; i--) {
+      const pl = this.icePools[i];
+      pl.age += simDt;
+      if (pl.age >= pl.duration) {
+        this.icePools.splice(i, 1);
+      }
+    }
+
+    // 2. Phase 1 -> Phase 2 (Trecho 8 -> Trecho 9) transition timer
+    if (this.finalBossTransitionTimer > 0) {
+      this.finalBossTransitionTimer -= realDt;
+      if (this.finalBossTransitionTimer <= 0) {
+        this.finalBossTransitionTimer = 0;
+        if (this.sectionIndex + 1 < MISSION_16C_STAGES.length) {
+          this.loadSection(this.sectionIndex + 1, false);
+        } else {
+          this.finishAct(true);
+        }
+        return;
+      }
+    }
+
+    // 3. Phase 2 Grand Finale Campaign Victory timer
+    if (this.finalBossVictoryDelay > 0) {
+      this.finalBossVictoryDelay -= realDt;
+      if (this.finalBossVictoryDelay <= 0) {
+        this.finalBossVictoryDelay = 0;
+        this.finishAct(true);
+        return;
+      }
+    }
+
+    const fb = this.finalBoss;
+    if (!fb) return;
+
+    const dt = simDt;
+    if (fb.hitFlash > 0) fb.hitFlash = Math.max(0, fb.hitFlash - dt);
+    if (fb.attackCooldown > 0) {
+      fb.attackCooldown = Math.max(0, fb.attackCooldown - dt);
+    }
+    if (fb.poolCooldown > 0) {
+      fb.poolCooldown = Math.max(0, fb.poolCooldown - dt);
+    }
+
+    // Gravity for KO / HURT knockups
+    if (fb.airY < 0 || fb.vy < 0) {
+      fb.vy += GRAVITY * dt;
+      fb.airY += fb.vy * dt;
+      if (fb.airY >= 0) {
+        fb.airY = 0;
+        fb.vy = 0;
+      }
+    }
+
+    if (fb.action === 'KO') {
+      fb.cellIdx = 9;
+      fb.x = clamp(fb.x + fb.vx * dt, 85, this.worldWidth - 85);
+      fb.vx *= Math.max(0, 1 - dt * 5.2);
+      return;
+    }
+
+    if (fb.action === 'TAUNT') {
+      fb.cellIdx = 10;
+      fb.actionTimer += dt;
+      return;
+    }
+
+    const living = this.getLivingPlayers();
+    if (living.length === 0) {
+      fb.action = 'IDLE';
+      fb.cellIdx = 0;
+      fb.warnAlert = false;
+      fb.vx = 0;
+      fb.vz = 0;
+      return;
+    }
+
+    // Target nearest living player
+    let target = living[0];
+    let bestDist = Infinity;
+    for (const p of living) {
+      const d = Math.hypot(p.x - fb.x, (p.footY - fb.footY) * 1.4);
+      if (d < bestDist) {
+        bestDist = d;
+        target = p;
+      }
+    }
+
+    const isPhase2 = fb.bossPhase === 2;
+    const spdMult = isPhase2 ? 1.2 : 1.0;
+    fb.actionTimer += dt;
+
+    if (fb.action === 'HURT') {
+      fb.cellIdx = 8;
+      fb.x = clamp(fb.x + fb.vx * dt, 85, this.worldWidth - 85);
+      fb.vx *= Math.max(0, 1 - dt * 7);
+      if (fb.actionTimer >= fb.actionDuration) {
+        fb.action = 'IDLE';
+        fb.actionTimer = 0;
+        fb.vx = 0;
+      }
+      return;
+    }
+
+    if (fb.action === 'GUARD') {
+      fb.cellIdx = 7;
+      fb.x = clamp(fb.x + fb.vx * dt, 85, this.worldWidth - 85);
+      fb.vx *= Math.max(0, 1 - dt * 6);
+      if (fb.actionTimer >= fb.actionDuration) {
+        fb.action = 'IDLE';
+        fb.actionTimer = 0;
+        fb.vx = 0;
+        fb.attackCooldown = Math.min(fb.attackCooldown, 0.35);
+      }
+      return;
+    }
+
+    if (fb.action === 'WRENCH') {
+      fb.cellIdx = 3;
+      if (
+        !fb.attackHasHit &&
+        fb.actionTimer >= 0.17 &&
+        fb.actionTimer <= 0.32
+      ) {
+        for (const p of living) {
+          if (Math.abs(p.footY - fb.footY) > 54) continue;
+          const pdx = (p.x - fb.x) * fb.facing;
+          if (pdx < -25 || pdx > 138) continue;
+          this.damagePlayer(p, isPhase2 ? 18 : 15, fb.facing, 280);
+          fb.attackHasHit = true;
+          this.queueSfx('heavy');
+          this.screenShake = Math.max(this.screenShake, 7);
+          break;
+        }
+      }
+      if (fb.actionTimer >= fb.actionDuration) {
+        fb.action = 'IDLE';
+        fb.actionTimer = 0;
+        fb.attackCooldown = isPhase2 ? 0.68 : 0.92;
+      }
+      return;
+    }
+
+    if (fb.action === 'ICE_AIM') {
+      fb.cellIdx = 4;
+      fb.warnAlert = true;
+      fb.facing = target.x >= fb.x ? 1 : -1;
+      if (fb.actionTimer >= fb.actionDuration) {
+        fb.warnAlert = false;
+        fb.action = 'ICE_FIRE';
+        fb.actionTimer = 0;
+        fb.actionDuration = isPhase2 ? 0.56 : 0.36;
+        fb.cellIdx = 5;
+        fb.shotsRemaining = isPhase2 ? 2 : 1;
+        fb.nextShotTimer = 0;
+      }
+      return;
+    }
+
+    if (fb.action === 'ICE_FIRE') {
+      fb.cellIdx = 5;
+      if (fb.shotsRemaining > 0) {
+        fb.nextShotTimer -= dt;
+        if (fb.nextShotTimer <= 0) {
+          this.spawnBossIceBlast(fb);
+          fb.shotsRemaining -= 1;
+          fb.nextShotTimer = 0.22;
+        }
+      }
+      if (fb.actionTimer >= fb.actionDuration) {
+        fb.action = 'IDLE';
+        fb.actionTimer = 0;
+        fb.attackCooldown = isPhase2 ? 0.82 : 1.15;
+      }
+      return;
+    }
+
+    if (fb.action === 'POOL_AIM') {
+      fb.cellIdx = 4;
+      fb.warnAlert = true;
+      if (fb.actionTimer >= fb.actionDuration) {
+        fb.warnAlert = false;
+        fb.action = 'POOL_CAST';
+        fb.actionTimer = 0;
+        fb.actionDuration = 0.42;
+        fb.cellIdx = 5;
+        fb.attackHasHit = false;
+      }
+      return;
+    }
+
+    if (fb.action === 'POOL_CAST') {
+      fb.cellIdx = 5;
+      if (!fb.attackHasHit && fb.actionTimer >= 0.1) {
+        fb.attackHasHit = true;
+        this.spawnBossIcePools(fb);
+      }
+      if (fb.actionTimer >= fb.actionDuration) {
+        fb.action = 'IDLE';
+        fb.actionTimer = 0;
+        fb.poolCooldown = 6.2;
+        fb.attackCooldown = 0.72;
+      }
+      return;
+    }
+
+    if (fb.action === 'SUMMON') {
+      fb.cellIdx = 6;
+      if (!fb.attackHasHit && fb.actionTimer >= 0.24) {
+        fb.attackHasHit = true;
+        this.queueSfx('dasherAlert');
+        if (fb.bossPhase === 1) {
+          this.showToast('REFORCOS DO AR-CONDICIONADO!');
+          this.spawnEnemyFromSpec({
+            kind: 'analista',
+            side: 'left',
+            delay: 0,
+            laneRatio: 0.28,
+          });
+          this.spawnEnemyFromSpec({
+            kind: 'estagiario',
+            side: 'right',
+            delay: 0,
+            laneRatio: 0.76,
+          });
+          this.spawnEnemyFromSpec({
+            kind: 'dasher',
+            side: 'right',
+            delay: 0,
+            laneRatio: 0.5,
+          });
+        } else {
+          this.showToast('ULTIMA ONDA CONGELADA!');
+          this.spawnEnemyFromSpec({
+            kind: 'supervisor',
+            side: 'left',
+            delay: 0,
+            laneRatio: 0.3,
+          });
+          this.spawnEnemyFromSpec({
+            kind: 'dasher',
+            side: 'right',
+            delay: 0,
+            laneRatio: 0.55,
+          });
+          this.spawnEnemyFromSpec({
+            kind: 'ti',
+            side: 'left',
+            delay: 0,
+            laneRatio: 0.78,
+            heavyThrowBias: true,
+          });
+        }
+      }
+      if (fb.actionTimer >= fb.actionDuration) {
+        fb.action = 'IDLE';
+        fb.actionTimer = 0;
+        fb.attackCooldown = 0.9;
+      }
+      return;
+    }
+
+    // ---- NEUTRAL AI DECISION (IDLE / WALK) ----
+    // Trigger one-time reinforcements summon: <= 60% HP (Phase 1) or <= 45% HP (Phase 2)
+    const summonThreshold = isPhase2 ? 0.45 : 0.6;
+    if (!fb.summonTriggered && fb.hp <= fb.maxHp * summonThreshold) {
+      fb.summonTriggered = true;
+      fb.action = 'SUMMON';
+      fb.actionTimer = 0;
+      fb.actionDuration = 0.78;
+      fb.cellIdx = 6;
+      fb.attackHasHit = false;
+      fb.warnAlert = false;
+      fb.vx = 0;
+      fb.vz = 0;
+      return;
+    }
+
+    const dx = target.x - fb.x;
+    const dy = target.footY - fb.footY;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+    fb.facing = dx >= 0 ? 1 : -1;
+
+    // Slowly decay comboHitsTaken while neutral
+    if (fb.comboHitsTaken > 0 && Math.random() < dt * 2) {
+      fb.comboHitsTaken = Math.max(0, fb.comboHitsTaken - 1);
+    }
+
+    // Movement: pace & align lanes to strike or fire ice blasts
+    const walkSpd = 195 * spdMult;
+    let moving = false;
+    fb.strafeTimer -= dt;
+    if (fb.strafeTimer <= 0) {
+      fb.strafeTimer = 1.1 + Math.random() * 1.1;
+      fb.strafeSign = Math.random() < 0.5 ? 1 : -1;
+    }
+
+    const desiredDist = fb.attackCooldown <= 0.15 ? 105 : 230;
+    if (absDx > desiredDist + 24) {
+      fb.x += Math.sign(dx) * walkSpd * dt;
+      moving = true;
+    } else if (absDx < desiredDist - 40) {
+      fb.x -= Math.sign(dx || 1) * walkSpd * 0.72 * dt;
+      moving = true;
+    }
+
+    if (absDy > 22) {
+      fb.footY = clamp(
+        fb.footY + Math.sign(dy) * walkSpd * 0.65 * dt,
+        this.floorMinY,
+        this.floorMaxY
+      );
+      moving = true;
+    } else if (fb.attackCooldown > 0.3) {
+      fb.footY = clamp(
+        fb.footY + fb.strafeSign * walkSpd * 0.28 * dt,
+        this.floorMinY,
+        this.floorMaxY
+      );
+    }
+
+    fb.x = clamp(fb.x, 85, this.worldWidth - 85);
+    fb.walkTime += dt * spdMult;
+    fb.action = moving ? 'WALK' : 'IDLE';
+    fb.cellIdx = moving ? (Math.floor(fb.walkTime * 8) % 2 === 0 ? 1 : 2) : 0;
+
+    // Attack Selection when ready
+    if (fb.attackCooldown <= 0) {
+      // Phase 2 Frozen Ground Pools every ~6s
+      if (isPhase2 && fb.poolCooldown <= 0 && this.icePools.length < 3) {
+        fb.action = 'POOL_AIM';
+        fb.actionTimer = 0;
+        fb.actionDuration = 0.42;
+        fb.cellIdx = 4;
+        fb.warnAlert = true;
+        this.queueSfx('dasherAlert');
+        return;
+      }
+
+      if (absDx <= 132 && absDy <= 46) {
+        // Close-range Wrench strike [3]
+        fb.action = 'WRENCH';
+        fb.actionTimer = 0;
+        fb.actionDuration = isPhase2 ? 0.46 : 0.56;
+        fb.cellIdx = 3;
+        fb.attackHasHit = false;
+      } else if (absDy <= 52 && absDx >= 150) {
+        // Mid/Long-range Aim Remote [4] -> Fire Ice Blast [5] (Double Shot in Phase 2!)
+        fb.action = 'ICE_AIM';
+        fb.actionTimer = 0;
+        fb.actionDuration = isPhase2 ? 0.36 : 0.42;
+        fb.cellIdx = 4;
+        fb.warnAlert = true;
+        this.queueSfx('dasherAlert');
+      }
+    }
+  }
+
+  private finishAct(campaignVictory = true): void {
     if (this.phase === 'ACT_CLEAR') return;
     this.phase = 'ACT_CLEAR';
-    this.queueSfx('victory');
+    if (campaignVictory && !this.stage.finalBossPhase) {
+      this.queueSfx('victory');
+    }
 
     const furyBonusPoints = this.furyRouteBonus ? 2000 : 0;
 
@@ -5519,44 +6737,88 @@ export class Mission16Engine {
     );
     const mvpSlot = sorted[0]?.slotId ?? 1;
 
-    const topKwid = [...this.players]
-      .filter((p) => p.kwidDamageDealt > 0)
-      .sort((a, b) => b.kwidDamageDealt - a.kwidDamageDealt)[0];
-    const topReviver = [...this.players]
-      .filter((p) => p.revivesGiven > 0)
-      .sort((a, b) => b.revivesGiven - a.revivesGiven)[0];
-    const topCoffee = [...this.players]
-      .filter((p) => p.itemsPicked > 0)
-      .sort((a, b) => b.itemsPicked - a.itemsPicked)[0];
-    const topKiller = [...this.players].sort((a, b) => b.kills - a.kills)[0];
+    // Assign all 6 comic team titles cleanly without overlapping non-MVP slots
+    const assignedTitle = new Map<number, { title: string; color: string }>();
+    assignedTitle.set(mvpSlot, {
+      title: 'FUNCIONARIO DO MES (MVP)',
+      color: '#facc15',
+    });
+
+    const pickUnassigned = (
+      list: M16Player[],
+      predicate: (p: M16Player) => boolean,
+      score: (p: M16Player) => number
+    ): M16Player | undefined =>
+      list
+        .filter((p) => !assignedTitle.has(p.slotId) && predicate(p))
+        .sort((a, b) => score(b) - score(a))[0];
+
+    const angel = pickUnassigned(
+      this.players,
+      (p) => p.revivesGiven > 0,
+      (p) => p.revivesGiven
+    );
+    if (angel) {
+      assignedTitle.set(angel.slotId, {
+        title: 'ANJO DA GUARDA',
+        color: '#4ade80',
+      });
+    }
+
+    const kwidChamp = pickUnassigned(
+      this.players,
+      (p) => p.kwidDamageDealt > 0,
+      (p) => p.kwidDamageDealt
+    );
+    if (kwidChamp) {
+      assignedTitle.set(kwidChamp.slotId, {
+        title: 'DESTRUIDOR DE KWID',
+        color: '#f97316',
+      });
+    }
+
+    const coffeeLover = pickUnassigned(
+      this.players,
+      (p) => p.itemsPicked > 0,
+      (p) => p.itemsPicked
+    );
+    if (coffeeLover) {
+      assignedTitle.set(coffeeLover.slotId, {
+        title: 'VICIADO EM CAFE',
+        color: '#fb923c',
+      });
+    }
+
+    const rhTerror = pickUnassigned(
+      this.players,
+      (p) => p.kills > 0,
+      (p) => p.kills
+    );
+    if (rhTerror) {
+      assignedTitle.set(rhTerror.slotId, {
+        title: 'TERROR DO RH',
+        color: '#f43f5e',
+      });
+    }
+
+    const atestado = pickUnassigned(
+      this.players,
+      (p) => p.timesDowned >= 1,
+      (p) => p.timesDowned
+    );
+    if (atestado) {
+      assignedTitle.set(atestado.slotId, {
+        title: 'ATESTADO MEDICO',
+        color: '#c084fc',
+      });
+    }
 
     const summaries: Mission16PlayerSummary[] = sorted.map((p) => {
       const isMvp = p.slotId === mvpSlot;
-      let comicTitle = 'SOBREVIVENTE DO 16°C';
-      let comicBadgeColor = '#38bdf8';
-
-      if (isMvp) {
-        comicTitle =
-          this.players.length === 1 && p.kwidDamageDealt >= 120
-            ? 'DESTRUIDOR DE KWID (MVP)'
-            : 'FUNCIONARIO DO MES (MVP)';
-        comicBadgeColor = '#facc15';
-      } else if (topKwid && topKwid.slotId === p.slotId && p.kwidDamageDealt >= 40) {
-        comicTitle = 'DESTRUIDOR DE KWID';
-        comicBadgeColor = '#f97316';
-      } else if (topReviver && topReviver.slotId === p.slotId) {
-        comicTitle = 'ANJO DA GUARDA';
-        comicBadgeColor = '#4ade80';
-      } else if (topCoffee && topCoffee.slotId === p.slotId && p.itemsPicked >= 1) {
-        comicTitle = 'VICIADO EM CAFE';
-        comicBadgeColor = '#fb923c';
-      } else if (topKiller && topKiller.slotId === p.slotId && p.kills > 0) {
-        comicTitle = 'TERROR DO RH';
-        comicBadgeColor = '#f43f5e';
-      } else if (p.timesDowned >= 2) {
-        comicTitle = 'ATESTADO MEDICO';
-        comicBadgeColor = '#c084fc';
-      }
+      const badge = assignedTitle.get(p.slotId) ?? {
+        title: 'SOBREVIVENTE DO 16°C',
+        color: '#38bdf8',
+      };
 
       return {
         slotId: p.slotId,
@@ -5572,8 +6834,8 @@ export class Mission16Engine {
         portraitUrl: p.portraitUrl,
         victoryUrl: p.victoryUrl,
         isMvp,
-        comicTitle,
-        comicBadgeColor,
+        comicTitle: badge.title,
+        comicBadgeColor: badge.color,
       };
     });
 
@@ -5585,6 +6847,9 @@ export class Mission16Engine {
       totalKills: this.players.reduce((s, p) => s + p.kills, 0),
       furyRouteBonus: this.furyRouteBonus,
       furyBonusPoints,
+      campaignVictory,
+      reachedSectionNumber: this.stage.sectionNumber,
+      reachedSectionName: this.stage.name,
       players: summaries,
     };
 
@@ -5609,6 +6874,7 @@ export class Mission16Engine {
       sectionIndex: this.sectionIndex,
       sectionName: this.stage.name,
       sectionSub: this.stage.subtitle,
+      direction: this.stage.direction ?? 'ltr',
       phase: this.phase,
       continueTimer: Number(this.continueTimer.toFixed(1)),
       cameraMinX: Math.round(this.cameraMinX),
@@ -5655,6 +6921,7 @@ export class Mission16Engine {
           revivesGiven: p.revivesGiven,
           itemsPicked: p.itemsPicked,
           escapedWindow: p.escapedWindow,
+          chilled: p.chilled,
         })
       ),
       enemies: this.enemies.map(
@@ -5703,6 +6970,31 @@ export class Mission16Engine {
             destroyed: this.kwidBoss.destroyed,
           } satisfies NetM16KwidState)
         : null,
+      finalBoss: this.finalBoss
+        ? ({
+            x: Math.round(this.finalBoss.x),
+            footY: Math.round(this.finalBoss.footY),
+            airY: Math.round(this.finalBoss.airY),
+            facing: this.finalBoss.facing,
+            action: this.finalBoss.action,
+            cellIdx: this.finalBoss.cellIdx,
+            hp: Math.round(this.finalBoss.hp),
+            maxHp: this.finalBoss.maxHp,
+            bossPhase: this.finalBoss.bossPhase,
+            hitFlash: Number(this.finalBoss.hitFlash.toFixed(2)),
+            warnAlert: this.finalBoss.warnAlert,
+            alpha: Number(this.finalBoss.alpha.toFixed(2)),
+          } satisfies NetM16FinalBossState)
+        : null,
+      icePools: this.icePools.map(
+        (pl): NetM16IcePoolState => ({
+          id: pl.id,
+          x: pl.x,
+          footY: pl.footY,
+          age: Number(pl.age.toFixed(2)),
+          duration: pl.duration,
+        })
+      ),
       props: this.props.map(
         (pr): NetM16PropState => ({
           id: pr.id,
@@ -5804,6 +7096,22 @@ export class Mission16Engine {
           }
         : null;
 
+    const finalBossHud: Mission16FinalBossHudState | null =
+      this.stage.finalBossPhase && this.finalBoss
+        ? {
+            name:
+              this.finalBoss.bossPhase === 2
+                ? 'TECNICO DE CLIMATIZACAO (16°C TURBO)'
+                : 'TECNICO DE CLIMATIZACAO',
+            hp: Math.round(this.finalBoss.hp),
+            maxHp: this.finalBoss.maxHp,
+            bossPhase: this.finalBoss.bossPhase,
+            alive:
+              this.finalBoss.action !== 'KO' &&
+              this.finalBoss.action !== 'TAUNT',
+          }
+        : null;
+
     this.onHudUpdate({
       roomCode: this.net.roomCode || '0000',
       playerCount: Math.max(1, this.players.length),
@@ -5814,6 +7122,7 @@ export class Mission16Engine {
       sectionTotal: MISSION_16C_STAGES.length,
       sectionName: this.stage.name,
       sectionSub: this.stage.subtitle,
+      direction: this.stage.direction ?? 'ltr',
       waveLabel,
       phase: this.phase,
       continueTimer: Math.ceil(this.continueTimer),
@@ -5826,6 +7135,7 @@ export class Mission16Engine {
       showCatchUpArrow: this.tetherLaggingSlots.has(this.localSlotId),
       windowReady: this.windowReady,
       bossHud,
+      finalBossHud,
       players: hudPlayers,
       paused: this.paused,
       showCommandList: this.showCommandList,
@@ -5853,8 +7163,13 @@ export class Mission16Engine {
     ctx.save();
     ctx.translate(-camX, shakeY);
 
-    // 1) Draw Stage Background
-    this.renderBackground(ctx);
+    // 1) Draw Stage Background (with Parallax camX for Trecho 7 Parque Beira-Rio!)
+    this.renderBackground(ctx, camX);
+
+    // 1.5) Draw Trecho 9 Frozen Ground Pools strictly BEHIND all ground shadows, props, enemies & fighters!
+    if (this.icePools.length > 0) {
+      this.renderIcePools(ctx);
+    }
 
     // 2) Draw Trecho 3 Open Elevator Door Overlays [16] aligned over FL 16 bays
     if (this.stage.bgKind === 'elevador') {
@@ -5981,6 +7296,15 @@ export class Mission16Engine {
       });
     }
 
+    if (this.finalBoss) {
+      const fb = this.finalBoss;
+      drawList.push({
+        sortY: fb.footY,
+        priority: 2,
+        draw: () => this.renderFinalBoss(ctx, fb),
+      });
+    }
+
     for (const p of this.players) {
       drawList.push({
         sortY: p.footY,
@@ -6055,6 +7379,16 @@ export class Mission16Engine {
 
     ctx.restore(); // undo camera translate
 
+    // 5.5) Pixelated falling snowflakes overlay in Trecho 9 (Portal Japonês Noite — 16°C Turbo!)
+    if (this.snowflakes.length > 0) {
+      ctx.save();
+      for (const fl of this.snowflakes) {
+        ctx.fillStyle = fl.size >= 6 ? 'rgba(224,242,254,0.85)' : 'rgba(125,211,252,0.72)';
+        ctx.fillRect(Math.round(fl.x), Math.round(fl.y), fl.size, fl.size);
+      }
+      ctx.restore();
+    }
+
     // Screen flash overlay
     if (this.screenFlashAlpha > 0.01) {
       ctx.save();
@@ -6067,7 +7401,7 @@ export class Mission16Engine {
     ctx.restore();
   }
 
-  private renderBackground(ctx: CanvasRenderingContext2D): void {
+  private renderBackground(ctx: CanvasRenderingContext2D, camX: number): void {
     const m16 = this.assets.mission16;
     if (this.stage.bgKind === 'corredor_tiled') {
       const tiles = this.stage.tileCount ?? 3;
@@ -6086,6 +7420,44 @@ export class Mission16Engine {
       }
       return;
     }
+    if (this.stage.bgKind === 'parque_beira_rio') {
+      // 3-Layer Pure Pixel Parallax (Nearest Neighbor, integer coordinates!)
+      // Layer 1: Sky & Mountains (0.25x infinite seamless loop)
+      const skyOff =
+        (((Math.round(camX * 0.25) % CANVAS_WIDTH) + CANVAS_WIDTH) %
+          CANVAS_WIDTH);
+      const skyBaseX = camX - skyOff;
+      ctx.drawImage(m16.bgParqueSky, skyBaseX, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      ctx.drawImage(
+        m16.bgParqueSky,
+        skyBaseX + CANVAS_WIDTH,
+        0,
+        CANVAS_WIDTH,
+        CANVAS_HEIGHT
+      );
+
+      // Layer 2: Midground [mid_2 (Benches) | mid_1 (Skatepark) | mid_2 (Benches)] at 1.0x
+      const tiles = this.stage.tileCount ?? 3;
+      const tileW = Math.round(this.worldWidth / tiles);
+      for (let i = 0; i < tiles; i++) {
+        const mid = i === 1 ? m16.bgParqueMid1 : m16.bgParqueMid2;
+        ctx.drawImage(mid, i * tileW, 0, tileW, CANVAS_HEIGHT);
+      }
+
+      // Layer 3: Walkable Beira-Rio Paved Ground (1.0x across all 3 blocks)
+      for (let i = 0; i < tiles; i++) {
+        ctx.drawImage(m16.bgParqueChao, i * tileW, 0, tileW, CANVAS_HEIGHT);
+      }
+      return;
+    }
+    if (this.stage.bgKind === 'torii_dia') {
+      ctx.drawImage(this.assets.arenas.torii_dia, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      return;
+    }
+    if (this.stage.bgKind === 'torii_noite') {
+      ctx.drawImage(this.assets.arenas.torii_noite, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      return;
+    }
     if (this.stage.bgKind === 'estacionamento') {
       ctx.drawImage(this.assets.arenas.kwid, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
       return;
@@ -6099,6 +7471,32 @@ export class Mission16Engine {
         ? this.assets.arenas.quinto
         : this.assets.arenas.escritorio;
     ctx.drawImage(img, 0, 0, this.worldWidth, CANVAS_HEIGHT);
+  }
+
+  private renderIcePools(ctx: CanvasRenderingContext2D): void {
+    const cell = this.assets.mission16.bossGeloVfx[1];
+    if (!cell) return;
+    const w = 190;
+    const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+    for (const pl of this.icePools) {
+      const fadeIn = Math.min(1, pl.age / 0.22);
+      const remaining = Math.max(0, pl.duration - pl.age);
+      const fadeOut = remaining < 0.75 ? remaining / 0.75 : 1;
+      const blink =
+        remaining < 0.9 && Math.floor(performance.now() / 85) % 2 === 0
+          ? 0.55
+          : 1;
+      ctx.save();
+      ctx.globalAlpha = clamp(fadeIn * fadeOut * blink * 0.95, 0, 1);
+      ctx.drawImage(
+        cell.canvas,
+        Math.round(pl.x - w * 0.5),
+        Math.round(pl.footY - h * 0.52),
+        w,
+        h
+      );
+      ctx.restore();
+    }
   }
 
   private renderElevatorDoors(ctx: CanvasRenderingContext2D): void {
@@ -6147,12 +7545,22 @@ export class Mission16Engine {
   private renderProp(ctx: CanvasRenderingContext2D, pr: M16Prop): void {
     const m16 = this.assets.mission16;
     const isStreet = pr.kind === 'cone' || pr.kind === 'bag' || pr.kind === 'parcel';
+    const isPark = pr.kind === 'bench' || pr.kind === 'snack' || pr.kind === 'crate';
 
     let cell: SpriteCell | undefined;
     let w = 0;
     let h = 0;
 
-    if (isStreet) {
+    if (isPark) {
+      const baseIdx = pr.kind === 'bench' ? 0 : pr.kind === 'snack' ? 1 : 2;
+      const intactCell = m16.propsParque[baseIdx];
+      cell = m16.propsParque[pr.broken ? baseIdx + 3 : baseIdx];
+      if (!cell || !intactCell) return;
+      const targetIntactH = pr.kind === 'snack' ? 132 : pr.kind === 'bench' ? 96 : 94;
+      const scale = targetIntactH / Math.max(1, intactCell.height);
+      w = Math.round(cell.width * scale);
+      h = Math.round(cell.height * scale);
+    } else if (isStreet) {
       const baseIdx = pr.kind === 'cone' ? 0 : pr.kind === 'bag' ? 1 : 2;
       const intactCell = m16.propsRua[baseIdx];
       cell = m16.propsRua[pr.broken ? baseIdx + 3 : baseIdx];
@@ -6367,6 +7775,95 @@ export class Mission16Engine {
     ctx.restore();
   }
 
+  private renderFinalBoss(ctx: CanvasRenderingContext2D, fb: M16FinalBoss): void {
+    const cells = this.assets.mission16.bossTecnico;
+    if (!cells || cells.length === 0) return;
+
+    const cell = cells[clamp(fb.cellIdx, 0, cells.length - 1)] ?? cells[0];
+    const idleH = Math.max(1, cells[0]?.height ?? 100);
+    const scale = (TARGET_IDLE_HEIGHT * 1.18) / idleH;
+    const w = Math.round(cell.width * scale);
+    const h = Math.round(cell.height * scale);
+
+    ctx.save();
+    ctx.globalAlpha = fb.alpha;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.56)';
+    ctx.beginPath();
+    ctx.ellipse(fb.x, fb.footY, 56, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Phase 2 (Trecho 9): Pulsing pixelated cyan-white Frost Aura around the boss!
+    if (fb.bossPhase === 2 && fb.action !== 'KO') {
+      const now = performance.now();
+      const pulse = Math.floor(now / 95) % 2 === 0;
+      ctx.fillStyle = pulse ? 'rgba(56,189,248,0.44)' : 'rgba(224,242,254,0.38)';
+      ctx.beginPath();
+      ctx.ellipse(fb.x, fb.footY - 2, 72, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pixel frost sparks orbiting upward
+      for (let i = 0; i < 6; i++) {
+        const ang = now * 0.004 + (i * Math.PI) / 3;
+        const px = Math.round((fb.x + Math.cos(ang) * 58) / 4) * 4;
+        const py =
+          Math.round((fb.footY - 30 - ((now * 0.08 + i * 38) % (h * 0.85))) / 4) * 4;
+        ctx.fillStyle = i % 2 === 0 ? '#e0f2fe' : '#38bdf8';
+        ctx.fillRect(px - 3, py - 3, 6, 6);
+      }
+    }
+
+    ctx.save();
+    ctx.translate(Math.round(fb.x), Math.round(fb.footY + fb.airY + 4));
+    ctx.scale(fb.facing, 1);
+
+    if (fb.hitFlash > 0) {
+      this.drawTintedCell(
+        ctx,
+        cell,
+        Math.round(-w * 0.5),
+        -h,
+        w,
+        h,
+        'rgba(255,255,255,0.74)'
+      );
+    } else if (fb.bossPhase === 2 && fb.action !== 'KO') {
+      const flashCyan = Math.floor(performance.now() / 120) % 2 === 0;
+      this.drawTintedCell(
+        ctx,
+        cell,
+        Math.round(-w * 0.5),
+        -h,
+        w,
+        h,
+        flashCyan ? 'rgba(56,189,248,0.28)' : 'rgba(224,242,254,0.22)'
+      );
+    } else {
+      ctx.drawImage(cell.canvas, Math.round(-w * 0.5), -h, w, h);
+    }
+    ctx.restore();
+
+    // "!" Alert icon [12] above head when telegraphing Ice Blast or Frozen Pools
+    if (fb.warnAlert) {
+      const alertCell = this.assets.mission16.objetos[12];
+      if (alertCell) {
+        const aw = Math.round(alertCell.width * 1.08);
+        const ah = Math.round(alertCell.height * 1.08);
+        const bounce = Math.round(Math.sin(performance.now() * 0.028) * 7);
+        ctx.drawImage(
+          alertCell.canvas,
+          Math.round(fb.x - aw * 0.5),
+          Math.round(fb.footY - h - ah - 12 + bounce),
+          aw,
+          ah
+        );
+      }
+    }
+
+    ctx.restore();
+  }
+
   private renderItem(ctx: CanvasRenderingContext2D, it: M16Item): void {
     const cell = this.assets.mission16.objetos[it.kind === 'coffee' ? 0 : 1];
     if (!cell) return;
@@ -6494,10 +7991,23 @@ export class Mission16Engine {
       ctx.scale(p.facing, 1);
       if (p.armorFlash > 0) {
         ctx.filter = 'brightness(2.4) sepia(0.8) saturate(2.5)';
+        ctx.drawImage(cell.canvas, Math.round(-w * 0.5), -h, w, h);
       } else if (p.hitFlash > 0) {
         ctx.filter = 'brightness(2.6) contrast(1.4)';
+        ctx.drawImage(cell.canvas, Math.round(-w * 0.5), -h, w, h);
+      } else if (p.chilled) {
+        this.drawTintedCell(
+          ctx,
+          cell,
+          Math.round(-w * 0.5),
+          -h,
+          w,
+          h,
+          'rgba(56,189,248,0.44)'
+        );
+      } else {
+        ctx.drawImage(cell.canvas, Math.round(-w * 0.5), -h, w, h);
       }
-      ctx.drawImage(cell.canvas, Math.round(-w * 0.5), -h, w, h);
       ctx.restore();
     }
 
@@ -6980,6 +8490,19 @@ export class Mission16Engine {
       const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
       ctx.save();
       ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(v.x), Math.round(v.y));
+      ctx.scale(v.facing, 1);
+      ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
+      ctx.restore();
+      return;
+    }
+
+    if (v.t === 'ICE_BLAST') {
+      const cell = this.assets.mission16.bossGeloVfx[0];
+      if (!cell) return;
+      const w = v.w ?? 185;
+      const h = Math.round((cell.height / Math.max(1, cell.width)) * w);
+      ctx.save();
       ctx.translate(Math.round(v.x), Math.round(v.y));
       ctx.scale(v.facing, 1);
       ctx.drawImage(cell.canvas, Math.round(-w / 2), Math.round(-h / 2), w, h);
