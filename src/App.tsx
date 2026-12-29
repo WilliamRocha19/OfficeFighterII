@@ -263,6 +263,7 @@ export default function App() {
   const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
   const [outsideControlsOpen, setOutsideControlsOpen] = useState(false);
   const [pausedControlsOpen, setPausedControlsOpen] = useState(false);
+  const [isEditingControls, setIsEditingControls] = useState(false);
 
   // Online P2P WebRTC state (PeerJS)
   const net = useMemo(() => new NetworkManager(), []);
@@ -357,6 +358,8 @@ export default function App() {
   selectedStageRef.current = selectedStage;
   const pausedControlsOpenRef = useRef(pausedControlsOpen);
   pausedControlsOpenRef.current = pausedControlsOpen;
+  const isEditingControlsRef = useRef(isEditingControls);
+  isEditingControlsRef.current = isEditingControls;
   const outsideControlsOpenRef = useRef(outsideControlsOpen);
   outsideControlsOpenRef.current = outsideControlsOpen;
 
@@ -986,6 +989,9 @@ export default function App() {
     input.attach({
       onPause: () => {
         sound.unlock();
+        if (isEditingControlsRef.current) {
+          return;
+        }
         if (pausedControlsOpenRef.current) {
           setPausedControlsOpen(false);
           sound.menuBack();
@@ -1006,6 +1012,9 @@ export default function App() {
       },
       onCommandList: () => {
         sound.unlock();
+        if (isEditingControlsRef.current) {
+          return;
+        }
         if (pausedControlsOpenRef.current) {
           setPausedControlsOpen(false);
           sound.menuBack();
@@ -1430,9 +1439,17 @@ export default function App() {
     }
   }, [isActiveCombat]);
 
+  // Automatically close the controls layout editor if match unpauses, exits, or disconnects
+  useEffect(() => {
+    if (!activePaused || screen !== 'PLAYING' || anyDisconnect) {
+      setIsEditingControls(false);
+    }
+  }, [activePaused, anyDisconnect, screen]);
+
   // Direct Combat HUD buttons (always control engine pause / ESPECIAIS)
   const handleHudSelect = useCallback(() => {
     sound.unlock();
+    if (isEditingControlsRef.current) return;
     if (pausedControlsOpenRef.current) {
       setPausedControlsOpen(false);
       sound.menuBack();
@@ -1448,6 +1465,7 @@ export default function App() {
 
   const handleHudPause = useCallback(() => {
     sound.unlock();
+    if (isEditingControlsRef.current) return;
     if (pausedControlsOpenRef.current) {
       setPausedControlsOpen(false);
       sound.menuBack();
@@ -1521,17 +1539,22 @@ export default function App() {
 
   // Mobile Portrait: DuckStation virtual deck stays ALWAYS visible below the 16:9 game screen
   // Mobile Landscape: Translucent DuckStation overlay appears automatically ONLY during active combat
+  // Edit Mode ("EDITAR CONTROLES"): Immediately reveals virtual controls over the paused screen even on PC!
   const isPortrait = viewportSize.h > viewportSize.w;
+  const editingControlsActive =
+    screen === 'PLAYING' && activePaused && isEditingControls && !anyDisconnect;
   const showPortraitDock =
-    screen !== 'LOADING' && touchControlsEnabled && isPortrait;
+    (screen !== 'LOADING' && touchControlsEnabled && isPortrait) ||
+    (editingControlsActive && isPortrait);
   const showLandscapeOverlay =
-    screen === 'PLAYING' &&
-    touchControlsEnabled &&
-    !isPortrait &&
-    !activePaused &&
-    !activeShowCommandList &&
-    !isM16Continue &&
-    !anyDisconnect;
+    (screen === 'PLAYING' &&
+      touchControlsEnabled &&
+      !isPortrait &&
+      !activePaused &&
+      !activeShowCommandList &&
+      !isM16Continue &&
+      !anyDisconnect) ||
+    (editingControlsActive && !isPortrait);
 
   // Compute exact stage scale:
   // - In Portrait + Touch Controls: fit 16:9 canvas cleanly at top (up to 50% height) so bottom half is solid black DuckStation dock
@@ -1997,29 +2020,37 @@ export default function App() {
                   )
                 )}
 
-                {activePaused && !anyDisconnect && (
+                {activePaused && !anyDisconnect && !isEditingControls && (
                   <PauseOverlay
                     isOnline={Boolean(
                       onlineRole ||
                         (mode === 'FFA_ONLINE' && ffaOnlineRole) ||
                         mode === 'MISSION_16C'
                     )}
-                    isOverlayOpen={pausedControlsOpen}
+                    isOverlayOpen={pausedControlsOpen || isEditingControls}
                     onResume={() => {
                       setPausedControlsOpen(false);
+                      setIsEditingControls(false);
                       engineRef.current?.setPaused(false);
                     }}
                     onRestart={() => {
                       setPausedControlsOpen(false);
+                      setIsEditingControls(false);
                       engineRef.current?.restartMatch();
                     }}
                     onOpenControls={() => setPausedControlsOpen(true)}
+                    onOpenEditControls={() => {
+                      setPausedControlsOpen(false);
+                      setIsEditingControls(true);
+                    }}
                     onChangeFighters={() => {
                       setPausedControlsOpen(false);
+                      setIsEditingControls(false);
                       setScreen('SELECT');
                     }}
                     onMainMenu={() => {
                       setPausedControlsOpen(false);
+                      setIsEditingControls(false);
                       if (mode === 'MISSION_16C') {
                         exitM16ToTitle();
                       } else if (mode === 'FFA_ONLINE' && ffaOnlineRole) {
@@ -2034,14 +2065,17 @@ export default function App() {
                   />
                 )}
 
-                {activePaused && pausedControlsOpen && !anyDisconnect && (
-                  <ControlsOverlay
-                    isTouchMode={touchControlsEnabled}
-                    closeLabel="VOLTAR"
-                    onClose={() => setPausedControlsOpen(false)}
-                    virtualInputRef={uiVirtualInputRef}
-                  />
-                )}
+                {activePaused &&
+                  pausedControlsOpen &&
+                  !isEditingControls &&
+                  !anyDisconnect && (
+                    <ControlsOverlay
+                      isTouchMode={touchControlsEnabled}
+                      closeLabel="VOLTAR"
+                      onClose={() => setPausedControlsOpen(false)}
+                      virtualInputRef={uiVirtualInputRef}
+                    />
+                  )}
 
                 {activeShowCommandList && !anyDisconnect && (
                   <SpecialsOverlay
@@ -2159,6 +2193,8 @@ export default function App() {
             onActionChange={handleVirtualAction}
             onSelectPress={handleVirtualSelect}
             onPausePress={handleVirtualPause}
+            isEditing={editingControlsActive}
+            onFinishEditing={() => setIsEditingControls(false)}
           />
         )}
       </div>
@@ -2170,6 +2206,8 @@ export default function App() {
           onActionChange={handleVirtualAction}
           onSelectPress={handleVirtualSelect}
           onPausePress={handleVirtualPause}
+          isEditing={editingControlsActive}
+          onFinishEditing={() => setIsEditingControls(false)}
         />
       )}
 

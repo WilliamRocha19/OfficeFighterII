@@ -15,6 +15,7 @@ interface PauseOverlayProps {
   onResume: () => void;
   onRestart: () => void;
   onOpenControls: () => void;
+  onOpenEditControls: () => void;
   onChangeFighters: () => void;
   onMainMenu: () => void;
   isOnline?: boolean;
@@ -26,6 +27,7 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
   onResume,
   onRestart,
   onOpenControls,
+  onOpenEditControls,
   onChangeFighters,
   onMainMenu,
   isOnline = false,
@@ -36,12 +38,14 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
     ? [
         { label: 'CONTINUAR', action: onResume },
         { label: 'CONTROLES', action: onOpenControls },
+        { label: 'EDITAR CONTROLES', action: onOpenEditControls },
         { label: 'SAIR DA SALA', action: onMainMenu },
       ]
     : [
         { label: 'CONTINUAR', action: onResume },
         { label: 'REINICIAR', action: onRestart },
         { label: 'CONTROLES', action: onOpenControls },
+        { label: 'EDITAR CONTROLES', action: onOpenEditControls },
         { label: 'TROCAR LUTADORES', action: onChangeFighters },
         { label: 'MENU PRINCIPAL', action: onMainMenu },
       ];
